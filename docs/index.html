@@ -38,20 +38,6 @@
     [hidden], #waSection[hidden], .card[hidden], .portal-accordion[hidden] {
       display: none !important;
     }
-    /* Estilos cuando compra en línea está inactiva (planes en modo informativo) */
-    .plan-item.plan-item-static {
-      cursor: default !important;
-      transform: none !important;
-      box-shadow: none !important;
-      border-color: rgba(0, 229, 255, 0.15) !important;
-      background: rgba(6, 28, 36, 0.65) !important;
-    }
-    .plan-item.plan-item-static:hover {
-      transform: none !important;
-      border-color: rgba(0, 229, 255, 0.2) !important;
-      background: rgba(6, 28, 36, 0.65) !important;
-    }
-
     /* ══ MODAL DE PAGO EN LÍNEA CON WOMPI ══ */
     .wompi-modal {
       position: fixed;
@@ -301,72 +287,7 @@
     <!-- Iframe de autenticación en MikroTik en segundo plano -->
     <iframe name="login_target" id="loginTarget" style="display:none; width:0; height:0; border:0;" aria-hidden="true"></iframe>
 
-    <!-- ══ TARJETA 2: Planes & Precios Disponibles (Colapsable / Acordeón) ══ -->
-    <details class="card portal-accordion" id="plansSection">
-      <summary>
-        <div class="card-title-row" style="margin:0; width:100%; display:flex; justify-content:space-between; align-items:center;">
-          <div style="display:flex; align-items:center; gap:10px;">
-            <span class="card-icon" aria-hidden="true">🏷️</span>
-            <h2 class="card-title" id="plansSectionTitle" style="font-size:15px; margin:0;">Ver Planes y Precios de Internet</h2>
-          </div>
-          <span class="accordion-arrow" aria-hidden="true">▼</span>
-        </div>
-      </summary>
-      <div style="margin-top:14px;">
-        <div class="plans-grid" id="plansList">
-          <div class="plan-item" onclick="pedirPlan('1 Hora Basico', '$2000')" style="cursor:pointer;" title="Comprar en línea con Wompi">
-            <div class="plan-info-left">
-              <div class="plan-name">1 Hora Basico</div>
-              <div class="plan-meta">
-                <span>⏱ 1h</span>
-                <span>⚡ 5M/2M</span>
-              </div>
-            </div>
-            <div class="plan-price-wrap">
-              <div class="plan-price">$2000</div>
-              <button type="button" class="plan-buy-btn" onclick="event.stopPropagation(); pedirPlan('1 Hora Basico', '$2000');">Pedir 🪪</button>
-            </div>
-          </div>
-
-          <div class="plan-item" onclick="pedirPlan('1 Hora Premium', '$3000')" style="cursor:pointer;" title="Comprar en línea con Wompi">
-            <div class="plan-info-left">
-              <div class="plan-name">1 Hora Premium</div>
-              <div class="plan-meta">
-                <span>⏱ 1h</span>
-                <span>⚡ 5M/10M</span>
-              </div>
-            </div>
-            <div class="plan-price-wrap">
-              <div class="plan-price">$3000</div>
-              <button type="button" class="plan-buy-btn" onclick="event.stopPropagation(); pedirPlan('1 Hora Premium', '$3000');">Pedir 🪪</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </details>
-
-    <!-- ══ TARJETA 3: Puntos de Venta Físicos (Colapsable / Acordeón) ══ -->
-    <details class="card portal-accordion" id="kiosksSection">
-      <summary>
-        <div class="card-title-row" style="margin:0; width:100%; display:flex; justify-content:space-between; align-items:center;">
-          <div style="display:flex; align-items:center; gap:10px;">
-            <span class="card-icon" aria-hidden="true">🏪</span>
-            <h2 class="card-title" id="kiosksSectionTitle" style="font-size:15px; margin:0;">Puntos de Venta en Efectivo (Casetas)</h2>
-          </div>
-          <span class="accordion-arrow" aria-hidden="true">▼</span>
-        </div>
-      </summary>
-      <div style="margin-top:14px;">
-        <p style="font-size:12.5px; color:#80cbc4; margin-bottom:12px;">
-          ¿Prefieres pagar en efectivo? Adquiere tu ficha impresa directamente en nuestras casetas y kioskos autorizados:
-        </p>
-        <div id="portalKiosksList" style="display:flex; flex-direction:column; gap:10px;">
-          <div style="font-size:13px; color:#80cbc4; text-align:center;">Cargando casetas autorizadas...</div>
-        </div>
-      </div>
-    </details>
-
-    <!-- ══ TARJETA 4: Compra en línea con Wompi ══ -->
+    <!-- ══ TARJETA 2: Compra en línea con Wompi ══ -->
     <details class="card portal-accordion" id="waSection">
       <summary>
         <div class="card-title-row" style="margin:0; width:100%; display:flex; justify-content:space-between; align-items:center;">
@@ -394,7 +315,28 @@
       </div>
     </details>
 
-    <!-- ══ TARJETA 5: Información del Balneario (Editable en Admin) ══ -->
+    <!-- ══ TARJETA 3: Puntos de Venta Físicos (Colapsable / Acordeón) ══ -->
+    <details class="card portal-accordion" id="kiosksSection">
+      <summary>
+        <div class="card-title-row" style="margin:0; width:100%; display:flex; justify-content:space-between; align-items:center;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span class="card-icon" aria-hidden="true">🏪</span>
+            <h2 class="card-title" id="kiosksSectionTitle" style="font-size:15px; margin:0;">Puntos de Venta en Efectivo (Casetas)</h2>
+          </div>
+          <span class="accordion-arrow" aria-hidden="true">▼</span>
+        </div>
+      </summary>
+      <div style="margin-top:14px;">
+        <p style="font-size:12.5px; color:#80cbc4; margin-bottom:12px;">
+          ¿Prefieres pagar en efectivo? Adquiere tu ficha impresa directamente en nuestras casetas y kioskos autorizados:
+        </p>
+        <div id="portalKiosksList" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="font-size:13px; color:#80cbc4; text-align:center;">Cargando casetas autorizadas...</div>
+        </div>
+      </div>
+    </details>
+
+    <!-- ══ TARJETA 4: Información del Balneario (Editable en Admin) ══ -->
     <section class="info-card center-info" id="infoSection">
       <div class="info-badge-wrap">
         <span class="info-badge-tag" id="infoBadge">Avisos &amp; Servicios del Balneario</span>
@@ -545,8 +487,6 @@
     var infoBadge   = document.getElementById('infoBadge');
     var infoTitle   = document.getElementById('infoTitle');
     var infoContent = document.getElementById('infoContent');
-
-    var plansList   = document.getElementById('plansList');
 
     var DEFAULT_SETTINGS = {
       business_name:          'R\u00edo Royota',
@@ -1059,15 +999,6 @@
       }, 1200);
     }
 
-    /* ── Función para pedir plan directamente ── */
-    window.pedirPlan = function(planOrName, formattedPrice) {
-      if (!planOrName) {
-        window.openWompiPlanPicker();
-        return;
-      }
-      window.openWompiPayment(planOrName, formattedPrice);
-    };
-
     /* ── Helper AJAX con XMLHttpRequest para WebView cautivo ── */
     function ajaxGet(url, cb) {
       var fullUrl = (window.API_BASE || '') + url;
@@ -1117,101 +1048,27 @@
         infoSec.setAttribute('hidden', '');
       }
 
-      // Actualizar la disponibilidad de compra y los precios de los planes.
-      renderPlans(_cachedPlans, false);
+      refreshWompiPlanPicker();
     }
 
     var _plansLoadedLive = false;
 
-    /* ── Render de Planes (Construcción segura DOM sin XSS) ── */
-    function renderPlans(plans, updateCache) {
-      if (!plans || !plans.length) {
-        plans = DEFAULT_FALLBACK_PLANS;
-      }
-      _cachedPlans = plans;
-      if (updateCache !== false) {
-        _plansLoadedLive = true;
-        try { localStorage.setItem('royota_cached_plans', JSON.stringify(_cachedPlans)); } catch (_) {}
-      }
-      var isOnlineActive = isOnlinePurchaseActive();
-      var sym = (_settings && _settings.currencySymbol) || '$';
-
-      plansList.textContent = '';
-      for (var i = 0; i < plans.length; i++) {
-        (function(p) {
-          var formattedPrice = sym + Number(p.price || 0).toLocaleString();
-          var itemDiv = document.createElement('div');
-          itemDiv.className = isOnlineActive ? 'plan-item' : 'plan-item plan-item-static';
-          itemDiv.style.cursor = isOnlineActive ? 'pointer' : 'default';
-          if (isOnlineActive) {
-            itemDiv.title = 'Comprar en línea con Wompi';
-            itemDiv.addEventListener('click', function() {
-              window.openWompiPayment(p, formattedPrice);
-            });
-          }
-
-          var left = document.createElement('div');
-          left.className = 'plan-info-left';
-          var nameElPlan = document.createElement('div');
-          nameElPlan.className = 'plan-name';
-          nameElPlan.textContent = p.name || '';
-          var metaEl = document.createElement('div');
-          metaEl.className = 'plan-meta';
-          var spDur = document.createElement('span');
-          spDur.textContent = '⏱ ' + (p.duration || '');
-          var spSpd = document.createElement('span');
-          spSpd.textContent = '⚡ ' + (p.speed_limit || '');
-          metaEl.appendChild(spDur);
-          metaEl.appendChild(spSpd);
-          left.appendChild(nameElPlan);
-          left.appendChild(metaEl);
-
-          var right = document.createElement('div');
-          right.className = 'plan-price-wrap';
-          var priceEl = document.createElement('div');
-          priceEl.className = 'plan-price';
-          priceEl.textContent = formattedPrice;
-          right.appendChild(priceEl);
-
-          if (isOnlineActive) {
-            var buyBtn = document.createElement('button');
-            buyBtn.type = 'button';
-            buyBtn.className = 'plan-buy-btn';
-            buyBtn.textContent = 'Comprar ⚡';
-            buyBtn.addEventListener('click', function(e) {
-              e.stopPropagation();
-              window.openWompiPayment(p, formattedPrice);
-            });
-            right.appendChild(buyBtn);
-          }
-
-          itemDiv.appendChild(left);
-          itemDiv.appendChild(right);
-          plansList.appendChild(itemDiv);
-        })(plans[i]);
-      }
-
-      if (!isOnlineActive) {
-        var noteDiv = document.createElement('div');
-        noteDiv.style.cssText = 'margin-top:12px; padding:10px 14px; background:rgba(0, 229, 255, 0.05); border:1px dashed rgba(0, 229, 255, 0.25); border-radius:10px; font-size:12px; color:#80cbc4; text-align:center; line-height:1.4;';
-        var strongTxt = document.createElement('strong');
-        strongTxt.textContent = 'Compra física en casetas: ';
-        noteDiv.appendChild(document.createTextNode('💵 '));
-        noteDiv.appendChild(strongTxt);
-        noteDiv.appendChild(document.createTextNode('Adquiere tu ficha en efectivo en cualquiera de nuestras casetas autorizadas (ver sección abajo 👇).'));
-        plansList.appendChild(noteDiv);
-      }
-
-      // Actualizar también la lista de planes dentro del modal Wompi si está visible
+    function refreshWompiPlanPicker() {
       var pickerWrap = document.getElementById('wompiPlanPickerWrap');
       if (pickerWrap && !pickerWrap.hasAttribute('hidden')) {
         renderWompiPlanPicker(_selectedWompiPlan && _selectedWompiPlan.id);
       }
     }
 
+    function updatePlans(plans) {
+      _cachedPlans = plans && plans.length ? plans : DEFAULT_FALLBACK_PLANS;
+      _plansLoadedLive = true;
+      try { localStorage.setItem('royota_cached_plans', JSON.stringify(_cachedPlans)); } catch (_) {}
+      refreshWompiPlanPicker();
+    }
+
     /* ── Inicialización Inmediata (0.00s de retraso) ── */
     renderSettings(null);
-    renderPlans(_cachedPlans, false);
 
     /* ── Carga y Sincronización en Tiempo Real desde Firestore o API ── */
     if (window.firebaseDb) {
@@ -1222,16 +1079,16 @@
       }
 
       if (window.firebaseDb.onPlansChange) {
-        window.firebaseDb.onPlansChange(renderPlans);
+        window.firebaseDb.onPlansChange(updatePlans);
       } else {
-        window.firebaseDb.getPlans().then(renderPlans).catch(function() { renderPlans(DEFAULT_FALLBACK_PLANS); });
+        window.firebaseDb.getPlans().then(updatePlans).catch(function() { updatePlans(DEFAULT_FALLBACK_PLANS); });
       }
 
       // Respaldo vía API REST si Firestore WebChannel tarda o está bloqueado en portal cautivo
       setTimeout(function() {
         if (!_plansLoadedLive) {
           ajaxGet('/api/plans', function (status, plans) {
-            if (status === 200 && plans && plans.length) renderPlans(plans);
+            if (status === 200 && plans && plans.length) updatePlans(plans);
           });
         }
       }, 2500);
@@ -1241,8 +1098,8 @@
         else renderSettings(null);
       });
       ajaxGet('/api/plans', function (status, plans) {
-        if (status === 200 && plans && plans.length) renderPlans(plans);
-        else renderPlans(DEFAULT_FALLBACK_PLANS);
+        if (status === 200 && plans && plans.length) updatePlans(plans);
+        else updatePlans(DEFAULT_FALLBACK_PLANS);
       });
     }
 
