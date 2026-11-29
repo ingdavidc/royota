@@ -306,10 +306,16 @@
             <strong style="color:#80e5ff; font-size:14.5px;">Pago automático</strong>
           </div>
           <p style="font-size:12px; color:#d7f7f4; margin:0 0 12px 0; line-height:1.45;">
-            Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará de inmediato en pantalla sin esperas.
+            Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará cuando se confirme el pago.
+          </p>
+          <p style="font-size:12px; color:#b9f6ca; margin:0 0 12px 0; line-height:1.45;">
+            ¿Sin datos móviles? Elige tu plan y activa <strong>3 minutos gratis de internet</strong> para completar el pago.
           </p>
           <button type="button" id="btnAbrirWompiDirecto" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 14px rgba(0, 229, 255, 0.35);">
             💳 Elegir plan y pagar en línea
+          </button>
+          <button type="button" id="btnResumeOnlinePayment" class="wompi-change-plan-btn" style="margin-top:10px;" hidden>
+            Consultar mi pago
           </button>
         </div>
       </div>
@@ -422,13 +428,14 @@
             </a>
 
             <!-- Botón de 3 minutos de cortesía para acceder a Wompi -->
-            <button type="button" id="btnWompiCortesia" style="width:100%; padding:9px 12px; background:rgba(0,229,255,0.1); border:1px solid rgba(0,229,255,0.3); color:#80e5ff; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer;">
-              ⏳ ¿Sin datos móviles? Activar 3 min gratis para pagar
+            <button type="button" id="btnWompiCortesia" style="width:100%; padding:9px 12px; background:rgba(0,229,255,0.1); border:1px solid rgba(0,229,255,0.3); color:#80e5ff; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer;" hidden>
+              Activar 3 minutos gratis para pagar
             </button>
 
             <!-- Aviso de estado para pase de 3 min de Wompi -->
-            <div id="wompiCortesiaNotice" hidden style="padding:9px 11px; background:rgba(105,240,174,0.12); border:1px solid rgba(105,240,174,0.4); border-radius:9px; font-size:12px; color:#b9f6ca; line-height:1.4; text-align:left;">
-              <strong id="wompiCortesiaNoticeTitle">⚡ ¡3 minutos gratis activos!</strong>
+            <div id="wompiCortesiaNotice" hidden aria-live="polite" style="padding:9px 11px; background:rgba(105,240,174,0.12); border:1px solid rgba(105,240,174,0.4); border-radius:9px; font-size:12px; color:#b9f6ca; line-height:1.4; text-align:left;">
+              <strong id="wompiCortesiaNoticeTitle"></strong>
+              <span id="wompiCortesiaCountdown" aria-hidden="true"></span>
               <span id="wompiCortesiaNoticeText"> Toca «Pagar en línea» para continuar.</span>
             </div>
           </div>
@@ -456,8 +463,9 @@
           <div id="wompiVoucherDisplay" style="font-size:24px; font-weight:900; letter-spacing:2px; color:#80e5ff; background:rgba(0,229,255,0.12); padding:12px; border-radius:10px; border:1px solid rgba(0,229,255,0.4); margin-bottom:14px; user-select:all;">
             WSP-XXXXX
           </div>
+          <p id="paidVoucherStatus" role="status" style="font-size:13px; color:#d7f7f4; margin:0 0 12px 0;"></p>
           <button type="button" id="btnWompiAutoLogin" class="btn-primary" style="width:100%; padding:13px; font-size:15px; font-weight:800;">
-            🚀 Conectar a Internet Ahora
+            Conectar a Internet
           </button>
         </div>
 
@@ -548,6 +556,9 @@
     var _currentOrderRef = null;
     var _selectedWompiPlan = null;
     var _wompiOrderReqId = 0;
+    var _confirmedPayment = null;
+    var _voucherSubmitting = false;
+    var savedOrderKey = 'royota_recent_online_payment';
 
     function stopWompiPolling() {
       if (_wompiPollTimer) {
@@ -556,46 +567,69 @@
       }
     }
 
-    function closeWompiModal() {
-      _wompiOrderReqId++;
-      stopWompiPolling();
+    function stopWompiCortesiaCountdown() {
       if (_wompiCortesiaTimer) {
         clearInterval(_wompiCortesiaTimer);
         _wompiCortesiaTimer = null;
       }
+    }
+
+    function closeWompiModal() {
+      if (_voucherSubmitting && _confirmedPayment) return;
+      _wompiOrderReqId++;
+      stopWompiPolling();
+      stopWompiCortesiaCountdown();
       var m = document.getElementById('wompiModal');
       if (m) m.setAttribute('hidden', '');
+    }
+
+    function onlinePaymentReturnUrl(reference) {
+      return window.location.origin + '/?modo=wompi_retorno&ref=' + encodeURIComponent(reference);
+    }
+
+    function rememberOnlineOrder(reference, courtesyExpiresAt) {
+      var previous = _savedOnlineOrder && _savedOnlineOrder.reference === reference ? _savedOnlineOrder : {};
+      _savedOnlineOrder = {
+        reference: reference,
+        mac: hasRouterMac ? clientMac : previous.mac || '',
+        courtesyExpiresAt: courtesyExpiresAt || previous.courtesyExpiresAt || '',
+        savedAt: Date.now(),
+      };
+      try {
+        localStorage.setItem(savedOrderKey, JSON.stringify(_savedOnlineOrder));
+      } catch (_) {}
+      document.getElementById('btnResumeOnlinePayment').removeAttribute('hidden');
     }
 
     function startWompiCortesiaCountdown(expiresAtIso) {
       var notice = document.getElementById('wompiCortesiaNotice');
       var titleEl = document.getElementById('wompiCortesiaNoticeTitle');
       var textEl = document.getElementById('wompiCortesiaNoticeText');
+      var countdown = document.getElementById('wompiCortesiaCountdown');
       var btnC = document.getElementById('btnWompiCortesia');
-      if (btnC) btnC.setAttribute('hidden', '');
-      if (!notice) return;
+      stopWompiCortesiaCountdown();
+      btnC.setAttribute('hidden', '');
       notice.removeAttribute('hidden');
 
-      var expMs = expiresAtIso ? new Date(expiresAtIso).getTime() : (Date.now() + 180000);
-      if (isNaN(expMs) || expMs <= Date.now()) expMs = Date.now() + 180000;
-
-      if (_wompiCortesiaTimer) clearInterval(_wompiCortesiaTimer);
+      var expMs = Date.parse(expiresAtIso);
+      titleEl.textContent = 'Internet de cortesía activo';
+      textEl.textContent = ' Toca «Pagar en línea» para continuar.';
       function tick() {
-        var remSec = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
+        var remSec = Math.ceil((expMs - Date.now()) / 1000);
+        if (!(remSec > 0)) {
+          stopWompiCortesiaCountdown();
+          titleEl.textContent = 'Terminó el internet de cortesía.';
+          countdown.textContent = '';
+          textEl.textContent = ' Si ya pagaste, espera la confirmación en esta pantalla.';
+          if (hasRouterMac) btnC.removeAttribute('hidden');
+          return;
+        }
         var m = Math.floor(remSec / 60);
         var s = remSec % 60;
-        var fmt = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
-        if (titleEl) titleEl.textContent = '⚡ ¡Internet gratis activo (' + fmt + ')!';
-        if (textEl) textEl.textContent = ' Toca «Pagar en línea» para continuar.';
-        if (remSec <= 0) {
-          clearInterval(_wompiCortesiaTimer);
-          _wompiCortesiaTimer = null;
-          if (titleEl) titleEl.textContent = '⌛ Tiempo de cortesía finalizado.';
-          if (textEl) textEl.textContent = ' Si ya pagaste espera un instante o reintenta.';
-        }
+        countdown.textContent = ' (' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s + ')';
       }
+      if (expMs > Date.now()) _wompiCortesiaTimer = setInterval(tick, 1000);
       tick();
-      _wompiCortesiaTimer = setInterval(tick, 1000);
     }
 
     function activateWompiCortesia3Min() {
@@ -604,17 +638,9 @@
       var textEl = document.getElementById('wompiCortesiaNoticeText');
       var btnC = document.getElementById('btnWompiCortesia');
 
-      // Fuera del hotspot, el cliente ya cuenta con conexión.
-      if (!hasRouterMac) {
-        if (notice) {
-          if (titleEl) titleEl.textContent = '✅ Ya cuentas con conexión a Internet activa.';
-          if (textEl) textEl.textContent = ' Toca «Pagar en línea» para continuar.';
-          notice.removeAttribute('hidden');
-        }
-        return;
-      }
-
-      if (_trialInFlight) return;
+      if (!hasRouterMac || !_currentOrderRef || _confirmedPayment || _trialInFlight) return;
+      var reference = _currentOrderRef;
+      var requestId = _wompiOrderReqId;
       _trialInFlight = true;
       if (btnC) {
         btnC.disabled = true;
@@ -630,7 +656,7 @@
         _trialInFlight = false;
         if (btnC) {
           btnC.disabled = false;
-          btnC.textContent = '⏳ ¿Sin datos móviles? Activar 3 min gratis para pagar';
+          btnC.textContent = 'Activar 3 minutos gratis para pagar';
         }
         if (msgErr && notice) {
           if (titleEl) titleEl.textContent = '⚠️ Aviso:';
@@ -643,14 +669,17 @@
       xhrT.ontimeout = function() { restoreWompiCortBtn('Tiempo de espera agotado. Intenta nuevamente.'); };
       xhrT.onreadystatechange = function() {
         if (xhrT.readyState !== 4) return;
+        if (requestId !== _wompiOrderReqId) {
+          restoreWompiCortBtn();
+          return;
+        }
         var data = {};
         try { data = JSON.parse(xhrT.responseText); } catch (_) {}
 
         if (xhrT.status === 200 && data && data.ok && data.code) {
-          // Redirigir al navegador externo regresando a la misma orden Wompi
-          var refToKeep = _currentOrderRef || '';
-          var dstWompiUrl = 'https://royota.dctelematica.com/?modo=wompi_retorno' +
-            '&ref=' + encodeURIComponent(refToKeep) +
+          rememberOnlineOrder(reference, data.expiresAt);
+          var dstWompiUrl = onlinePaymentReturnUrl(reference) +
+            '&mac=' + encodeURIComponent(clientMac) +
             '&cortesia=1' +
             '&exp=' + encodeURIComponent(data.expiresAt || '');
 
@@ -663,7 +692,9 @@
           var waitBeforeSubmit = (!data.ready && data.retryWaitMs) ? Number(data.retryWaitMs) : 0;
           setTimeout(function() {
             restoreWompiCortBtn();
-            submitMikrotikPayPassLogin(data.code, data.password || data.code, dstWompiUrl);
+            if (requestId === _wompiOrderReqId) {
+              submitMikrotikPayPassLogin(data.code, data.password || data.code, dstWompiUrl);
+            }
           }, waitBeforeSubmit);
         } else if (xhrT.status === 403) {
           restoreWompiCortBtn((data && data.error) ? data.error : 'Pases temporales de 3 min agotados por hoy. Puedes pagar en casetas.');
@@ -750,6 +781,7 @@
 
       _wompiOrderReqId++;
       stopWompiPolling();
+      stopWompiCortesiaCountdown();
 
       var modal = document.getElementById('wompiModal');
       var pickerWrap = document.getElementById('wompiPlanPickerWrap');
@@ -795,6 +827,9 @@
       _selectedWompiPlan = plan;
       var myReqId = ++_wompiOrderReqId;
       stopWompiPolling();
+      stopWompiCortesiaCountdown();
+      _currentOrderRef = null;
+      _confirmedPayment = null;
 
       var sym = (_settings && _settings.currencySymbol) || '$';
       var priceStr = formattedPrice || (sym + Number(plan.price || 0).toLocaleString());
@@ -821,7 +856,7 @@
       var cortNotice = document.getElementById('wompiCortesiaNotice');
       var cortBtn    = document.getElementById('btnWompiCortesia');
       if (cortNotice) cortNotice.setAttribute('hidden', '');
-      if (cortBtn) cortBtn.removeAttribute('hidden');
+      if (cortBtn) cortBtn.toggleAttribute('hidden', !hasRouterMac);
       if (summaryEl) summaryEl.removeAttribute('hidden');
       if (loadingWrap) loadingWrap.removeAttribute('hidden');
       modal.removeAttribute('hidden');
@@ -830,6 +865,7 @@
       var xhr = new XMLHttpRequest();
       xhr.open('POST', apiBase + '/api/payments/wompi/create-order', true);
       xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.timeout = 12000;
       xhr.onreadystatechange = function() {
         if (xhr.readyState !== 4) return;
         if (myReqId !== _wompiOrderReqId) return;
@@ -839,6 +875,7 @@
             var res = JSON.parse(xhr.responseText);
             if (res.success && res.order && res.order.reference && res.order.paymentUrl) {
               _currentOrderRef = res.order.reference;
+              rememberOnlineOrder(_currentOrderRef);
               if (checkoutLink) checkoutLink.href = res.order.paymentUrl;
 
               if (res.order.mode === 'sandbox') {
@@ -872,6 +909,7 @@
         }
         if (errorWrap) errorWrap.removeAttribute('hidden');
       };
+      xhr.ontimeout = xhr.onerror;
       xhr.send(JSON.stringify({
         plan_id: plan.id || '',
         plan_name: plan.name || '',
@@ -883,24 +921,31 @@
       stopWompiPolling();
       var apiBase = window.API_BASE || 'https://royota-bot.onrender.com';
       var restoredReturnView = false;
+      var requestId = _wompiOrderReqId;
+      var requestPending = false;
 
       function pollOnce() {
+        if (requestPending || requestId !== _wompiOrderReqId) return;
+        requestPending = true;
         var url = apiBase + '/api/payments/wompi/status/' + encodeURIComponent(reference);
         if (txIdHint) {
           url += '?tx_id=' + encodeURIComponent(txIdHint);
         }
         var xhr = new XMLHttpRequest();
         xhr.open('GET', url, true);
+        xhr.timeout = 9000;
         xhr.onreadystatechange = function() {
           if (xhr.readyState !== 4) return;
+          requestPending = false;
+          if (requestId !== _wompiOrderReqId) return;
           if (xhr.status === 200) {
             try {
               var data = JSON.parse(xhr.responseText);
               if (data.status === 'APPROVED' && data.voucher_code) {
-                stopWompiPolling();
-                showWompiPaymentSuccess(data.voucher_code);
+                showWompiPaymentSuccess(data.voucher_code, reference);
               } else if (data.status === 'DECLINED' || data.status === 'ERROR' || data.status === 'VOIDED') {
                 stopWompiPolling();
+                stopWompiCortesiaCountdown();
                 var errW = document.getElementById('wompiErrorWrap');
                 var errM = document.getElementById('wompiErrorMsg');
                 var checkoutW = document.getElementById('wompiCheckoutWrap');
@@ -949,24 +994,29 @@
                 if (sumEl) sumEl.removeAttribute('hidden');
                 if (checkoutWrap) checkoutWrap.removeAttribute('hidden');
 
-                if (typeof getQueryParam === 'function' && getQueryParam('cortesia') === '1') {
-                  startWompiCortesiaCountdown(getQueryParam('exp'));
+                var courtesyExpiresAt = getQueryParam('exp') || (_savedOnlineOrder && _savedOnlineOrder.reference === reference && _savedOnlineOrder.courtesyExpiresAt);
+                rememberOnlineOrder(reference, courtesyExpiresAt);
+                if (courtesyExpiresAt || getQueryParam('cortesia') === '1') {
+                  startWompiCortesiaCountdown(courtesyExpiresAt);
+                } else if (hasRouterMac) {
+                  document.getElementById('btnWompiCortesia').removeAttribute('hidden');
                 }
               }
             } catch (_) {}
           }
         };
+        xhr.onerror = xhr.ontimeout = function() { requestPending = false; };
         xhr.send();
       }
 
+      _wompiPollTimer = setInterval(pollOnce, 5000);
       if (txIdHint || isReturnMode) {
         pollOnce();
       }
-      _wompiPollTimer = setInterval(pollOnce, 2500);
     }
 
     function activatePaidVoucher(voucherCode) {
-      closeWompiModal();
+      if (!hasRouterMac || _voucherSubmitting) return;
       if (input) {
         input.removeAttribute('readonly');
         input.value = voucherCode;
@@ -980,23 +1030,27 @@
       }
     }
 
-    function showWompiPaymentSuccess(voucherCode) {
+    function showWompiPaymentSuccess(voucherCode, reference) {
       var successWrap = document.getElementById('wompiSuccessWrap');
       var voucherDisp = document.getElementById('wompiVoucherDisplay');
-      var pinIn = document.getElementById('codeInput');
+      var paidStatus = document.getElementById('paidVoucherStatus');
+      var paidButton = document.getElementById('btnWompiAutoLogin');
+
+      _wompiOrderReqId++;
+      stopWompiPolling();
+      stopWompiCortesiaCountdown();
+      _confirmedPayment = { code: voucherCode, reference: reference };
+      rememberOnlineOrder(reference);
 
       hideAllWompiViews();
       if (successWrap) successWrap.removeAttribute('hidden');
       if (voucherDisp) voucherDisp.textContent = voucherCode;
-      if (pinIn) {
-        pinIn.removeAttribute('readonly');
-        pinIn.value = voucherCode;
-      }
-
-      // Activar ficha en backend y conectar al MikroTik tras 1.2s
-      setTimeout(function() {
+      paidButton.toggleAttribute('hidden', !hasRouterMac);
+      if (hasRouterMac) {
         activatePaidVoucher(voucherCode);
-      }, 1200);
+      } else {
+        paidStatus.textContent = 'Guarda este código. Conéctate al WiFi de Río Royota e ingrésalo en el portal para activar tu ficha.';
+      }
     }
 
     /* ── Helper AJAX con XMLHttpRequest para WebView cautivo ── */
@@ -1166,7 +1220,19 @@
       } catch (_) { return null; }
     }
 
-    var qsMac       = getQueryParam('mac');
+    var _savedOnlineOrder = null;
+    var resumePaymentBtn = document.getElementById('btnResumeOnlinePayment');
+    try {
+      var savedOrder = JSON.parse(localStorage.getItem(savedOrderKey));
+      if (savedOrder && /^[\w-]{1,100}$/.test(savedOrder.reference) && Date.now() - savedOrder.savedAt < 86400000) {
+        _savedOnlineOrder = savedOrder;
+        resumePaymentBtn.removeAttribute('hidden');
+      }
+    } catch (_) {}
+
+    var qsRef       = getQueryParam('ref');
+    var matchingOrder = _savedOnlineOrder && _savedOnlineOrder.reference === qsRef ? _savedOnlineOrder : null;
+    var qsMac       = getQueryParam('mac') || (matchingOrder && matchingOrder.mac);
     var qsIp        = getQueryParam('ip');
     var qsLinkLogin = getQueryParam('link-login') || window.MIKROTIK_LOGIN_URL || 'http://192.168.20.1/login';
     var qsLinkOrig  = getQueryParam('link-orig')  || 'https://www.google.com';
@@ -1186,6 +1252,12 @@
     }
 
     // ── Eventos de Modal Wompi ──
+    resumePaymentBtn.addEventListener('click', function () {
+      if (!_savedOnlineOrder) return;
+      var url = onlinePaymentReturnUrl(_savedOnlineOrder.reference);
+      window.location.href = hasRouterMac ? url + '&mac=' + encodeURIComponent(clientMac) : url;
+    });
+
     var btnWClose = document.getElementById('btnWompiClose');
     if (btnWClose) btnWClose.addEventListener('click', closeWompiModal);
     var bdrop = document.getElementById('wompiModalBackdrop');
@@ -1234,8 +1306,7 @@
             try {
               var res = JSON.parse(xhr.responseText);
               if (res.voucher_code) {
-                stopWompiPolling();
-                showWompiPaymentSuccess(res.voucher_code);
+                showWompiPaymentSuccess(res.voucher_code, _currentOrderRef);
               }
             } catch (_) {}
           }
@@ -1260,20 +1331,6 @@
           activatePaidVoucher(pinVal);
         }
       });
-    }
-
-    // Retorno automático desde pasarela Wompi (?modo=wompi_retorno&ref=...&id=...)
-    var qsRef = getQueryParam('ref');
-    var qsWompiTxId = getQueryParam('id');
-    if (qsModo === 'wompi_retorno' && qsRef) {
-      var wModal = document.getElementById('wompiModal');
-      var wLoading = document.getElementById('wompiLoadingWrap');
-      if (wModal) {
-        hideAllWompiViews();
-        if (wLoading) wLoading.removeAttribute('hidden');
-        wModal.removeAttribute('hidden');
-        startWompiStatusPolling(qsRef, qsWompiTxId, true);
-      }
     }
 
     /* ── 4. Control anti-autofocus en iPhone / iOS CNA ── */
@@ -1409,6 +1466,7 @@
     /* ── 6. Activación de Ficha (SSOT Backend Render -> Firestore; sin falsos logins) ── */
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (_voucherSubmitting) return;
 
       var code = input.value.trim().toUpperCase();
       if (!code) {
@@ -1417,64 +1475,119 @@
         return;
       }
 
-      btn.disabled    = true;
+      var payment = _confirmedPayment && _confirmedPayment.code === code ? _confirmedPayment : null;
+      var paidStatus = document.getElementById('paidVoucherStatus');
+      var paidButton = document.getElementById('btnWompiAutoLogin');
+      var retries = 0;
+      _voucherSubmitting = true;
+      btn.disabled = true;
       btn.textContent = '🌊 Validando código…';
       info.setAttribute('hidden', '');
       hideStatus();
-
-      var fullUrl = (window.API_BASE || '') + '/api/vouchers/activate';
-      var xhr = new XMLHttpRequest();
-      xhr.open('POST', fullUrl, true);
-      xhr.setRequestHeader('Content-Type', 'application/json');
-      xhr.timeout = 9000;
-
-      function handleTransientFailure() {
-        btn.disabled    = false;
-        btn.textContent = '⚡ Conectar al Internet';
-        showStatus('⚠️ Error temporal de comunicación con el servidor. Verifica tu conexión Wi-Fi e intenta nuevamente.', 'warn');
+      if (payment) {
+        paidButton.disabled = true;
+        paidStatus.textContent = 'Activando tu ficha…';
       }
 
-      xhr.ontimeout = handleTransientFailure;
-      xhr.onerror   = handleTransientFailure;
+      function releaseActivation() {
+        _voucherSubmitting = false;
+        btn.disabled = false;
+        btn.textContent = '⚡ Conectar al Internet';
+        if (payment) paidButton.disabled = false;
+      }
 
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState !== 4) return;
-
-        var data;
-        try { data = JSON.parse(xhr.responseText); } catch (_) { data = {}; }
-
-        if (xhr.status === 200) {
-          btn.disabled    = false;
-          btn.textContent = '⚡ Conectar al Internet';
-          input.value     = '';
-          var waitRouterMs = (typeof data.retryWaitMs === 'number') ? data.retryWaitMs : 1000;
-          var okBanner = data.queuedForMikrotik
-            ? '⏳ Sincronizando tu ficha con el router (5 seg)…'
-            : (data.message || '¡Ficha activada con éxito!');
-          showStatus(okBanner, 'ok');
-
-          setText('cPlan',     data.plan);
-          setText('cDuration', data.duration);
-          setText('cSpeed',    data.speed);
-          setText('cExpires',  data.expires_at ? fmtDate(data.expires_at) : '—');
-          info.removeAttribute('hidden');
-
-          submitMikrotikLogin(code, okBanner, true, waitRouterMs);
-        } else if (xhr.status >= 400 && xhr.status < 500) {
-          btn.disabled    = false;
-          btn.textContent = '⚡ Conectar al Internet';
-          showStatus((data && data.error) ? data.error : 'Código no válido, expirado o ya utilizado.', 'error');
-        } else if (xhr.status === 503 && hasRouterMac && /^[A-Z0-9_-]{3,24}$/.test(code)) {
-          btn.disabled    = false;
-          btn.textContent = '⚡ Conectar al Internet';
-          submitMikrotikLogin(code, '⚡ Validando ficha directamente con el router WiFi…', true, 300);
-        } else {
-          handleTransientFailure();
+      function showActivationFailure(message, type) {
+        releaseActivation();
+        showStatus(message, type);
+        if (payment) {
+          paidStatus.textContent = message;
+          paidButton.textContent = 'Reintentar conexión';
         }
-      };
+      }
 
-      xhr.send(JSON.stringify({ code: code, mac: hasRouterMac ? clientMac : undefined, ip: qsIp }));
+      function requestActivation() {
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', (window.API_BASE || '') + '/api/vouchers/activate', true);
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        xhr.timeout = 9000;
+
+        function handleTransientFailure() {
+          var message = payment
+            ? 'Tu pago está confirmado. Tu código sigue disponible. Intenta conectar de nuevo.'
+            : '⚠️ Error temporal de comunicación con el servidor. Verifica tu conexión Wi-Fi e intenta nuevamente.';
+          showActivationFailure(message, 'warn');
+        }
+
+        xhr.ontimeout = handleTransientFailure;
+        xhr.onerror = handleTransientFailure;
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4 || xhr.status === 0) return;
+
+          var data;
+          try { data = JSON.parse(xhr.responseText); } catch (_) { data = {}; }
+
+          if (payment && (xhr.status === 202 || xhr.status === 409)) {
+            if (retries < 6) {
+              retries++;
+              paidStatus.textContent = 'Preparando tu conexión con la ficha pagada…';
+              setTimeout(requestActivation, 3000);
+            } else {
+              showActivationFailure('Tu pago está confirmado. El WiFi aún está preparando tu ficha. Toca «Reintentar conexión».', 'warn');
+            }
+          } else if (xhr.status === 200) {
+            var waitRouterMs = (typeof data.retryWaitMs === 'number') ? data.retryWaitMs : 1000;
+            var okBanner = data.queuedForMikrotik
+              ? '⏳ Sincronizando tu ficha con el router…'
+              : (data.message || '¡Ficha activada con éxito!');
+            if (payment) {
+              paidStatus.textContent = 'Conectando a internet con tu ficha…';
+              setTimeout(function () {
+                showActivationFailure('Si sigues en esta pantalla, toca «Reintentar conexión» con la misma ficha.', 'warn');
+              }, waitRouterMs + 8000);
+            } else {
+              releaseActivation();
+              input.value = '';
+            }
+
+            setText('cPlan',     data.plan);
+            setText('cDuration', data.duration);
+            setText('cSpeed',    data.speed);
+            setText('cExpires',  data.expires_at ? fmtDate(data.expires_at) : '—');
+            info.removeAttribute('hidden');
+            submitMikrotikLogin(code, okBanner, true, waitRouterMs);
+          } else if (xhr.status >= 400 && xhr.status < 500) {
+            showActivationFailure(data.error || 'Código no válido, expirado o ya utilizado.', 'error');
+          } else if (!payment && xhr.status === 503 && hasRouterMac && /^[A-Z0-9_-]{3,24}$/.test(code)) {
+            releaseActivation();
+            submitMikrotikLogin(code, '⚡ Validando ficha directamente con el router WiFi…', true, 300);
+          } else {
+            handleTransientFailure();
+          }
+        };
+
+        xhr.send(JSON.stringify({
+          code: code,
+          mac: hasRouterMac ? clientMac : undefined,
+          ip: qsIp,
+          payment_reference: payment ? payment.reference : undefined,
+        }));
+      }
+
+      requestActivation();
     });
+
+    // Retorno automático desde pasarela Wompi (?modo=wompi_retorno&ref=...&id=...)
+    var qsWompiTxId = getQueryParam('id');
+    if (qsModo === 'wompi_retorno' && qsRef) {
+      var wModal = document.getElementById('wompiModal');
+      var wLoading = document.getElementById('wompiLoadingWrap');
+      if (wModal) {
+        hideAllWompiViews();
+        if (wLoading) wLoading.removeAttribute('hidden');
+        wModal.removeAttribute('hidden');
+        startWompiStatusPolling(qsRef, qsWompiTxId, true);
+      }
+    }
 
     function setText(id, val) {
       var el = document.getElementById(id);

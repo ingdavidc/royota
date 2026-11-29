@@ -11,15 +11,20 @@ const config     = require('../config');
 const { getDb }  = require('../database');
 const { authRequired }   = require('../middleware/auth');
 const mikrotik           = require('../services/mikrotik-api');
+const wompiService       = require('../services/wompi-service');
 const { generateBatch, listBatches, getBatchVouchers, CHARSETS } = require('../services/voucher-generator');
 const { getBogotaDateStr } = require('../utils/helpers');
 const {
   REGEX_CODE,
   REGEX_MAC,
+  normalizeMac,
   activateVoucherSSOT,
   getVoucherSSOT,
   getWaTrialStatusSSOT,
   requestTempPaymentPassSSOT,
+  endPaymentPassSSOT,
+  unblockWaTrialSSOT,
+  ackMikrotikOps,
   setDoc,
   enqueueMikrotikOp,
 } = require('../services/firestore-store');
@@ -310,10 +315,25 @@ router.post('/activate', async (req, res) => {
   const db = getDb();
 
   try {
+    const paymentRef = String(req.body.payment_reference || '').trim();
+    const mac = normalizeMac(req.body.mac);
+    let paymentOrder = null;
+    if (mac && /^[\w-]{1,100}$/.test(paymentRef)) {
+      paymentOrder = await wompiService.getPaymentOrder(paymentRef);
+      if (!paymentOrder) {
+        return res.status(202).json({ pending: true });
+      }
+      if (paymentOrder.status !== 'APPROVED' || paymentOrder.voucher_code !== cleanCode) {
+        return res.status(409).json({ error: 'La ficha aún no está lista para esta orden.' });
+      }
+    }
+
+    const boundPayment = paymentOrder && normalizeMac(paymentOrder.client_mac) === mac;
     const result = await activateVoucherSSOT({
       code: cleanCode,
       mac: req.body?.mac,
       db,
+      deferTrialReset: Boolean(boundPayment),
     });
 
     if (!result.ok) {
@@ -324,8 +344,9 @@ router.post('/activate', async (req, res) => {
     }
 
     const v = result.voucher;
+    let queuedForMikrotik = result.queuedForMikrotik;
 
-    if (!result.reused && !config.mikrotik.cloudSyncOnly) {
+    if (!result.reused && queuedForMikrotik && !config.mikrotik.cloudSyncOnly) {
       try {
         await mikrotik.createHotspotUser(v.code, v.code, {
           profile:         v.profile_name || v.plan_name,
@@ -334,8 +355,22 @@ router.post('/activate', async (req, res) => {
           sharedUsers:     1,
           comment:         'Ficha generada por sistema ROYOTA',
         });
+        queuedForMikrotik = false;
+        await ackMikrotikOps({ voucherCodes: [v.code], db });
       } catch (mkErr) {
         console.warn('[Activate] Aviso push directo MikroTik (usará Cloud Sync):', mkErr.message);
+      }
+    }
+
+    if (boundPayment) {
+      try {
+        if (queuedForMikrotik || !(await endPaymentPassSSOT({ mac, paidCode: cleanCode, paidAt: paymentOrder.paid_at }))) {
+          return res.status(202).json({ pending: true });
+        }
+        unblockWaTrialSSOT({ mac, db }).catch(() => {});
+      } catch (err) {
+        console.warn('[Activate] Aviso preparando el cambio de sesión:', err.message);
+        return res.status(503).json({ error: 'No pudimos completar el cambio de conexión. Intenta conectar de nuevo con tu ficha.' });
       }
     }
 
@@ -355,9 +390,12 @@ router.post('/activate', async (req, res) => {
       expires_at:        v.expires_at,
       remainingSeconds:  v.remainingSeconds,
       reused:            Boolean(result.reused),
-      queuedForMikrotik: Boolean(result.queuedForMikrotik),
-      retryWaitMs:       result.queuedForMikrotik ? 5500 : 500,
+      queuedForMikrotik: Boolean(queuedForMikrotik),
+      retryWaitMs:       queuedForMikrotik ? 5500 : 500,
     });
+  } catch (err) {
+    console.warn('[Activate] Error temporal activando ficha:', err.message);
+    return res.status(503).json({ error: 'El servicio de activación no está disponible en este momento.' });
   } finally {
     _activatingCodes.delete(cleanCode);
   }
@@ -465,12 +503,18 @@ router.post('/trial/request', async (req, res) => {
   const rawMac = String(req.body?.mac || '').trim().toUpperCase().replace(/-/g, ':');
   if (!REGEX_MAC.test(rawMac)) {
     return res.status(400).json({
-      error: 'Se requiere una dirección MAC válida del Hotspot para solicitar el pase de pago.',
+      error: 'Conéctate al WiFi de Río Royota para activar los 3 minutos de cortesía.',
     });
   }
 
   const db = getDb();
-  const outcome = await requestTempPaymentPassSSOT({ mac: rawMac, db });
+  let outcome;
+  try {
+    outcome = await requestTempPaymentPassSSOT({ mac: rawMac, db });
+  } catch (err) {
+    console.warn('[Trial] Error temporal preparando la cortesía:', err.message);
+    return res.status(503).json({ error: 'No pudimos preparar la cortesía. Intenta de nuevo en unos segundos.' });
+  }
 
   if (!outcome.allowed) {
     return res.status(outcome.status || 403).json({
@@ -496,9 +540,7 @@ router.post('/trial/request', async (req, res) => {
     }
   }
 
-  const msg = outcome.attempts === 1
-    ? '¡Pase de pago por 3 minutos activado! Realiza tu transferencia y envía el comprobante por WhatsApp.'
-    : '¡Último pase de pago de hoy (3 minutos)! Completa tu pago y envía el comprobante por WhatsApp.';
+  const msg = 'Tienes hasta 3 minutos de internet de cortesía para completar el pago en línea.';
 
   res.json({
     ok: true,

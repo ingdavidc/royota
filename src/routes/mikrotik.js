@@ -1080,6 +1080,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     const userAddLines = [];
     const userRemoveLines = [];
     const bindingLines = [];
+    const payHandoffLines = [];
 
     for (const op of ops) {
       if (op.action === 'create_user' || op.action === 'create_pay_pass') {
@@ -1096,6 +1097,21 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         if (op.action === 'create_pay_pass') ackPayCodes.push(clean);
         else ackVoucherCodes.push(clean);
         handledCodes.add(clean);
+        markInFlight(_inFlightSync.queue, op.op_id);
+      } else if (op.action === 'end_pay_pass') {
+        const passCode = String(op.code || '');
+        const paidCode = String(op.paid_code || '');
+        const mac = normalizeMac(op.mac);
+        if (!/^P[A-Z0-9]{5}$/.test(passCode) || op.op_id !== `END_PAY_${passCode}` ||
+            !REGEX_CODE.test(paidCode) || paidCode === passCode || !REGEX_MAC.test(mac)) continue;
+        payHandoffLines.push(
+          `:if ([:len [/ip hotspot user find name="${paidCode}"]] > 0) do={ :do { ` +
+          `:local tempActive [/ip hotspot active find user="${passCode}" mac-address="${mac}"]; ` +
+          ':if ([:len $tempActive] > 0) do={ /ip hotspot active remove $tempActive }; ' +
+          `:local tempCookies [/ip hotspot cookie find user="${passCode}" mac-address="${mac}"]; ` +
+          ':if ([:len $tempCookies] > 0) do={ /ip hotspot cookie remove $tempCookies }; ' +
+          `:set payHandoffAcks ($payHandoffAcks . "${op.op_id},") } on-error={} }`
+        );
         markInFlight(_inFlightSync.queue, op.op_id);
       } else if (op.action === 'remove_user') {
         const clean = String(op.code || '').trim().toUpperCase();
@@ -1122,6 +1138,12 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     if (userAddLines.length) rscCommands += '\n/ip hotspot user\n' + userAddLines.join('\n') + '\n';
     if (userRemoveLines.length) rscCommands += '\n' + userRemoveLines.join('\n') + '\n';
     if (bindingLines.length) rscCommands += '\n/ip hotspot ip-binding\n' + bindingLines.join('\n') + '\n';
+    if (payHandoffLines.length) {
+      const baseUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
+      const ackUrl = `${baseUrl}/api/mikrotik/sync/ack?token=${config.mikrotik.syncToken}&q=`;
+      rscCommands += '\n:do {\n:local payHandoffAcks ""\n' + payHandoffLines.join('\n') +
+        `\n:if ([:len $payHandoffAcks] > 0) do={ /tool fetch url=("${ackUrl}" . $payHandoffAcks) check-certificate=no output=none }\n} on-error={}\n`;
+    }
   } catch (qErr) {
     console.error('[Cloud-Sync] Error procesando cola Firestore:', qErr.message);
   }
