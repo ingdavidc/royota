@@ -14,200 +14,6 @@
   <title>WiFi Río Royota — Conectarse</title>
   <link rel="stylesheet" href="./css/portal.css?v=8">
   <style>
-    /* Estilos Críticos para Compra en Línea (Inmunes a Caché de CDN) */
-    .payment-info-box {
-      background: rgba(4, 25, 33, 0.85) !important;
-      border: 1px solid rgba(0, 229, 255, 0.3) !important;
-      border-radius: 12px !important;
-      padding: 10px 14px !important;
-      margin-bottom: 12px !important;
-      text-align: center !important;
-    }
-    .payment-title {
-      font-size: 13.5px !important;
-      font-weight: 700 !important;
-      color: #00e5ff !important;
-      margin-bottom: 4px !important;
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      gap: 6px !important;
-    }
-    .payment-row {
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      flex-wrap: wrap !important;
-      gap: 6px 10px !important;
-      margin: 8px 0 6px !important;
-    }
-    .payment-num-label {
-      font-size: 12px !important;
-      color: #80cbc4 !important;
-      font-weight: 600 !important;
-      white-space: nowrap !important;
-    }
-    .payment-number-wrap {
-      display: inline-flex !important;
-      align-items: center !important;
-      gap: 8px !important;
-      white-space: nowrap !important;
-      background: rgba(0, 229, 255, 0.08) !important;
-      border: 1px solid rgba(0, 229, 255, 0.25) !important;
-      border-radius: 8px !important;
-      padding: 3px 8px !important;
-    }
-    .payment-number {
-      font-size: 17px !important;
-      font-family: 'Courier New', monospace !important;
-      font-weight: 800 !important;
-      color: #ffffff !important;
-      letter-spacing: 1px !important;
-      white-space: nowrap !important;
-    }
-    .btn-copy-num {
-      background: rgba(0, 229, 255, 0.2) !important;
-      border: 1px solid rgba(0, 229, 255, 0.5) !important;
-      color: #00e5ff !important;
-      border-radius: 6px !important;
-      font-size: 11px !important;
-      font-weight: 700 !important;
-      padding: 3px 8px !important;
-      cursor: pointer !important;
-      white-space: nowrap !important;
-    }
-    .payment-sub {
-      font-size: 11px !important;
-      color: #a7d7c5 !important;
-      line-height: 1.35 !important;
-    }
-    .action-buttons-grid {
-      display: flex !important;
-      flex-direction: column !important;
-      gap: 10px !important;
-      margin-top: 10px !important;
-    }
-    .btn-action-pay, .btn-action-wa {
-      display: flex !important;
-      align-items: center !important;
-      gap: 12px !important;
-      width: 100% !important;
-      padding: 12px 14px !important;
-      border-radius: 12px !important;
-      text-decoration: none !important;
-      cursor: pointer !important;
-      border: none !important;
-      box-sizing: border-box !important;
-      text-align: left !important;
-      font-family: inherit !important;
-      transition: transform 0.15s, box-shadow 0.15s !important;
-    }
-    .btn-action-pay {
-      background: linear-gradient(135deg, #0077b6 0%, #0096c7 100%) !important;
-      color: #ffffff !important;
-      box-shadow: 0 4px 14px rgba(0, 150, 199, 0.35) !important;
-    }
-    .btn-action-pay:hover {
-      transform: translateY(-1px) !important;
-      box-shadow: 0 6px 18px rgba(0, 150, 199, 0.45) !important;
-    }
-    .btn-action-wa {
-      background: linear-gradient(135deg, #25d366 0%, #128c7e 100%) !important;
-      color: #ffffff !important;
-      box-shadow: 0 4px 14px rgba(37, 211, 102, 0.35) !important;
-    }
-    .btn-action-wa:hover {
-      transform: translateY(-1px) !important;
-      box-shadow: 0 6px 18px rgba(37, 211, 102, 0.45) !important;
-    }
-    .btn-step-badge {
-      background: rgba(0, 0, 0, 0.3) !important;
-      color: #ffffff !important;
-      font-size: 11px !important;
-      font-weight: 800 !important;
-      text-transform: uppercase !important;
-      padding: 5px 8px !important;
-      border-radius: 6px !important;
-      letter-spacing: 0.5px !important;
-      white-space: nowrap !important;
-    }
-    .btn-action-text {
-      display: flex !important;
-      flex-direction: column !important;
-      flex: 1 !important;
-      min-width: 0 !important;
-    }
-    .btn-action-text strong {
-      font-size: 14px !important;
-      color: #ffffff !important;
-      line-height: 1.25 !important;
-    }
-    .btn-action-text small {
-      font-size: 11px !important;
-      color: rgba(255, 255, 255, 0.88) !important;
-      line-height: 1.2 !important;
-      margin-top: 2px !important;
-    }
-    .wa-active-banner {
-      background: rgba(4, 25, 33, 0.95) !important;
-      border: 1.5px solid #00b4d8 !important;
-      border-radius: 12px !important;
-      padding: 12px 14px !important;
-      margin-top: 12px !important;
-      text-align: center !important;
-    }
-    .active-banner-top {
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      flex-wrap: wrap !important;
-      gap: 8px !important;
-      font-size: 13px !important;
-      color: #e0f2f1 !important;
-    }
-    .timer-badge {
-      font-family: 'Courier New', monospace !important;
-      font-weight: 800 !important;
-      font-size: 15px !important;
-      color: #00e5ff !important;
-      background: rgba(0, 229, 255, 0.15) !important;
-      padding: 2px 7px !important;
-      border-radius: 6px !important;
-    }
-    .active-banner-hint {
-      font-size: 11.5px !important;
-      color: #80cbc4 !important;
-      margin: 6px 0 10px !important;
-      line-height: 1.4 !important;
-    }
-    .btn-exit-portal {
-      display: inline-flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      width: 100% !important;
-      padding: 10px 12px !important;
-      background: rgba(0, 229, 255, 0.15) !important;
-      border: 1px solid #00e5ff !important;
-      color: #00e5ff !important;
-      font-weight: 700 !important;
-      font-size: 12.5px !important;
-      border-radius: 8px !important;
-      cursor: pointer !important;
-    }
-    .btn-wa-blocked {
-      flex: 1 !important;
-      display: inline-flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      padding: 10px 12px !important;
-      background: #25d366 !important;
-      color: #ffffff !important;
-      font-weight: 700 !important;
-      font-size: 12px !important;
-      border-radius: 8px !important;
-      text-decoration: none !important;
-      text-align: center !important;
-    }
     .card-title-row.center-title {
       justify-content: center !important;
       text-align: center !important;
@@ -445,32 +251,6 @@
       </div>
     </header>
 
-    <!-- ══ BANNER ASISTENTE DE PAGO EXTERNO (?modo=pagando) ══ -->
-    <section id="pagandoBanner" class="card" hidden style="border:1.5px solid rgba(37,211,102,0.55); background:linear-gradient(155deg, rgba(6,44,48,0.96), rgba(4,24,33,0.98)); margin-bottom:16px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span class="pulse-dot"></span>
-          <strong style="font-size:15px; color:#69f0ae;">⏳ ¡3 Minutos Libres Activos para Pagar!</strong>
-        </div>
-        <span id="pagandoTimer" class="timer-badge" style="font-size:14px; padding:4px 10px;">03:00</span>
-      </div>
-      <p style="font-size:13px; color:#d7f7f4; line-height:1.45; margin:0 0 12px 0;">
-        1️⃣ Transfiere por <strong>Daviplata</strong> o <strong>Llave Bre-B</strong> al número autorizado:<br>
-        <strong id="pagandoPayPhone" style="font-size:16px; color:#80e5ff; letter-spacing:0.6px;">317 425 1419</strong>
-        <button type="button" id="btnPagandoCopyPay" class="btn-copy-num" style="margin-left:8px;">📋 Copiar</button>
-      </p>
-      <a id="btnPagandoWaLink" href="https://wa.me/573203778210" target="_blank" rel="noopener noreferrer" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:13px 16px; background:linear-gradient(135deg, #25d366 0%, #128c7e 100%); color:#ffffff; text-decoration:none; font-weight:800; font-size:14px; border-radius:12px; box-shadow:0 4px 14px rgba(37,211,102,0.35); box-sizing:border-box; margin-bottom:10px;">
-        💬 2️⃣ Abrir WhatsApp y Enviar Comprobante
-      </a>
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:#80cbc4; margin-bottom:10px;">
-        <span>Bot WhatsApp: <strong id="pagandoBotDisplay" style="color:#ffffff;">+57 320 377 8210</strong></span>
-        <button type="button" id="btnPagandoCopyBot" class="btn-copy-num">📋 Copiar WhatsApp</button>
-      </div>
-      <button type="button" id="btnPagandoHavePin" style="width:100%; padding:10px 12px; background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.35); color:#b2ebf2; border-radius:10px; font-weight:700; font-size:13px; cursor:pointer;">
-        🎫 Ya recibí mi PIN → Ingresarlo abajo
-      </button>
-    </section>
-
     <!-- ══ TARJETA 1: Ingreso y Activación de Ficha ═════════════ -->
     <section class="card" aria-labelledby="cardTitleActivation">
       <div class="card-title-row center-title">
@@ -518,6 +298,9 @@
       </div>
     </section>
 
+    <!-- Iframe de autenticación en MikroTik en segundo plano -->
+    <iframe name="login_target" id="loginTarget" style="display:none; width:0; height:0; border:0;" aria-hidden="true"></iframe>
+
     <!-- ══ TARJETA 2: Planes & Precios Disponibles (Colapsable / Acordeón) ══ -->
     <details class="card portal-accordion" id="plansSection">
       <summary>
@@ -531,7 +314,7 @@
       </summary>
       <div style="margin-top:14px;">
         <div class="plans-grid" id="plansList">
-          <div class="plan-item" onclick="pedirPlan('1 Hora Basico', '$2000')" style="cursor:pointer;" title="Pedir ficha por WhatsApp">
+          <div class="plan-item" onclick="pedirPlan('1 Hora Basico', '$2000')" style="cursor:pointer;" title="Comprar en línea con QR o Nequi">
             <div class="plan-info-left">
               <div class="plan-name">1 Hora Basico</div>
               <div class="plan-meta">
@@ -545,7 +328,7 @@
             </div>
           </div>
 
-          <div class="plan-item" onclick="pedirPlan('1 Hora Premium', '$3000')" style="cursor:pointer;" title="Pedir ficha por WhatsApp">
+          <div class="plan-item" onclick="pedirPlan('1 Hora Premium', '$3000')" style="cursor:pointer;" title="Comprar en línea con QR o Nequi">
             <div class="plan-info-left">
               <div class="plan-name">1 Hora Premium</div>
               <div class="plan-meta">
@@ -596,8 +379,7 @@
       </summary>
 
       <div style="margin-top:14px;">
-        <!-- Opción Principal: Pago Automático con QR Wompi -->
-        <div style="background:linear-gradient(135deg, rgba(0, 180, 216, 0.16) 0%, rgba(6, 44, 48, 0.85) 100%); border:1.5px solid rgba(0, 229, 255, 0.45); border-radius:12px; padding:14px; margin-bottom:14px; text-align:center;">
+        <div style="background:linear-gradient(135deg, rgba(0, 180, 216, 0.16) 0%, rgba(6, 44, 48, 0.85) 100%); border:1.5px solid rgba(0, 229, 255, 0.45); border-radius:12px; padding:14px; text-align:center;">
           <div style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:6px;">
             <span style="font-size:18px;">⚡</span>
             <strong style="color:#80e5ff; font-size:14.5px;">Pago Automático con QR o Nequi</strong>
@@ -609,90 +391,6 @@
             💳 Elegir Plan y Pagar con QR / Nequi
           </button>
         </div>
-
-        <!-- Opción Alternativa: Transferencia Manual Daviplata / WhatsApp -->
-        <details style="background:rgba(4, 24, 33, 0.6); border:1px solid rgba(0, 229, 255, 0.18); border-radius:10px; padding:8px 12px;">
-          <summary style="font-size:12.5px; color:#80cbc4; cursor:pointer; font-weight:700;">
-            O transferir manualmente por Daviplata / Bre-B (WhatsApp) ▼
-          </summary>
-          <div style="margin-top:12px;">
-            <!-- Opciones y Datos de Pago Directo -->
-            <div class="payment-info-box">
-              <div class="payment-title">
-                <span>💳</span>
-                <span>Paga por Daviplata o Bre-B</span>
-              </div>
-              <div class="payment-row">
-                <span class="payment-num-label">Número / Llave:</span>
-                <div class="payment-number-wrap">
-                  <strong class="payment-number" id="payPhoneDisplay">317 425 1419</strong>
-                  <button type="button" id="btnCopyPhone" class="btn-copy-num" title="Copiar número de pago">📋 Copiar</button>
-                </div>
-              </div>
-              <div class="payment-sub">Acepta transferencias Daviplata y llaves Bre-B de cualquier entidad</div>
-            </div>
-
-            <!-- Vista Activa (2 Botones ordenados y secuenciales) -->
-            <div id="waActiveWrap">
-              <div class="action-buttons-grid">
-                <!-- BOTÓN 1: Realizar Pago (Minimiza y da 3 min) -->
-                <button type="button" id="btnActivarCortesia" class="btn-action-pay" style="display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #0077b6 0%, #0096c7 100%); color:#ffffff; border:none; border-radius:12px; cursor:pointer; text-align:left; box-shadow:0 4px 14px rgba(0,150,199,0.35); box-sizing:border-box;">
-                  <span class="btn-step-badge" style="background:rgba(0,0,0,0.3); color:#ffffff; font-size:11px; font-weight:800; text-transform:uppercase; padding:5px 8px; border-radius:6px; white-space:nowrap;">Paso 1</span>
-                  <div class="btn-action-text" style="display:flex; flex-direction:column; flex:1; min-width:0;">
-                    <strong style="font-size:14px; color:#ffffff; line-height:1.25;">1. Realizar Pago (3 min libres)</strong>
-                    <small style="font-size:11px; color:rgba(255,255,255,0.88); line-height:1.2; margin-top:2px;">Habilita 3 min de internet y abre navegador para transferir</small>
-                  </div>
-                </button>
-
-                <!-- BOTÓN 2: Enviar Comprobante por WhatsApp -->
-                <a href="https://wa.me/573203778210" target="_blank" rel="noopener noreferrer" id="btnEnviarSoporteWa" class="btn-action-wa" role="button" style="display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #25d366 0%, #128c7e 100%); color:#ffffff !important; text-decoration:none !important; border:none; border-radius:12px; cursor:pointer; text-align:left; box-shadow:0 4px 14px rgba(37,211,102,0.35); box-sizing:border-box;">
-                  <span class="btn-step-badge wa" style="background:rgba(0,0,0,0.3); color:#ffffff; font-size:11px; font-weight:800; text-transform:uppercase; padding:5px 8px; border-radius:6px; white-space:nowrap;">Paso 2</span>
-                  <div class="btn-action-text" style="display:flex; flex-direction:column; flex:1; min-width:0;">
-                    <strong style="font-size:14px; color:#ffffff; line-height:1.25;">2. Enviar Comprobante WhatsApp</strong>
-                    <small style="font-size:11px; color:rgba(255,255,255,0.88); line-height:1.2; margin-top:2px;">Envía el pantallazo al bot para recibir tu código</small>
-                  </div>
-                </a>
-              </div>
-
-              <!-- Iframe oculto para autenticar en MikroTik en segundo plano -->
-              <iframe name="login_target" id="loginTarget" style="display:none; width:0; height:0; border:0;" aria-hidden="true"></iframe>
-
-              <!-- Banner de Navegación Activa (Aparece tras presionar el Paso 1) -->
-              <div id="waCountdownBox" class="wa-active-banner" hidden>
-                <div class="active-banner-top">
-                  <span class="pulse-dot"></span>
-                  <strong>⚡ ¡3 minutos de internet activos!</strong>
-                  <span class="timer-badge" id="waCountdownTimer">03:00</span>
-                </div>
-                <p class="active-banner-hint" id="waCountdownMsg">
-                  Abre tu <strong>Daviplata</strong> o app bancaria y transfiere. Luego toca el <strong>Paso 2</strong> para enviar el comprobante.
-                </p>
-                <button type="button" id="btnMinimizarPortal" class="btn-exit-portal">
-                  📱 Continuar en navegador / Salir del portal
-                </button>
-              </div>
-            </div>
-
-            <!-- Vista Bloqueada (2 intentos consumidos sin comprar ficha) -->
-            <div id="waBlockedWrap" hidden>
-              <div class="wa-blocked-title">
-                <span>🚫</span>
-                <span>Pases temporales de pago agotados hoy (2 de 2)</span>
-              </div>
-              <p class="wa-blocked-desc">
-                Has utilizado tus 2 pases temporales de hoy. Si ya transferiste, envía tu comprobante por WhatsApp al bot para recibir tu ficha o adquiérela en efectivo en casetas.
-              </p>
-              <div style="display:flex; gap:8px; margin-top:8px;">
-                <a href="https://wa.me/573203778210" target="_blank" rel="noopener noreferrer" id="btnWaBlocked" class="btn-wa-blocked" style="flex:1; display:inline-flex; align-items:center; justify-content:center; padding:10px 12px; background:#25d366; color:#ffffff !important; text-decoration:none !important; font-weight:700; font-size:12px; border-radius:8px; text-align:center;">
-                  💬 Enviar Comprobante WhatsApp
-                </a>
-                <button type="button" id="btnIrCasetas" class="wa-btn-casetas" style="flex:1;">
-                  🏪 Casetas Físicas
-                </button>
-              </div>
-            </div>
-          </div>
-        </details>
       </div>
     </details>
 
@@ -763,20 +461,15 @@
           <p style="font-size:13px; color:#80cbc4; margin-top:12px;">Generando código QR dinámico de Wompi...</p>
         </div>
 
-        <!-- Error con reintento y alternativa WhatsApp -->
+        <!-- Error con reintento -->
         <div id="wompiErrorWrap" hidden style="text-align:center; padding:14px 4px;">
           <span style="font-size:34px;">⚠️</span>
           <p id="wompiErrorMsg" style="font-size:13px; color:#ffd54f; margin:8px 0 14px 0; line-height:1.45;">
             No se pudo generar el cobro con Wompi en este momento.
           </p>
-          <div style="display:flex; flex-direction:column; gap:8px;">
-            <button type="button" id="btnWompiRetry" style="width:100%; padding:10px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:9px; font-weight:800; font-size:13px; cursor:pointer;">
-              🔄 Reintentar
-            </button>
-            <button type="button" id="btnWompiErrorWhatsApp" style="width:100%; padding:10px 14px; background:linear-gradient(135deg, #25d366 0%, #128c7e 100%); color:#ffffff; border:none; border-radius:9px; font-weight:800; font-size:13px; cursor:pointer;">
-              💬 Comprar por WhatsApp en su lugar
-            </button>
-          </div>
+          <button type="button" id="btnWompiRetry" style="width:100%; padding:10px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:9px; font-weight:800; font-size:13px; cursor:pointer;">
+            🔄 Reintentar
+          </button>
         </div>
 
         <!-- Contenedor del QR y Botones de Pago -->
@@ -799,7 +492,7 @@
               ⏳ ¿Sin datos móviles? Activar 3 min gratis para pagar
             </button>
 
-            <!-- Aviso de estado para pase de 3 min (Wompi directo, sin redirigir a WhatsApp) -->
+            <!-- Aviso de estado para pase de 3 min de Wompi -->
             <div id="wompiCortesiaNotice" hidden style="padding:9px 11px; background:rgba(105,240,174,0.12); border:1px solid rgba(105,240,174,0.4); border-radius:9px; font-size:12px; color:#b9f6ca; line-height:1.4; text-align:left;">
               <strong id="wompiCortesiaNoticeTitle">⚡ ¡3 minutos gratis activos!</strong>
               <span id="wompiCortesiaNoticeText"> Ya tienes conexión para pagar con Nequi, Bancolombia o PSE arriba.</span>
@@ -854,18 +547,6 @@
     var footerEl    = document.getElementById('footerBusinessName');
 
     var waSec              = document.getElementById('waSection');
-    var waActiveWrap       = document.getElementById('waActiveWrap');
-    var waBlockedWrap      = document.getElementById('waBlockedWrap');
-    var btnActivarCortesia = document.getElementById('btnActivarCortesia');
-    var btnEnviarSoporteWa = document.getElementById('btnEnviarSoporteWa');
-    var btnCopyPhone       = document.getElementById('btnCopyPhone');
-    var payPhoneDisplay    = document.getElementById('payPhoneDisplay');
-    var btnWaBlocked       = document.getElementById('btnWaBlocked');
-    var waCountdownBox     = document.getElementById('waCountdownBox');
-    var waCountdownTimer   = document.getElementById('waCountdownTimer');
-    var waCountdownMsg     = document.getElementById('waCountdownMsg');
-    var btnMinimizarPortal = document.getElementById('btnMinimizarPortal');
-    var btnIrCasetas       = document.getElementById('btnIrCasetas');
     var kiosksSec          = document.getElementById('kiosksSection');
 
     var infoSec     = document.getElementById('infoSection');
@@ -878,11 +559,8 @@
     var DEFAULT_SETTINGS = {
       business_name:          'R\u00edo Royota',
       business_slogan:        'Un para\u00edso natural junto al r\u00edo \u2022 Conexi\u00f3n WiFi',
-      whatsapp_number:        '573203778210',
-      payment_phone:          '3174251419',
       online_purchase_active: true,
       wompi_mode:             'production',
-      whatsapp_message:       '\u00a1Hola! Estoy en R\u00edo Royota y deseo comprar una ficha de internet WiFi.',
       info_active:            true,
       info_badge:       'Avisos & Servicios del Balneario',
       info_title:       '\u00a1Bienvenidos a R\u00edo Royota!',
@@ -923,31 +601,6 @@
       }
     } catch (_) {}
 
-    /* ── Helper de apertura universal HTTPS a WhatsApp (evita fallos de esquema whatsapp:// en iOS CNA) ── */
-    var _defaultWaMsg = '¡Hola! Estoy en Río Royota y deseo comprar una ficha de internet WiFi.';
-    var _pendingWaMsg = null;
-
-    function buildWhatsAppHttpsUrl(rawNum, msgText) {
-      var num = String(rawNum || '').replace(/[^\d]/g, '');
-      if (!num) num = '573203778210';
-      if (num.length === 10 && num.startsWith('3')) {
-        num = '57' + num;
-      }
-      var encoded = encodeURIComponent(msgText || _defaultWaMsg);
-      return 'https://wa.me/' + num + '?text=' + encoded;
-    }
-
-    function openWhatsAppDirect(rawNum, msgText) {
-      var targetUrl = buildWhatsAppHttpsUrl(rawNum, msgText);
-      var opened = null;
-      try {
-        opened = window.open(targetUrl, '_blank', 'noopener,noreferrer');
-      } catch (_) {}
-      if (!opened) {
-        window.location.href = targetUrl;
-      }
-    }
-
     /* ── Helper de verificación de compra en línea activa ── */
     function isOnlinePurchaseActive() {
       var v = _settings && _settings.online_purchase_active;
@@ -959,6 +612,7 @@
        ══════════════════════════════════════════════════════════════ */
     var _wompiPollTimer = null;
     var _wompiCortesiaTimer = null;
+    var _trialInFlight = false;
     var _currentOrderRef = null;
     var _selectedWompiPlan = null;
     var _wompiOrderReqId = 0;
@@ -1018,7 +672,7 @@
       var textEl = document.getElementById('wompiCortesiaNoticeText');
       var btnC = document.getElementById('btnWompiCortesia');
 
-      // Si ya está fuera del hotspot (ya conectado a internet), NUNCA abrir WhatsApp ni simular cortesía
+      // Fuera del hotspot, el cliente ya cuenta con conexión.
       if (!hasRouterMac) {
         if (notice) {
           if (titleEl) titleEl.textContent = '✅ Ya cuentas con conexión a Internet activa.';
@@ -1061,14 +715,7 @@
         try { data = JSON.parse(xhrT.responseText); } catch (_) {}
 
         if (xhrT.status === 200 && data && data.ok && data.code) {
-          _waTrialState.date      = getTodayColombia();
-          _waTrialState.attempts  = data.attempt || 1;
-          _waTrialState.blocked   = Boolean(data.blocked);
-          _waTrialState.unblocked = false;
-          saveLocalTrialState();
-          renderWaTrialUI();
-
-          // Redirigir al navegador externo regresando a ESTA MISMA orden Wompi
+          // Redirigir al navegador externo regresando a la misma orden Wompi
           var refToKeep = _currentOrderRef || '';
           var dstWompiUrl = 'https://royota.dctelematica.com/?modo=wompi_retorno' +
             '&ref=' + encodeURIComponent(refToKeep) +
@@ -1087,11 +734,6 @@
             submitMikrotikPayPassLogin(data.code, data.password || data.code, dstWompiUrl);
           }, waitBeforeSubmit);
         } else if (xhrT.status === 403) {
-          _waTrialState.date      = getTodayColombia();
-          _waTrialState.attempts  = (data && data.attempts) ? data.attempts : 2;
-          _waTrialState.blocked   = true;
-          saveLocalTrialState();
-          renderWaTrialUI();
           restoreWompiCortBtn((data && data.error) ? data.error : 'Pases temporales de 3 min agotados por hoy. Puedes pagar en casetas.');
         } else {
           restoreWompiCortBtn((data && data.error) ? data.error : 'No se pudo habilitar el pase temporal.');
@@ -1185,18 +827,6 @@
       hideAllWompiViews();
       pickerWrap.removeAttribute('hidden');
       modal.removeAttribute('hidden');
-    };
-
-    window.pedirPlanWhatsApp = function(planName, formattedPrice) {
-      var biz = _settings && _settings.business_name ? _settings.business_name : 'Río Royota';
-      var planMsg = '¡Hola! Deseo comprar la ficha de internet de ' + (planName || '') + ' (' + (formattedPrice || '') + ') en ' + biz + '. Adjunto mi comprobante de pago:';
-      _pendingWaMsg = planMsg;
-      if (hasRouterMac && qsModo !== 'pagando') {
-        if (waSec) waSec.open = true;
-        triggerPaymentTrialFlow(planMsg);
-        return;
-      }
-      openWhatsAppSupport(planMsg);
     };
 
     window.openWompiPayment = function(planOrName, formattedPrice) {
@@ -1300,7 +930,7 @@
 
         if (loadingWrap) loadingWrap.setAttribute('hidden', '');
         if (errorMsgEl) {
-          errorMsgEl.textContent = 'No se pudo generar el cobro automático con Wompi para "' + (plan.name || 'este plan') + '". Puedes reintentar, cambiar de plan o continuar por WhatsApp.';
+          errorMsgEl.textContent = 'No se pudo generar el cobro automático con Wompi para "' + (plan.name || 'este plan') + '". Puedes reintentar o cambiar de plan.';
         }
         if (errorWrap) errorWrap.removeAttribute('hidden');
       };
@@ -1308,7 +938,7 @@
         if (myReqId !== _wompiOrderReqId) return;
         if (loadingWrap) loadingWrap.setAttribute('hidden', '');
         if (errorMsgEl) {
-          errorMsgEl.textContent = 'Error de conexión con el servidor de pagos. Verifica tu conexión o continúa por WhatsApp.';
+          errorMsgEl.textContent = 'Error de conexión con el servidor de pagos. Verifica tu conexión e intenta de nuevo.';
         }
         if (errorWrap) errorWrap.removeAttribute('hidden');
       };
@@ -1480,25 +1110,6 @@
         sloganEl.textContent = _settings.business_slogan;
       }
       var biz = _settings.business_name || 'Río Royota';
-      _defaultWaMsg = _settings.whatsapp_message || ('¡Hola! Estoy en ' + biz + ' y deseo comprar una ficha de internet WiFi.');
-      if (payPhoneDisplay) {
-        var numToPay = (_settings && _settings.payment_phone) ? _settings.payment_phone : '3174251419';
-        var rawPhone = String(numToPay).replace(/\D/g, '');
-        if (rawPhone.startsWith('57') && rawPhone.length === 12) rawPhone = rawPhone.substring(2);
-        if (rawPhone.length === 10) {
-          payPhoneDisplay.textContent = rawPhone.substring(0, 3) + ' ' + rawPhone.substring(3, 6) + ' ' + rawPhone.substring(6);
-        } else {
-          payPhoneDisplay.textContent = '317 425 1419';
-        }
-      }
-
-      var waNumNow = (_settings && _settings.whatsapp_number) ? _settings.whatsapp_number : '573203778210';
-      var waHrefNow = buildWhatsAppHttpsUrl(waNumNow, _defaultWaMsg);
-      if (btnEnviarSoporteWa) btnEnviarSoporteWa.setAttribute('href', waHrefNow);
-      if (btnWaBlocked) btnWaBlocked.setAttribute('href', waHrefNow);
-      var pWaLink = document.getElementById('btnPagandoWaLink');
-      if (pWaLink) pWaLink.setAttribute('href', waHrefNow);
-
       var isOnlineActive = isOnlinePurchaseActive();
       if (isOnlineActive) {
         waSec.removeAttribute('hidden');
@@ -1518,7 +1129,7 @@
         infoSec.setAttribute('hidden', '');
       }
 
-      // Re-renderizar planes con el número y moneda actualizados
+      // Actualizar la disponibilidad de compra y los precios de los planes.
       renderPlans(_cachedPlans, false);
     }
 
@@ -1702,16 +1313,6 @@
       });
     }
 
-    /* ── Helper de Fecha Colombia (América/Bogotá GMT-5) ── */
-    function getTodayColombia() {
-      try {
-        return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
-      } catch (_) {
-        var d = new Date();
-        return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
-      }
-    }
-
     /* ── 3. Parámetros de redirección MikroTik Hotspot ── */
     function getQueryParam(name) {
       try {
@@ -1726,12 +1327,6 @@
     var qsLinkOrig  = getQueryParam('link-orig')  || 'https://www.google.com';
     var qsError     = getQueryParam('error');
     var qsModo      = getQueryParam('modo');
-    var qsBotParam  = getQueryParam('wa');
-    var qsPayParam  = getQueryParam('pay');
-    var qsExpParam  = getQueryParam('exp');
-    var qsMsgParam  = getQueryParam('msg');
-    if (qsMsgParam) _pendingWaMsg = qsMsgParam;
-
     var normRouterMac = String(qsMac || '').trim().toUpperCase().replace(/-/g, ':');
     var hasRouterMac = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(normRouterMac);
     var clientMac = hasRouterMac ? normRouterMac : '';
@@ -1744,91 +1339,6 @@
         }
       } catch (_) { clientMac = 'DEVICE-ROYOTA'; }
     }
-
-    function formatDisplayPhone10(raw) {
-      var digits = String(raw || '').replace(/\D/g, '');
-      if (digits.startsWith('57') && digits.length === 12) digits = digits.substring(2);
-      if (digits.length === 10) {
-        return digits.substring(0, 3) + ' ' + digits.substring(3, 6) + ' ' + digits.substring(6);
-      }
-      return digits || '317 425 1419';
-    }
-
-    function initPagandoModeBanner() {
-      var pBanner = document.getElementById('pagandoBanner');
-      if (!pBanner || qsModo !== 'pagando') return;
-      pBanner.removeAttribute('hidden');
-
-      var botRaw = qsBotParam || (_settings && _settings.whatsapp_number) || '573203778210';
-      var payRaw = qsPayParam || (_settings && _settings.payment_phone) || '3174251419';
-
-      var botDigits = String(botRaw).replace(/\D/g, '');
-      if (botDigits.length === 10 && botDigits.startsWith('3')) botDigits = '57' + botDigits;
-
-      var pPayEl = document.getElementById('pagandoPayPhone');
-      var pBotEl = document.getElementById('pagandoBotDisplay');
-      var pWaLink = document.getElementById('btnPagandoWaLink');
-      var pTimerEl = document.getElementById('pagandoTimer');
-
-      if (pPayEl) pPayEl.textContent = formatDisplayPhone10(payRaw);
-      if (pBotEl) pBotEl.textContent = '+' + botDigits;
-      if (pWaLink) pWaLink.setAttribute('href', buildWhatsAppHttpsUrl(botDigits, _pendingWaMsg || _defaultWaMsg));
-
-      var btnCopyP = document.getElementById('btnPagandoCopyPay');
-      if (btnCopyP) {
-        btnCopyP.addEventListener('click', function() {
-          var cleanPay = String(payRaw).replace(/\D/g, '').replace(/^57/, '');
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(cleanPay).then(function() {
-              btnCopyP.textContent = '✅ ¡Copiado!';
-              setTimeout(function() { btnCopyP.textContent = '📋 Copiar'; }, 2000);
-            }).catch(function(){});
-          }
-        });
-      }
-
-      var btnCopyB = document.getElementById('btnPagandoCopyBot');
-      if (btnCopyB) {
-        btnCopyB.addEventListener('click', function() {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText('+' + botDigits).then(function() {
-              btnCopyB.textContent = '✅ ¡Copiado!';
-              setTimeout(function() { btnCopyB.textContent = '📋 Copiar WhatsApp'; }, 2000);
-            }).catch(function(){});
-          }
-        });
-      }
-
-      var btnHavePin = document.getElementById('btnPagandoHavePin');
-      if (btnHavePin) {
-        btnHavePin.addEventListener('click', function() {
-          if (input) {
-            input.removeAttribute('readonly');
-            input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            input.focus();
-          }
-        });
-      }
-
-      if (pTimerEl) {
-        var expMs = qsExpParam ? new Date(qsExpParam).getTime() : (Date.now() + 180000);
-        if (isNaN(expMs) || expMs <= Date.now()) expMs = Date.now() + 180000;
-        var tick = function() {
-          var remSec = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
-          var m = Math.floor(remSec / 60);
-          var s = remSec % 60;
-          pTimerEl.textContent = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
-          if (remSec <= 0 && pagTimerInterval) {
-            clearInterval(pagTimerInterval);
-            pTimerEl.textContent = '00:00';
-          }
-        };
-        tick();
-        var pagTimerInterval = setInterval(tick, 1000);
-      }
-    }
-
-    initPagandoModeBanner();
 
     // ── Eventos de Modal Wompi ──
     var btnWClose = document.getElementById('btnWompiClose');
@@ -1857,20 +1367,6 @@
           window.openWompiPayment(_selectedWompiPlan);
         } else {
           window.openWompiPlanPicker();
-        }
-      });
-    }
-
-    var btnWErrorWa = document.getElementById('btnWompiErrorWhatsApp');
-    if (btnWErrorWa) {
-      btnWErrorWa.addEventListener('click', function() {
-        var pl = _selectedWompiPlan;
-        closeWompiModal();
-        if (pl) {
-          var sym = (_settings && _settings.currencySymbol) || '$';
-          window.pedirPlanWhatsApp(pl.name, sym + Number(pl.price || 0).toLocaleString());
-        } else {
-          openWhatsAppSupport();
         }
       });
     }
@@ -1935,298 +1431,7 @@
       }
     }
 
-    /* ── 4. Estado y Restricción Diaria de Pase de Pago (3 min x 2 intentos) ── */
-    var _waTrialState = {
-      date: getTodayColombia(),
-      attempts: 0,
-      blocked: false,
-      unblocked: false
-    };
-
-    function loadLocalTrialState() {
-      var today = getTodayColombia();
-      try {
-        var raw = localStorage.getItem('royota_wa_trial_' + clientMac);
-        if (raw) {
-          var parsed = JSON.parse(raw);
-          if (parsed && parsed.date === today) {
-            _waTrialState = parsed;
-          } else {
-            _waTrialState = { date: today, attempts: 0, blocked: false, unblocked: false };
-            saveLocalTrialState();
-          }
-        }
-      } catch (_) {}
-    }
-
-    function saveLocalTrialState() {
-      try {
-        localStorage.setItem('royota_wa_trial_' + clientMac, JSON.stringify(_waTrialState));
-      } catch (_) {}
-    }
-
-    function renderWaTrialUI() {
-      var today = getTodayColombia();
-      if (_waTrialState.date !== today) {
-        _waTrialState = { date: today, attempts: 0, blocked: false, unblocked: false };
-        saveLocalTrialState();
-      }
-
-      var isBlocked = (_waTrialState.blocked === true || _waTrialState.attempts >= 2) && !_waTrialState.unblocked;
-
-      if (isBlocked) {
-        waSec.classList.add('wa-blocked');
-        if (waActiveWrap) waActiveWrap.setAttribute('hidden', '');
-        if (waBlockedWrap) waBlockedWrap.removeAttribute('hidden');
-      } else {
-        waSec.classList.remove('wa-blocked');
-        if (waBlockedWrap) waBlockedWrap.setAttribute('hidden', '');
-        if (waActiveWrap) waActiveWrap.removeAttribute('hidden');
-
-        if (btnActivarCortesia) {
-          var strongEl = btnActivarCortesia.querySelector('strong');
-          var smallEl  = btnActivarCortesia.querySelector('small');
-          if (!hasRouterMac) {
-            if (strongEl) strongEl.textContent = '1. Ir a WhatsApp para Pagar';
-            if (smallEl)  smallEl.textContent  = 'Ya estás conectado a Internet; realiza tu pago y envía el comprobante';
-          } else if (_waTrialState.attempts === 0) {
-            if (strongEl) strongEl.textContent = '1. Realizar Pago (3 min libres)';
-            if (smallEl)  smallEl.textContent  = 'Habilita 3 min de internet y abre navegador para transferir';
-          } else if (_waTrialState.attempts === 1) {
-            if (strongEl) strongEl.textContent = '⚠️ 1. Último pase hoy (3 min libres)';
-            if (smallEl)  smallEl.textContent  = 'Última oportunidad de 3 min para completar tu pago hoy';
-          }
-        }
-      }
-    }
-
-    function syncWaTrialState() {
-      loadLocalTrialState();
-      renderWaTrialUI();
-
-      if (!hasRouterMac) return;
-
-      ajaxGet('/api/vouchers/trial/status?mac=' + encodeURIComponent(clientMac), function(status, data) {
-        if (status === 200 && data) {
-          _waTrialState.attempts  = data.attempts || 0;
-          _waTrialState.blocked   = Boolean(data.blocked);
-          _waTrialState.unblocked = Boolean(data.unblocked);
-          _waTrialState.date      = getTodayColombia();
-          saveLocalTrialState();
-          renderWaTrialUI();
-        }
-      });
-    }
-
-    syncWaTrialState();
-
-    // Desbloquear UI local si compra e ingresa una ficha física
-    function unblockClientFromTrial() {
-      _waTrialState.blocked   = false;
-      _waTrialState.unblocked = true;
-      _waTrialState.attempts  = 0;
-      saveLocalTrialState();
-      renderWaTrialUI();
-    }
-
-    // Botón para desplegar casetas físicas si está bloqueado
-    if (btnIrCasetas) {
-      btnIrCasetas.addEventListener('click', function(e) {
-        e.preventDefault();
-        if (kiosksSec) {
-          kiosksSec.open = true;
-          kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      });
-    }
-
-    /* ── PASO 1: Solicitar pase temporal SSOT (PAYPOOL 3m) y abrir navegador fuera de CNA ── */
-    var _countdownTimerId = null;
-    var _trialInFlight = false;
-
-    function triggerPaymentTrialFlow(customWaMsg) {
-      if (customWaMsg) _pendingWaMsg = customWaMsg;
-      if (!isOnlinePurchaseActive()) {
-        if (kiosksSec) {
-          kiosksSec.open = true;
-          kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        return;
-      }
-
-      // Si está fuera del portal cautivo (sin MAC de router), abre WhatsApp directamente
-      if (!hasRouterMac) {
-        if (waSec) waSec.open = true;
-        openWhatsAppSupport(_pendingWaMsg);
-        return;
-      }
-
-      if (_trialInFlight) return;
-      _trialInFlight = true;
-
-      var strongEl = btnActivarCortesia ? btnActivarCortesia.querySelector('strong') : null;
-      var smallEl  = btnActivarCortesia ? btnActivarCortesia.querySelector('small') : null;
-      if (btnActivarCortesia) btnActivarCortesia.disabled = true;
-      if (strongEl) strongEl.textContent = '⏳ Solicitando pase de pago (3 min)...';
-      if (smallEl)  smallEl.textContent  = 'Validando con el servidor seguro...';
-
-      var xhrT = new XMLHttpRequest();
-      xhrT.open('POST', (window.API_BASE || '') + '/api/vouchers/trial/request', true);
-      xhrT.setRequestHeader('Content-Type', 'application/json');
-      xhrT.timeout = 9000;
-
-      function restoreBtn() {
-        _trialInFlight = false;
-        if (btnActivarCortesia) btnActivarCortesia.disabled = false;
-        renderWaTrialUI();
-      }
-
-      xhrT.onerror = function() {
-        restoreBtn();
-        showStatus('⚠️ Sin conexión con el servidor para otorgar el pase. Intenta de nuevo en unos segundos.', 'warn');
-      };
-      xhrT.ontimeout = function() {
-        restoreBtn();
-        showStatus('⚠️ Tiempo de espera agotado. Intenta tocar el Paso 1 nuevamente.', 'warn');
-      };
-
-      xhrT.onreadystatechange = function() {
-        if (xhrT.readyState !== 4) return;
-        var data = {};
-        try { data = JSON.parse(xhrT.responseText); } catch (_) {}
-
-        if (xhrT.status === 200 && data && data.ok && data.code) {
-          _waTrialState.date      = getTodayColombia();
-          _waTrialState.attempts  = data.attempt || 1;
-          _waTrialState.blocked   = Boolean(data.blocked);
-          _waTrialState.unblocked = false;
-          saveLocalTrialState();
-          renderWaTrialUI();
-
-          var botNum = (_settings && _settings.whatsapp_number) ? _settings.whatsapp_number : '573203778210';
-          var payNum = (_settings && _settings.payment_phone) ? _settings.payment_phone : '3174251419';
-          var dstPagoUrl = 'https://royota.dctelematica.com/?modo=pagando' +
-            '&wa=' + encodeURIComponent(botNum) +
-            '&pay=' + encodeURIComponent(payNum) +
-            '&exp=' + encodeURIComponent(data.expiresAt || '') +
-            (_pendingWaMsg ? ('&msg=' + encodeURIComponent(_pendingWaMsg)) : '');
-
-          if (waCountdownBox) {
-            waCountdownBox.removeAttribute('hidden');
-            var secondsLeft = 180;
-            if (_countdownTimerId) clearInterval(_countdownTimerId);
-            waCountdownTimer.textContent = '03:00';
-            waCountdownMsg.innerHTML = '⚡ <strong>¡3 minutos libres activándose!</strong> Te redirigiremos automáticamente para que pagues y envíes el comprobante por WhatsApp.';
-            _countdownTimerId = setInterval(function() {
-              secondsLeft--;
-              if (secondsLeft <= 0) {
-                clearInterval(_countdownTimerId);
-                waCountdownTimer.textContent = '00:00';
-                waCountdownBox.setAttribute('hidden', '');
-              } else {
-                var m = Math.floor(secondsLeft / 60);
-                var s = secondsLeft % 60;
-                waCountdownTimer.textContent = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
-              }
-            }, 1000);
-          }
-
-          var waitBeforeSubmit = (!data.ready && data.retryWaitMs) ? Number(data.retryWaitMs) : 0;
-          if (waitBeforeSubmit > 0) {
-            if (strongEl) strongEl.textContent = '⏳ Sincronizando router (3s)...';
-          }
-          setTimeout(function() {
-            restoreBtn();
-            submitMikrotikPayPassLogin(data.code, data.password || data.code, dstPagoUrl);
-          }, waitBeforeSubmit);
-        } else if (xhrT.status === 403) {
-          _waTrialState.date      = getTodayColombia();
-          _waTrialState.attempts  = (data && data.attempts) ? data.attempts : 2;
-          _waTrialState.blocked   = true;
-          saveLocalTrialState();
-          restoreBtn();
-          showStatus((data && data.error) ? data.error : 'Pases temporales agotados hoy.', 'warn');
-          if (kiosksSec) {
-            kiosksSec.open = true;
-            kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
-        } else {
-          restoreBtn();
-          showStatus((data && data.error) ? data.error : 'No se pudo habilitar el pase temporal.', 'error');
-        }
-      };
-
-      xhrT.send(JSON.stringify({ mac: clientMac, ip: qsIp }));
-    }
-
-    if (btnActivarCortesia) {
-      btnActivarCortesia.addEventListener('click', function(e) {
-        e.preventDefault();
-        triggerPaymentTrialFlow();
-      });
-    }
-
-    /* ── PASO 2: Enviar soporte por WhatsApp al bot oficial ── */
-    function openWhatsAppSupport(customMsg) {
-      var num = _settings && _settings.whatsapp_number ? _settings.whatsapp_number : '573203778210';
-      var biz = _settings && _settings.business_name ? _settings.business_name : 'Río Royota';
-      var msg = customMsg || _pendingWaMsg || ('¡Hola! Adjunto mi comprobante de pago para recibir mi ficha de internet WiFi en ' + biz + '.');
-      openWhatsAppDirect(num, msg);
-    }
-
-    if (btnEnviarSoporteWa) {
-      btnEnviarSoporteWa.addEventListener('click', function(e) {
-        e.preventDefault();
-        openWhatsAppSupport();
-      });
-    }
-
-    if (btnWaBlocked) {
-      btnWaBlocked.addEventListener('click', function(e) {
-        e.preventDefault();
-        openWhatsAppSupport();
-      });
-    }
-
-    // Copiar número de teléfono de pago
-    if (btnCopyPhone) {
-      btnCopyPhone.addEventListener('click', function(e) {
-        e.preventDefault();
-        var rawPhone = (_settings && _settings.payment_phone) ? _settings.payment_phone : '3174251419';
-        var clean = String(rawPhone).replace(/\D/g, '');
-        if (clean.startsWith('57') && clean.length > 10) clean = clean.substring(2);
-        if (!clean) clean = '3174251419';
-
-        function showCopied() {
-          btnCopyPhone.textContent = '✅ Copiado';
-          setTimeout(function() { btnCopyPhone.textContent = '📋 Copiar'; }, 2000);
-        }
-
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(clean).then(showCopied).catch(function() {
-            prompt('Copia este número para transferir:', clean);
-          });
-        } else {
-          prompt('Copia este número para transferir:', clean);
-        }
-      });
-    }
-
-    // Botón para salir a la app de pagos
-    if (btnMinimizarPortal) {
-      btnMinimizarPortal.addEventListener('click', function(e) {
-        e.preventDefault();
-        try { window.close(); } catch (_) {}
-        var isApple = /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent || '');
-        if (isApple) {
-          alert('📱 En tu iPhone toca "Listo" o la "X" arriba a la derecha para salir y abrir tu app de pagos.');
-        } else {
-          try { window.location.href = qsLinkOrig || 'https://www.google.com'; } catch (_) {}
-        }
-      });
-    }
-
-    /* ── 5. Control anti-autofocus en iPhone / iOS CNA ── */
+    /* ── 4. Control anti-autofocus en iPhone / iOS CNA ── */
     // El atributo readonly nativo en el HTML impide que iOS CNA abra el teclado al cargar.
     // Solo cuando el usuario hace clic o tap intencionalmente en el campo, se habilita la edición.
     input.addEventListener('click', function () {
@@ -2253,7 +1458,7 @@
       this.setSelectionRange(pos, pos);
     });
 
-    /* ── 6. Mostrar y ocultar alertas de estado ── */
+    /* ── 5. Mostrar y ocultar alertas de estado ── */
     function showStatus(msg, type) {
       box.className   = 'status-box status-' + type;
       box.textContent = msg;
@@ -2269,7 +1474,10 @@
     if (qsError) {
       var cleanErr = qsError.replace(/\+/g, ' ').toLowerCase();
       if (cleanErr.indexOf('invalid') !== -1 || cleanErr.indexOf('username') !== -1 || cleanErr.indexOf('password') !== -1) {
-        showStatus('💡 Si aún no tienes ficha física, realiza tu pago abajo por Daviplata o Bre-B.', 'warn');
+        var purchaseHint = isOnlinePurchaseActive()
+          ? 'Puedes comprar una ficha con QR o Nequi o adquirirla en una caseta.'
+          : 'Puedes adquirir una ficha en una caseta.';
+        showStatus('Revisa el código de tu ficha. ' + purchaseHint, 'warn');
       } else {
         showStatus('Aviso de conexión: ' + cleanErr, 'warn');
       }
@@ -2306,9 +1514,8 @@
         p.type = 'hidden'; p.name = 'password'; p.value = password || username;
         postForm.appendChild(p);
 
-        var dstUrl = dstOverride || 'https://royota.dctelematica.com/?modo=pagando';
         var dst = document.createElement('input');
-        dst.type = 'hidden'; dst.name = 'dst'; dst.value = dstUrl;
+        dst.type = 'hidden'; dst.name = 'dst'; dst.value = dstOverride;
         postForm.appendChild(dst);
 
         document.body.appendChild(postForm);
@@ -2354,7 +1561,7 @@
       }, waitMs);
     }
 
-    /* ── 7. Activación de Ficha (SSOT Backend Render -> Firestore; sin falsos logins) ── */
+    /* ── 6. Activación de Ficha (SSOT Backend Render -> Firestore; sin falsos logins) ── */
     form.addEventListener('submit', function (e) {
       e.preventDefault();
 
@@ -2392,7 +1599,6 @@
         try { data = JSON.parse(xhr.responseText); } catch (_) { data = {}; }
 
         if (xhr.status === 200) {
-          unblockClientFromTrial();
           btn.disabled    = false;
           btn.textContent = '⚡ Conectar al Internet';
           input.value     = '';
