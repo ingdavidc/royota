@@ -303,13 +303,13 @@
         <div style="background:linear-gradient(135deg, rgba(0, 180, 216, 0.16) 0%, rgba(6, 44, 48, 0.85) 100%); border:1.5px solid rgba(0, 229, 255, 0.45); border-radius:12px; padding:14px; text-align:center;">
           <div style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:6px;">
             <span style="font-size:18px;">⚡</span>
-            <strong style="color:#80e5ff; font-size:14.5px;">Pago automático con Wompi</strong>
+            <strong style="color:#80e5ff; font-size:14.5px;">Pago automático</strong>
           </div>
           <p style="font-size:12px; color:#d7f7f4; margin:0 0 12px 0; line-height:1.45;">
             Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará de inmediato en pantalla sin esperas.
           </p>
           <button type="button" id="btnAbrirWompiDirecto" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 14px rgba(0, 229, 255, 0.35);">
-            💳 Elegir plan y pagar con Wompi
+            💳 Elegir plan y pagar en línea
           </button>
         </div>
       </div>
@@ -369,7 +369,7 @@
       <div class="wompi-modal-header">
         <div style="display:flex; align-items:center; gap:8px;">
           <span style="font-size:20px;">💳</span>
-          <strong id="wompiModalTitle" style="font-size:16px; color:#ffffff;">Compra en Línea Wompi</strong>
+          <strong id="wompiModalTitle" style="font-size:16px; color:#ffffff;">Compra en línea</strong>
         </div>
         <button type="button" id="btnWompiClose" class="wompi-close-btn" aria-label="Cerrar">&times;</button>
       </div>
@@ -400,14 +400,14 @@
         <!-- Estado de carga / Spinner -->
         <div id="wompiLoadingWrap" hidden style="text-align:center; padding:22px 0;">
           <div class="wompi-spinner"></div>
-          <p style="font-size:13px; color:#80cbc4; margin-top:12px;">Preparando el enlace de pago de Wompi...</p>
+          <p style="font-size:13px; color:#80cbc4; margin-top:12px;">Preparando el enlace de pago...</p>
         </div>
 
         <!-- Error con reintento -->
         <div id="wompiErrorWrap" hidden style="text-align:center; padding:14px 4px;">
           <span style="font-size:34px;">⚠️</span>
           <p id="wompiErrorMsg" style="font-size:13px; color:#ffd54f; margin:8px 0 14px 0; line-height:1.45;">
-            No se pudo generar el cobro con Wompi en este momento.
+            No se pudo preparar el enlace de pago en este momento.
           </p>
           <button type="button" id="btnWompiRetry" style="width:100%; padding:10px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:9px; font-weight:800; font-size:13px; cursor:pointer;">
             🔄 Reintentar
@@ -418,7 +418,7 @@
         <div id="wompiCheckoutWrap" hidden style="text-align:center;">
           <div style="display:flex; flex-direction:column; gap:8px; margin-top:6px;">
             <a id="btnWompiCheckout" href="#" target="_blank" rel="noopener noreferrer" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00b4d8 0%, #0077b6 100%); color:#ffffff; text-decoration:none; font-weight:800; font-size:13.5px; border-radius:10px; box-sizing:border-box;">
-              💳 Pagar en línea con Wompi
+              💳 Pagar en línea
             </a>
 
             <!-- Botón de 3 minutos de cortesía para acceder a Wompi -->
@@ -429,14 +429,14 @@
             <!-- Aviso de estado para pase de 3 min de Wompi -->
             <div id="wompiCortesiaNotice" hidden style="padding:9px 11px; background:rgba(105,240,174,0.12); border:1px solid rgba(105,240,174,0.4); border-radius:9px; font-size:12px; color:#b9f6ca; line-height:1.4; text-align:left;">
               <strong id="wompiCortesiaNoticeTitle">⚡ ¡3 minutos gratis activos!</strong>
-              <span id="wompiCortesiaNoticeText"> Toca «Pagar en línea con Wompi» para continuar.</span>
+              <span id="wompiCortesiaNoticeText"> Toca «Pagar en línea» para continuar.</span>
             </div>
           </div>
 
           <!-- Indicador de Espera en Vivo -->
           <div id="wompiWaitingStatus" style="display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-size:13px; color:#80cbc4;">
             <span class="pulse-dot" style="background:#00e5ff;"></span>
-            <span>Esperando confirmación del pago en Wompi...</span>
+            <span>Esperando confirmación del pago...</span>
           </div>
 
           <!-- Botón de prueba (Solo en Sandbox) -->
@@ -586,7 +586,7 @@
         var s = remSec % 60;
         var fmt = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
         if (titleEl) titleEl.textContent = '⚡ ¡Internet gratis activo (' + fmt + ')!';
-        if (textEl) textEl.textContent = ' Toca «Pagar en línea con Wompi» para continuar.';
+        if (textEl) textEl.textContent = ' Toca «Pagar en línea» para continuar.';
         if (remSec <= 0) {
           clearInterval(_wompiCortesiaTimer);
           _wompiCortesiaTimer = null;
@@ -608,7 +608,7 @@
       if (!hasRouterMac) {
         if (notice) {
           if (titleEl) titleEl.textContent = '✅ Ya cuentas con conexión a Internet activa.';
-          if (textEl) textEl.textContent = ' Toca «Pagar en línea con Wompi» para continuar.';
+          if (textEl) textEl.textContent = ' Toca «Pagar en línea» para continuar.';
           notice.removeAttribute('hidden');
         }
         return;
@@ -656,7 +656,7 @@
 
           if (notice) {
             if (titleEl) titleEl.textContent = '⚡ ¡3 minutos activándose!';
-            if (textEl) textEl.textContent = ' Conectando el WiFi para continuar tu pago en Wompi...';
+            if (textEl) textEl.textContent = ' Conectando al WiFi para continuar con el pago...';
             notice.removeAttribute('hidden');
           }
 
@@ -860,7 +860,7 @@
 
         if (loadingWrap) loadingWrap.setAttribute('hidden', '');
         if (errorMsgEl) {
-          errorMsgEl.textContent = 'No se pudo generar el cobro automático con Wompi para "' + (plan.name || 'este plan') + '". Puedes reintentar o cambiar de plan.';
+          errorMsgEl.textContent = 'No se pudo preparar el enlace de pago para «' + (plan.name || 'este plan') + '». Puedes reintentar o cambiar de plan.';
         }
         if (errorWrap) errorWrap.removeAttribute('hidden');
       };
@@ -938,7 +938,7 @@
                 if (mEl) {
                   mEl.textContent = foundPlan
                     ? ('⏱ ' + (foundPlan.duration || '') + ' · ⚡ ' + (foundPlan.speed_limit || 'Alta velocidad'))
-                    : 'Pago en línea Wompi';
+                    : 'Pago en línea';
                 }
                 if (checkoutLink) checkoutLink.href = data.payment_url;
                 if (sBox) {
@@ -1320,7 +1320,7 @@
       var cleanErr = qsError.replace(/\+/g, ' ').toLowerCase();
       if (cleanErr.indexOf('invalid') !== -1 || cleanErr.indexOf('username') !== -1 || cleanErr.indexOf('password') !== -1) {
         var purchaseHint = isOnlinePurchaseActive()
-          ? 'Puedes comprar una ficha con Wompi o adquirirla en una caseta.'
+          ? 'Puedes comprar una ficha en línea o adquirirla en una caseta.'
           : 'Puedes adquirir una ficha en una caseta.';
         showStatus('Revisa el código de tu ficha. ' + purchaseHint, 'warn');
       } else {
