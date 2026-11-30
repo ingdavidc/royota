@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const config = require('../config');
+const { CHECKOUT_CODE, CHECKOUT_TTL_MS } = require('./mikrotik-payment-access');
 const {
   hasServiceAccount,
   firestoreFetch,
@@ -24,14 +25,12 @@ const REGEX_DURATION = /^([1-9]\d{0,3})([mhdw])$/;
 const REGEX_SPEED = /^(\d+[kKmMgG]?)\/(\d+[kKmMgG]?)$/;
 
 const BOT_POOL_TARGET_PER_PLAN = 5;
-const PAY_POOL_TARGET = 6;
 const MAX_PENDING_OPS_PER_BATCH = 12;
 const QUEUE_STALE_POLL_MS = 10 * 60 * 1000;
 const POOL_RESTOCK_POLL_MS = 6 * 60 * 60 * 1000;
 const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
-const PAYMENT_PASS_TTL_MS = 3 * 60 * 1000;
 const TRIAL_MAX_ATTEMPTS_PER_DAY = 2;
-const PAY_PASS_END_OP = /^END_PAY_(P[A-Z0-9]{5})$/;
+const PAY_PASS_END_OP = /^END_PAY_(P(?:[A-Z0-9]{5}|[A-Z0-9]{10}))$/;
 
 const _cache = {
   settings: { value: null, ts: 0 },
@@ -494,6 +493,7 @@ function toQueueOp(raw) {
     action: String(raw.action || ''),
     code: raw.code ? String(raw.code) : '',
     ...(raw.paid_code ? { paid_code: String(raw.paid_code) } : {}),
+    ...(raw.expires_at ? { expires_at: String(raw.expires_at) } : {}),
     profile_name: raw.profile_name ? String(raw.profile_name) : 'default',
     speed_limit: raw.speed_limit ? String(raw.speed_limit) : '',
     duration: raw.duration ? String(raw.duration) : '',
@@ -588,6 +588,10 @@ async function ackMikrotikOps({ opIds = [], voucherCodes = [], payPassCodes = []
     }));
     const unrecorded = new Set(endedPassOps.filter((_, index) => results[index].status === 'rejected'));
     opIds = opIds.filter((id) => !unrecorded.has(id));
+    for (const id of endedPassOps) {
+      const [, code] = PAY_PASS_END_OP.exec(id);
+      if (!unrecorded.has(id) && CHECKOUT_CODE.test(code)) opIds.push('CHECKOUT_' + code);
+    }
   }
 
   for (const id of opIds) {
@@ -669,50 +673,8 @@ async function enqueuePlanPoolRefill(plan, countNeeded) {
   return created;
 }
 
-async function enqueuePayPassRefill(countNeeded) {
-  if (countNeeded <= 0) return 0;
-  let created = 0;
-  const nowIso = new Date().toISOString();
-
-  for (let i = 0; i < countNeeded; i++) {
-    let code = generateRandomCode('P', 5);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        await createDoc('payment_pass_pool', {
-          code,
-          status: 'ready',
-          mikrotik_synced: false,
-          created_at: nowIso,
-        }, code);
-        break;
-      } catch (err) {
-        if (err.code === 'PRECONDITION_FAILED') {
-          code = generateRandomCode('P', 5);
-          continue;
-        }
-        throw err;
-      }
-    }
-
-    await enqueueMikrotikOp({
-      op_id: `CREATE_PAY_${code}`,
-      action: 'create_pay_pass',
-      code,
-      profile_name: 'royota-pay',
-      speed_limit: '1M/1M',
-      duration: '3m',
-      shared_users: 1,
-      comment: `PAYPOOL ${code}`,
-      pool_type: 'pay_pass',
-      created_at: nowIso,
-    });
-    created++;
-  }
-  return created;
-}
-
 async function ensurePoolsStocked({ force = false, db = null } = {}) {
-  if (!hasServiceAccount()) return { botCreated: 0, payCreated: 0 };
+  if (!hasServiceAccount()) return { botCreated: 0 };
 
   const now = Date.now();
   if (!force && _queueState.lastPoolCheckMs > 0 && (now - _queueState.lastPoolCheckMs) < 15000 && _queueState.initialized) {
@@ -720,10 +682,8 @@ async function ensurePoolsStocked({ force = false, db = null } = {}) {
   }
 
   let botCreated = 0;
-  let payCreated = 0;
-
   try {
-    const [plans, poolVouchers, payDocs] = await Promise.all([
+    const [plans, poolVouchers] = await Promise.all([
       getPlansLive({ db }),
       runQuery({
         from: [{ collectionId: 'vouchers' }],
@@ -735,17 +695,6 @@ async function ensurePoolsStocked({ force = false, db = null } = {}) {
           },
         },
         limit: 120,
-      }),
-      runQuery({
-        from: [{ collectionId: 'payment_pass_pool' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'status' },
-            op: 'EQUAL',
-            value: { stringValue: 'ready' },
-          },
-        },
-        limit: 30,
       }),
     ]);
 
@@ -759,18 +708,12 @@ async function ensurePoolsStocked({ force = false, db = null } = {}) {
       }
     }
 
-    const readyPay = payDocs.filter((p) => p.status === 'ready');
-    const missingPay = PAY_POOL_TARGET - readyPay.length;
-    if (missingPay > 0) {
-      payCreated += await enqueuePayPassRefill(missingPay);
-    }
-
     _queueState.lastPoolCheckMs = Date.now();
   } catch (err) {
     console.error('[FirestoreStore] ensurePoolsStocked err:', err.message);
   }
 
-  return { botCreated, payCreated };
+  return { botCreated };
 }
 
 /**
@@ -1450,16 +1393,20 @@ async function unblockWaTrialSSOT({ mac, db = null } = {}) {
   }
 }
 
-async function endPaymentPassSSOT({ mac, paidCode, paidAt }) {
+async function endPaymentPassSSOT({ mac, paidCode, paidAt, reference }) {
   if (!hasServiceAccount()) return true;
 
   const trial = await getDoc(`/wa_trials/${encodeURIComponent(mac)}`);
   const passCode = trial?.temp_code;
-  if (!/^P[A-Z0-9]{5}$/.test(passCode || '') ||
-      Date.parse(trial.last_attempt_at) > Date.parse(paidAt)) return true;
+  if (!PAY_PASS_END_OP.test('END_PAY_' + passCode)) return true;
 
   const pass = await getDoc(`/payment_pass_pool/${passCode}`);
   if (!pass || pass.status !== 'claimed' || pass.mac_address !== mac || pass.ended_at) return true;
+  if (pass.payment_reference) {
+    if (pass.payment_reference !== reference) return true;
+  } else if (!paidCode || Date.parse(trial.last_attempt_at) > Date.parse(paidAt)) {
+    return true;
+  }
 
   const opId = `END_PAY_${passCode}`;
   if (!_queueState.ops.has(opId)) {
@@ -1474,219 +1421,78 @@ async function endPaymentPassSSOT({ mac, paidCode, paidAt }) {
   return false;
 }
 
-async function requestTempPaymentPassSSOT({ mac, db = null } = {}) {
-  const cleanMac = normalizeMac(mac);
-  if (!cleanMac) {
-    return { allowed: false, status: 400, reason: 'INVALID_MAC', error: 'Dirección MAC inválida.' };
-  }
-
+async function requestTempPaymentPassSSOT({ mac, reference, db = null }) {
   const settings = await getSettingsLive({ db });
-  if (settings.online_purchase_active === '0') {
-    return {
-      allowed: false,
-      status: 403,
-      reason: 'ONLINE_PAUSED',
-      error: 'La compra automática en línea está pausada temporalmente. Adquiere tu ficha en las casetas autorizadas.',
-    };
+  if (['0', 0, 'false', false].includes(settings.online_purchase_active)) {
+    return { allowed: false, status: 403, error: 'La compra en línea está pausada. Puedes comprar en una caseta.' };
+  }
+  if (!hasServiceAccount()) {
+    return { allowed: false, status: 503, error: 'El acceso temporal de pago no está disponible.' };
   }
 
   const now = new Date();
-  const nowIso = now.toISOString();
   const today = getBogotaDateStr(now);
+  const trialPath = '/wa_trials/' + encodeURIComponent(mac);
+  let trial = await getDoc(trialPath);
+  const hasActivePass = trial && Date.parse(trial.temp_expires_at) > now.getTime() &&
+    CHECKOUT_CODE.test(trial.temp_code || '');
+  let pass = hasActivePass ? await getDoc('/payment_pass_pool/' + trial.temp_code) : null;
 
-  // Check active/existing temp pass within 3m window first so user doesn't waste an attempt on double click
-  let doc = null;
-  if (hasServiceAccount()) {
-    doc = await getDoc(`/wa_trials/${encodeURIComponent(cleanMac)}`);
-    if (
-      doc &&
-      doc.last_date === today &&
-      doc.temp_code &&
-      doc.temp_expires_at &&
-      new Date(doc.temp_expires_at).getTime() > (now.getTime() + 20000)
-    ) {
-      const existingPass = await getDoc(`/payment_pass_pool/${encodeURIComponent(doc.temp_code)}`);
-      if (existingPass?.status === 'claimed' && existingPass.mac_address === cleanMac &&
-          !existingPass.ended_at && !_queueState.ops.has(`END_PAY_${doc.temp_code}`)) {
-        return {
-          allowed: true,
-          reused: true,
-          tempCode: doc.temp_code,
-          ready: Boolean(existingPass.mikrotik_synced),
-          attempts: Number(doc.attempts || 1),
-          remaining: Math.max(0, TRIAL_MAX_ATTEMPTS_PER_DAY - Number(doc.attempts || 1)),
-          expiresAt: doc.temp_expires_at,
-        };
-      }
+  if (hasActivePass && !pass?.ended_at) {
+    if (trial.payment_reference !== reference) {
+      return { allowed: false, status: 409, error: 'Ya hay un pago en curso para este equipo. Usa «Consultar mi pago».' };
+    }
+  } else {
+    const attempts = trial?.last_date === today ? Number(trial.attempts || 0) : 0;
+    if (attempts >= TRIAL_MAX_ATTEMPTS_PER_DAY) {
+      return { allowed: false, status: 403, error: 'Agotaste el acceso temporal de pago de hoy. Puedes pagar con datos móviles o en una caseta.' };
     }
 
-    const prevAttempts = doc && doc.last_date === today ? Number(doc.attempts || 0) : 0;
-    const isBlocked = doc && doc.last_date === today && (Boolean(doc.blocked) || prevAttempts >= TRIAL_MAX_ATTEMPTS_PER_DAY);
-    if (isBlocked) {
-      return {
-        allowed: false,
-        status: 403,
-        reason: 'TRIAL_LIMIT_EXCEEDED',
-        attempts: prevAttempts,
-        remaining: 0,
-        error: 'Límite diario de pases de pago alcanzado en este dispositivo. Compra en taquilla o ingresa tu PIN.',
-      };
-    }
-
-    // Claim a pre-provisioned payment pass from payment_pass_pool
-    let claimedPassCode = null;
-    let instantReady = false;
-    const readyPasses = await runQuery({
-      from: [{ collectionId: 'payment_pass_pool' }],
-      where: {
-        fieldFilter: {
-          field: { fieldPath: 'status' },
-          op: 'EQUAL',
-          value: { stringValue: 'ready' },
-        },
-      },
-      limit: 15,
-    });
-
-    readyPasses.sort((a, b) => Number(Boolean(b.mikrotik_synced)) - Number(Boolean(a.mikrotik_synced)));
-
-    for (const p of readyPasses) {
-      try {
-        await setDoc(
-          `/payment_pass_pool/${encodeURIComponent(p.code)}`,
-          {
-            status: 'claimed',
-            mac_address: cleanMac,
-            claimed_at: nowIso,
-          },
-          { merge: true, updateTime: p._updateTime }
-        );
-        claimedPassCode = p.code;
-        instantReady = Boolean(p.mikrotik_synced);
-        if (!instantReady) {
-          await enqueueMikrotikOp({
-            op_id: `CREATE_PAY_${claimedPassCode}`,
-            action: 'create_pay_pass',
-            code: claimedPassCode,
-            profile_name: 'royota-pay',
-            speed_limit: '1M/1M',
-            duration: '3m',
-            shared_users: 1,
-            comment: `PAYPOOL ${claimedPassCode}`,
-            pool_type: 'pay_pass',
-            created_at: nowIso,
-          });
-        }
-        break;
-      } catch (err) {
-        if (err.code === 'PRECONDITION_FAILED') continue;
-        throw err;
-      }
-    }
-
-    if (!claimedPassCode) {
-      claimedPassCode = generateRandomCode('P', 5);
-      await createDoc('payment_pass_pool', {
-        code: claimedPassCode,
-        status: 'claimed',
-        mac_address: cleanMac,
-        mikrotik_synced: false,
-        claimed_at: nowIso,
-        created_at: nowIso,
-      }, claimedPassCode);
-
-      await enqueueMikrotikOp({
-        op_id: `CREATE_PAY_${claimedPassCode}`,
-        action: 'create_pay_pass',
-        code: claimedPassCode,
-        profile_name: 'royota-pay',
-        speed_limit: '1M/1M',
-        duration: '3m',
-        shared_users: 1,
-        comment: `PAYPOOL ${claimedPassCode}`,
-        pool_type: 'pay_pass',
-        created_at: nowIso,
-      });
-    }
-
-    // Refill 1 pool pass asynchronously
-    enqueuePayPassRefill(1).catch(() => {});
-
-    const newAttempts = prevAttempts + 1;
-    const tempExpiresAt = new Date(now.getTime() + PAYMENT_PASS_TTL_MS).toISOString();
-    await setDoc(`/wa_trials/${encodeURIComponent(cleanMac)}`, {
-      attempts: newAttempts,
-      blocked: newAttempts >= TRIAL_MAX_ATTEMPTS_PER_DAY,
+    trial = await setDoc(trialPath, {
+      attempts: attempts + 1,
+      blocked: attempts + 1 >= TRIAL_MAX_ATTEMPTS_PER_DAY,
       unblocked: false,
       last_date: today,
-      last_attempt_at: nowIso,
-      temp_code: claimedPassCode,
-      temp_expires_at: tempExpiresAt,
-    });
+      last_attempt_at: now.toISOString(),
+      payment_reference: reference,
+      temp_code: generateRandomCode('P', 10),
+      temp_expires_at: new Date(now.getTime() + CHECKOUT_TTL_MS).toISOString(),
+    }, trial?._updateTime ? { updateTime: trial._updateTime } : { exists: false });
+    pass = null;
+  }
 
-    if (db) {
-      try {
-        db.prepare(`
-          INSERT INTO wa_trials (mac, date_str, attempts, blocked, unblocked, last_attempt_at, updated_at)
-          VALUES (?, ?, ?, ?, 0, ?, datetime('now'))
-          ON CONFLICT(mac, date_str) DO UPDATE SET
-            attempts = excluded.attempts,
-            blocked = excluded.blocked,
-            unblocked = 0,
-            last_attempt_at = excluded.last_attempt_at,
-            updated_at = datetime('now')
-        `).run(cleanMac, today, newAttempts, newAttempts >= TRIAL_MAX_ATTEMPTS_PER_DAY ? 1 : 0, nowIso);
-      } catch (_) { /* ignore */ }
+  const code = trial.temp_code;
+  if (!pass) {
+    try {
+      pass = await createDoc('payment_pass_pool', {
+        code,
+        status: 'claimed',
+        mac_address: mac,
+        payment_reference: reference,
+        mikrotik_synced: false,
+        claimed_at: trial.last_attempt_at,
+      }, code);
+    } catch (err) {
+      if (err.code !== 'PRECONDITION_FAILED') throw err;
+      pass = await getDoc('/payment_pass_pool/' + code);
     }
-
-    return {
-      allowed: true,
-      reused: false,
-      tempCode: claimedPassCode,
-      ready: instantReady,
-      attempts: newAttempts,
-      remaining: Math.max(0, TRIAL_MAX_ATTEMPTS_PER_DAY - newAttempts),
-      expiresAt: tempExpiresAt,
-    };
+  }
+  if (pass?.mac_address !== mac || pass.payment_reference !== reference || pass.ended_at) {
+    return { allowed: false, status: 409, error: 'No se pudo reservar el acceso de este pago.' };
   }
 
-  // SQLite-only fallback (local/offline dev)
-  if (!db) {
-    return { allowed: false, status: 503, error: 'Servicio no disponible' };
+  const opId = 'CHECKOUT_' + code;
+  if (!pass.mikrotik_synced && !_queueState.ops.has(opId)) {
+    await enqueueMikrotikOp({
+      op_id: opId,
+      action: 'prepare_checkout_user',
+      code,
+      mac,
+      expires_at: trial.temp_expires_at,
+    });
   }
 
-  const row = db.prepare('SELECT attempts, blocked FROM wa_trials WHERE mac = ? AND date_str = ?').get(cleanMac, today);
-  if (row && (row.blocked === 1 || row.attempts >= TRIAL_MAX_ATTEMPTS_PER_DAY)) {
-    return {
-      allowed: false,
-      status: 403,
-      reason: 'TRIAL_LIMIT_EXCEEDED',
-      attempts: row.attempts,
-      remaining: 0,
-      error: 'Límite diario alcanzado.',
-    };
-  }
-  const newAttempts = (row?.attempts || 0) + 1;
-  db.prepare(`
-    INSERT INTO wa_trials (mac, date_str, attempts, blocked, unblocked, last_attempt_at, updated_at)
-    VALUES (?, ?, ?, ?, 0, ?, datetime('now'))
-    ON CONFLICT(mac, date_str) DO UPDATE SET
-      attempts = excluded.attempts,
-      blocked = excluded.blocked,
-      unblocked = 0,
-      last_attempt_at = excluded.last_attempt_at,
-      updated_at = datetime('now')
-  `).run(cleanMac, today, newAttempts, newAttempts >= TRIAL_MAX_ATTEMPTS_PER_DAY ? 1 : 0, nowIso);
-
-  return {
-    allowed: true,
-    reused: false,
-    tempCode: generateRandomCode('P', 5),
-    ready: false,
-    attempts: newAttempts,
-    remaining: Math.max(0, TRIAL_MAX_ATTEMPTS_PER_DAY - newAttempts),
-    expiresAt: new Date(now.getTime() + PAYMENT_PASS_TTL_MS).toISOString(),
-  };
+  return { allowed: true, tempCode: code, ready: Boolean(pass.mikrotik_synced), expiresAt: trial.temp_expires_at };
 }
 
 // -------------------- WhatsApp Payments, Strikes & Complaints SSOT --------------------
@@ -1862,9 +1668,7 @@ module.exports = {
   REGEX_DURATION,
   REGEX_SPEED,
   BOT_POOL_TARGET_PER_PLAN,
-  PAY_POOL_TARGET,
   MAX_PENDING_OPS_PER_BATCH,
-  PAYMENT_PASS_TTL_MS,
   TRIAL_MAX_ATTEMPTS_PER_DAY,
   normalizeCode,
   normalizeMac,

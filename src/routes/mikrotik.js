@@ -14,6 +14,7 @@ const { getDb, getSettings, setSettings } = require('../database');
 const { firestoreFetch, toFirestoreFields } = require('../services/firestore-client');
 const { recordTelemetry, getLatestTelemetry, getTelemetrySnapshot } = require('../services/mikrotik-telemetry');
 const hardening = require('../services/mikrotik-hardening');
+const paymentAccess = require('../services/mikrotik-payment-access');
 const { timingSafeEqualStr } = require('../utils/helpers');
 const {
   getPlansLive,
@@ -915,6 +916,7 @@ router.get('/sync/ack', async (req, res) => {
   const qRaw  = String(req.query.q || '').trim();
   const vcRaw = String(req.query.vc || '').trim();
   const pcRaw = String(req.query.pc || '').trim();
+  paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''));
 
   try {
     if (REGEX_NUM_LIST.test(vRaw)) {
@@ -994,6 +996,12 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
 
   const db = getDb();
   let rscCommands = '';
+  const checkoutAckUrl = (process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com') +
+    '/api/mikrotik/sync/ack?token=' + encodeURIComponent(config.mikrotik.syncToken);
+  if (paymentAccess.paymentAccessInstallDue()) {
+    rscCommands += paymentAccess.buildPaymentAccessInstall(checkoutAckUrl) + '\n';
+    rscCommands += paymentAccess.buildCheckoutCleanup() + '\n';
+  }
 
   // 1. Despliegue/confirmación/rollback one-shot de hardening controlado (prioritario, 1 disparo)
   let dispatchedHardening = false;
@@ -1098,18 +1106,35 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         else ackVoucherCodes.push(clean);
         handledCodes.add(clean);
         markInFlight(_inFlightSync.queue, op.op_id);
+      } else if (op.action === 'prepare_checkout_user') {
+        if (Date.parse(op.expires_at) <= Date.now()) {
+          ackQueueIds.push(op.op_id);
+          continue;
+        }
+        if (!paymentAccess.paymentAccessStatus().ready) continue;
+        const checkoutScript = paymentAccess.buildCheckoutUser(op, checkoutAckUrl);
+        if (checkoutScript) {
+          payHandoffLines.push(checkoutScript);
+          markInFlight(_inFlightSync.queue, op.op_id);
+        }
       } else if (op.action === 'end_pay_pass') {
         const passCode = String(op.code || '');
         const paidCode = String(op.paid_code || '');
         const mac = normalizeMac(op.mac);
-        if (!/^P[A-Z0-9]{5}$/.test(passCode) || op.op_id !== `END_PAY_${passCode}` ||
-            !REGEX_CODE.test(paidCode) || paidCode === passCode || !REGEX_MAC.test(mac)) continue;
+        const isCheckout = paymentAccess.CHECKOUT_CODE.test(passCode);
+        if ((!isCheckout && !/^P[A-Z0-9]{5}$/.test(passCode)) || op.op_id !== `END_PAY_${passCode}` ||
+            (paidCode ? !REGEX_CODE.test(paidCode) : !isCheckout) || paidCode === passCode || !REGEX_MAC.test(mac)) continue;
+        const canEnd = paidCode ? `[:len [/ip hotspot user find name="${paidCode}"]] > 0` : 'true';
+        const removeCheckoutUser = isCheckout
+          ? `:foreach checkoutId in=[/ip hotspot user find where name="${passCode}" and profile="${paymentAccess.CHECKOUT_PROFILE}" and mac-address="${mac}"] do={ /ip hotspot user remove $checkoutId }; `
+          : '';
         payHandoffLines.push(
-          `:if ([:len [/ip hotspot user find name="${paidCode}"]] > 0) do={ :do { ` +
+          `:if (${canEnd}) do={ :do { ` +
           `:local tempActive [/ip hotspot active find user="${passCode}" mac-address="${mac}"]; ` +
           ':if ([:len $tempActive] > 0) do={ /ip hotspot active remove $tempActive }; ' +
           `:local tempCookies [/ip hotspot cookie find user="${passCode}" mac-address="${mac}"]; ` +
           ':if ([:len $tempCookies] > 0) do={ /ip hotspot cookie remove $tempCookies }; ' +
+          removeCheckoutUser +
           `:set payHandoffAcks ($payHandoffAcks . "${op.op_id},") } on-error={} }`
         );
         markInFlight(_inFlightSync.queue, op.op_id);
@@ -1139,8 +1164,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     if (userRemoveLines.length) rscCommands += '\n' + userRemoveLines.join('\n') + '\n';
     if (bindingLines.length) rscCommands += '\n/ip hotspot ip-binding\n' + bindingLines.join('\n') + '\n';
     if (payHandoffLines.length) {
-      const baseUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
-      const ackUrl = `${baseUrl}/api/mikrotik/sync/ack?token=${config.mikrotik.syncToken}&q=`;
+      const ackUrl = checkoutAckUrl + '&q=';
       rscCommands += '\n:do {\n:local payHandoffAcks ""\n' + payHandoffLines.join('\n') +
         `\n:if ([:len $payHandoffAcks] > 0) do={ /tool fetch url=("${ackUrl}" . $payHandoffAcks) check-certificate=no output=none }\n} on-error={}\n`;
     }

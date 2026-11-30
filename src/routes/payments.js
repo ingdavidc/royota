@@ -16,6 +16,8 @@ const {
   getSettingsLive,
   getPlansLive,
   claimBotPoolVoucherSSOT,
+  normalizeMac,
+  endPaymentPassSSOT,
 } = require('../services/firestore-store');
 const { getDb } = require('../database');
 
@@ -91,11 +93,17 @@ async function processWompiTransactionUpdate(order, transaction) {
     }
 
     if (txStatus === 'DECLINED' || txStatus === 'ERROR' || txStatus === 'VOIDED') {
-      return wompiService.updatePaymentOrder(ref, {
+      const updated = await wompiService.updatePaymentOrder(ref, {
         status: txStatus,
         transaction_id: transaction.id,
         wompi_reference: transaction.reference || null,
       });
+      const mac = normalizeMac(freshOrder.client_mac);
+      if (mac) {
+        endPaymentPassSSOT({ mac, reference: ref }).catch((err) =>
+          console.warn('[PaymentsRoute] No se pudo cerrar el acceso temporal:', err.message));
+      }
+      return updated;
     }
 
     return freshOrder;

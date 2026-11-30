@@ -12,6 +12,7 @@ const { getDb }  = require('../database');
 const { authRequired }   = require('../middleware/auth');
 const mikrotik           = require('../services/mikrotik-api');
 const wompiService       = require('../services/wompi-service');
+const { paymentAccessStatus } = require('../services/mikrotik-payment-access');
 const { generateBatch, listBatches, getBatchVouchers, CHARSETS } = require('../services/voucher-generator');
 const { getBogotaDateStr } = require('../utils/helpers');
 const {
@@ -364,7 +365,7 @@ router.post('/activate', async (req, res) => {
 
     if (boundPayment) {
       try {
-        if (queuedForMikrotik || !(await endPaymentPassSSOT({ mac, paidCode: cleanCode, paidAt: paymentOrder.paid_at }))) {
+        if (queuedForMikrotik || !(await endPaymentPassSSOT({ mac, paidCode: cleanCode, paidAt: paymentOrder.paid_at, reference: paymentRef }))) {
           return res.status(202).json({ pending: true });
         }
         unblockWaTrialSSOT({ mac, db }).catch(() => {});
@@ -499,63 +500,41 @@ router.get('/trial/status', async (req, res) => {
   });
 });
 
+router.get('/trial/access', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(paymentAccessStatus());
+});
+
 router.post('/trial/request', async (req, res) => {
-  const rawMac = String(req.body?.mac || '').trim().toUpperCase().replace(/-/g, ':');
-  if (!REGEX_MAC.test(rawMac)) {
-    return res.status(400).json({
-      error: 'Conéctate al WiFi de Río Royota para activar los 3 minutos de cortesía.',
-    });
+  const mac = normalizeMac(req.body?.mac);
+  const reference = String(req.body?.reference || '').trim();
+  if (!mac || !/^[\w-]{1,100}$/.test(reference)) {
+    return res.status(400).json({ error: 'Elige tu plan desde el portal del WiFi para iniciar el pago.' });
+  }
+  if (!paymentAccessStatus().ready) {
+    return res.status(503).json({ error: 'El WiFi aún no está listo para abrir el pago. Vuelve a intentar o usa tus datos móviles.' });
   }
 
-  const db = getDb();
-  let outcome;
   try {
-    outcome = await requestTempPaymentPassSSOT({ mac: rawMac, db });
-  } catch (err) {
-    console.warn('[Trial] Error temporal preparando la cortesía:', err.message);
-    return res.status(503).json({ error: 'No pudimos preparar la cortesía. Intenta de nuevo en unos segundos.' });
-  }
-
-  if (!outcome.allowed) {
-    return res.status(outcome.status || 403).json({
-      error: outcome.error,
-      reason: outcome.reason,
-      blocked: outcome.reason === 'TRIAL_LIMIT_EXCEEDED',
-      attempts: outcome.attempts || 0,
-      remaining: outcome.remaining || 0,
-    });
-  }
-
-  if (!config.mikrotik.cloudSyncOnly) {
-    try {
-      await mikrotik.createHotspotUser(outcome.tempCode, outcome.tempCode, {
-        profile:     'royota-pay',
-        limitUptime: '3m',
-        rateLimit:   '1M/1M',
-        comment:     `PAYPOOL ${outcome.tempCode}`,
-      });
-      outcome.ready = true;
-    } catch (err) {
-      console.warn('[Trial] Aviso creando pase temporal directo:', err.message);
+    const order = await wompiService.getPaymentOrder(reference);
+    if (!order || normalizeMac(order.client_mac) !== mac || order.status !== 'PENDING') {
+      return res.status(409).json({ error: 'Este pago no admite acceso temporal. Consulta el estado de tu orden.' });
     }
+
+    const outcome = await requestTempPaymentPassSSOT({ mac, reference, db: getDb() });
+    if (!outcome.allowed) return res.status(outcome.status).json({ error: outcome.error });
+    if (!outcome.ready) return res.status(202).json({ pending: true, retryWaitMs: 2500 });
+
+    res.json({
+      ok: true,
+      code: outcome.tempCode,
+      expiresAt: outcome.expiresAt,
+    });
+  } catch (err) {
+    if (err.code === 'PRECONDITION_FAILED') return res.status(202).json({ pending: true, retryWaitMs: 2500 });
+    console.warn('[Trial] Error temporal preparando el acceso de pago:', err.message);
+    return res.status(503).json({ error: 'No pudimos preparar el WiFi para el pago. Intenta de nuevo en unos segundos.' });
   }
-
-  const msg = 'Tienes hasta 3 minutos de internet de cortesía para completar el pago en línea.';
-
-  res.json({
-    ok: true,
-    code: outcome.tempCode,
-    password: outcome.tempCode,
-    ready: Boolean(outcome.ready),
-    retryWaitMs: outcome.ready ? 0 : 4000,
-    reused: Boolean(outcome.reused),
-    attempt: outcome.attempts,
-    remaining: outcome.remaining,
-    blocked: false,
-    duration: '3m',
-    expiresAt: outcome.expiresAt,
-    message: msg,
-  });
 });
 
 module.exports = router;
