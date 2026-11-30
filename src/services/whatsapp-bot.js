@@ -23,6 +23,7 @@ const { firestoreFetch, toFirestoreFields, isFirestoreQuotaBackoffActive } = req
 const { getWifiReply, normalize } = require('./whatsapp-support');
 const { acceptMessage, isPaused, restoreSupportBlocks, senderKey } = require('./whatsapp-abuse');
 const { getKiosksLive, getPlansLive, getSettingsLive } = require('./firestore-store');
+const { isPlanAvailableOnline } = require('./online-payment-plans');
 const { finishCaseReply } = require('./whatsapp-case-replies');
 const { interpretWifiMessage } = require('./gemini-support');
 const {
@@ -77,10 +78,14 @@ const _wifiReplyQueues = new Map();
 async function readWifiFacts() {
   const db = getDb();
   const [kiosks, plans, settings] = await Promise.all([getKiosksLive({ db }), getPlansLive({ db }), getSettingsLive({ db })]);
+  const onlinePaymentEnabled = !['0', 'false'].includes(String(settings.online_purchase_active));
   return {
     kiosks: kiosks.slice(0, 20).map(({ name, location, notes }) => ({ name, location, notes })),
-    plans: plans.slice(0, 15).map(({ name, duration, price }) => ({ name, duration, priceCOP: price })),
-    onlinePaymentAvailable: !['0', 'false'].includes(String(settings.online_purchase_active)),
+    plans: plans.slice(0, 15).map((plan) => ({
+      name: plan.name, duration: plan.duration, priceCOP: plan.price,
+      availableAtKiosks: true, availableOnline: onlinePaymentEnabled && isPlanAvailableOnline(plan),
+    })),
+    onlinePaymentAvailable: onlinePaymentEnabled && plans.some(isPlanAvailableOnline),
   };
 }
 

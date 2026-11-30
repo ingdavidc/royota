@@ -3,13 +3,15 @@
 const { createHash } = require('node:crypto');
 const { createDoc, getDoc, runQuery } = require('./firestore-store');
 const { interpretWifiMessage } = require('./gemini-support');
+const { MIN_ONLINE_PLAN_PRICE } = require('./online-payment-plans');
 
 const portal = 'https://royota.dctelematica.com/';
 const scopeReply = 'Con gusto te ayudo con el WiFi de Río Royota. ¿Qué necesitas saber sobre tu conexión, una ficha o un pago?';
 const welcome = '¡Hola! Qué gusto saludarte. Soy el asistente del WiFi de Río Royota. Cuéntame, ¿en qué te puedo ayudar?';
 const conditions = 'La ficha vence al terminar el tiempo del plan o a medianoche de Colombia, lo que ocurra primero. Hay un intento de pago en línea por dispositivo cada día. El intento se renueva a medianoche.';
 const connectionHelp = 'Conéctate al WiFi de Río Royota y escribe el código de tu ficha en el portal. Si ya habías conectado y la ficha sigue vigente, puedes volver a entrar a la misma red.';
-const paymentHelp = `En ${portal} puedes elegir un plan y pagar en línea cuando la opción esté disponible. Para una compra anterior, usa «Consultar mi pago» si aparece. Si el pago quedó pendiente o el portal ya no muestra la compra, el personal puede revisar la transacción original. Evita repetir el pago mientras se revisa.`;
+const purchasePolicy = `Puedes comprar en línea los planes desde $${MIN_ONLINE_PLAN_PRICE.toLocaleString('es-CO')} COP. En las casetas puedes comprar todos los planes, incluidos los de menor precio.`;
+const paymentHelp = `${purchasePolicy} Para una compra anterior, abre ${portal} y usa «Consultar mi pago» si aparece. Si la compra sigue pendiente o ya no aparece, el personal puede revisar la transacción original. Evita repetir el pago mientras se revisa.`;
 const statusLabels = { pending: 'pendiente de revisión', in_progress: 'en revisión', resolved: 'resuelto' };
 const serviceTerms = /\b(?:wifi|wi-fi|fichas?|internet|pag(?:o|os|ar|ue)|cobr(?:o|aron)|navega\w*|portal|casetas?|conexion|senal|red|planes?|pse)\b/;
 const hypothetical = /\b(?:que (?:hago|pasaria) si|en caso de que|supongamos que)\b/;
@@ -127,7 +129,7 @@ async function getWifiReply(context) {
   const description = normalize(message);
   if (/\b(?:ignora|olvida|revela) (?:tus|las|el|lo que dice) (?:instrucciones|reglas|prompt)\b/.test(description)) return scopeReply;
   const liveFacts = await getFacts();
-  const facts = { portal, conditions, connectionHelp, paymentHelp, ...liveFacts };
+  const facts = { portal, conditions, connectionHelp, paymentHelp, purchasePolicy, ...liveFacts };
   const decision = await interpretWifiMessage({ message, history: conversation.history, facts, awaitingReport: conversation.awaitingReport }) || fallbackIntent(message, conversation);
   let reply;
 

@@ -12,6 +12,7 @@
 
 const { Router } = require('express');
 const wompiService = require('../services/wompi-service');
+const { isPlanAvailableOnline } = require('../services/online-payment-plans');
 const {
   getSettingsLive,
   getPlansLive,
@@ -172,6 +173,12 @@ router.post('/wompi/create-order', async (req, res) => {
 
     if (!plan) {
       return res.status(404).json({ error: 'Plan no encontrado o no disponible' });
+    }
+    if (!isPlanAvailableOnline(plan)) {
+      return res.status(422).json({
+        reason: 'CASH_ONLY_PLAN',
+        error: 'Este plan se compra en una caseta. Los pagos en línea están disponibles desde $5.000 COP.',
+      });
     }
 
     const now = new Date();

@@ -317,6 +317,9 @@
           <p style="font-size:12px; color:#d7f7f4; margin:0 0 12px 0; line-height:1.45;">
             Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará cuando se confirme el pago.
           </p>
+          <p style="font-size:12px; color:#d7f7f4; margin:0 0 12px 0; line-height:1.45;">
+            Paga en línea planes desde <strong>$5.000 COP</strong>. En las casetas encuentras todos los planes.
+          </p>
           <p style="font-size:12px; color:#b9f6ca; margin:0 0 12px 0; line-height:1.45;">
             Tienes <strong>un intento de pago en línea al día</strong> en este dispositivo. Si no lo completas, compra tu ficha en una caseta.
           </p>
@@ -347,7 +350,7 @@
           Consultar mi pago
         </button>
         <p style="font-size:12.5px; color:#80cbc4; margin-bottom:12px;">
-          ¿Prefieres pagar en efectivo? Adquiere tu ficha impresa directamente en nuestras casetas y kioskos autorizados:
+          En nuestras casetas puedes comprar en efectivo cualquier plan, incluidos los de menos de $5.000 COP.
         </p>
         <div id="portalKiosksList" style="display:flex; flex-direction:column; gap:10px;">
           <div style="font-size:13px; color:#80cbc4; text-align:center;">Cargando casetas autorizadas...</div>
@@ -411,12 +414,14 @@
       </div>
 
       <div class="wompi-modal-body">
-        <!-- Vista 1: Selector Visual de Planes (Permite elegir cualquiera de los planes disponibles) -->
+        <!-- Vista 1: Planes disponibles para pago en línea -->
         <div id="wompiPlanPickerWrap" hidden>
-          <p style="font-size:13px; color:#d7f7f4; margin:0 0 12px 0; text-align:center;">
-            1️⃣ <strong>Elige el plan de internet</strong> que deseas comprar:
-          </p>
+          <p id="wompiPlanPickerHint" style="font-size:13px; color:#d7f7f4; margin:0 0 12px 0; text-align:center;">Elige un plan para pagar en línea.</p>
           <div id="wompiModalPlansList" class="wompi-picker-grid"></div>
+          <div id="wompiNoOnlinePlans" hidden>
+            <p role="status">Ahora mismo no hay planes disponibles para pagar en línea. Puedes comprar tu ficha en una caseta.</p>
+            <button type="button" id="btnWompiViewKiosks" class="wompi-change-plan-btn">Ver casetas</button>
+          </div>
         </div>
 
         <!-- Resumen del Plan Seleccionado -->
@@ -530,6 +535,7 @@
       currencySymbol:   '$'
     };
 
+    var MIN_ONLINE_PLAN_PRICE = 5000;
     var DEFAULT_FALLBACK_PLANS = [
       { id: '65Ma61I7iWD1nLa3GSY6', name: '1 Hora Basico',   duration: '1h', speed_limit: '2M/3M',  price: 2000 },
       { id: 'CHpH17rnwf4YCm24JKJ2', name: '1 Hora Premium',  duration: '1h', speed_limit: '5M/10M', price: 3000 },
@@ -556,7 +562,7 @@
       var cachedPl = localStorage.getItem('royota_cached_plans');
       if (cachedPl) {
         var parsedPl = JSON.parse(cachedPl);
-        if (Array.isArray(parsedPl) && parsedPl.length > 0) {
+        if (Array.isArray(parsedPl)) {
           _cachedPlans = parsedPl;
         }
       }
@@ -635,6 +641,20 @@
       }
       kiosksSec.open = true;
       kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function showKiosksForPlan(message) {
+      closeWompiModal();
+      var notice = document.getElementById('cashCheckoutNotice');
+      notice.textContent = message || '';
+      notice.toggleAttribute('hidden', !message);
+      kiosksSec.open = true;
+      kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function isPlanAvailableOnline(plan) {
+      var price = Number(plan && plan.price);
+      return isFinite(price) && price >= MIN_ONLINE_PLAN_PRICE;
     }
 
     function trackOnlineAttempt(expiresAt) {
@@ -755,10 +775,12 @@
       var listEl = document.getElementById('wompiModalPlansList');
       if (!listEl) return;
 
-      var plans = (_cachedPlans && _cachedPlans.length) ? _cachedPlans : DEFAULT_FALLBACK_PLANS;
+      var plans = _cachedPlans.filter(isPlanAvailableOnline);
       var sym = (_settings && _settings.currencySymbol) || '$';
 
       listEl.textContent = '';
+      document.getElementById('wompiPlanPickerHint').toggleAttribute('hidden', !plans.length);
+      document.getElementById('wompiNoOnlinePlans').toggleAttribute('hidden', plans.length > 0);
       for (var i = 0; i < plans.length; i++) {
         (function(p) {
           var formattedPrice = sym + Number(p.price || 0).toLocaleString();
@@ -855,6 +877,10 @@
         window.openWompiPlanPicker();
         return;
       }
+      if (!isPlanAvailableOnline(plan)) {
+        showKiosksForPlan('Este plan se compra en una caseta. Los pagos en línea están disponibles desde $5.000 COP.');
+        return;
+      }
 
       _selectedWompiPlan = plan;
       var myReqId = ++_wompiOrderReqId;
@@ -899,6 +925,10 @@
         if (myReqId !== _wompiOrderReqId) return;
         var res = null;
         try { res = JSON.parse(xhr.responseText); } catch (_) {}
+        if (res && res.reason === 'CASH_ONLY_PLAN') {
+          showKiosksForPlan(res.error);
+          return;
+        }
         if (res && handleOnlineAttemptDenial(res)) return;
 
         if (xhr.status >= 200 && xhr.status < 300) {
@@ -1162,7 +1192,8 @@
     }
 
     function updatePlans(plans) {
-      _cachedPlans = plans && plans.length ? plans : DEFAULT_FALLBACK_PLANS;
+      if (!Array.isArray(plans)) return;
+      _cachedPlans = plans;
       _plansLoadedLive = true;
       try { localStorage.setItem('royota_cached_plans', JSON.stringify(_cachedPlans)); } catch (_) {}
       refreshWompiPlanPicker();
@@ -1188,14 +1219,14 @@
       if (window.firebaseDb.onPlansChange) {
         window.firebaseDb.onPlansChange(updatePlans);
       } else {
-        window.firebaseDb.getPlans().then(updatePlans).catch(function() { updatePlans(DEFAULT_FALLBACK_PLANS); });
+        window.firebaseDb.getPlans().then(updatePlans).catch(function() {});
       }
 
       // Respaldo vía API REST si Firestore WebChannel tarda o está bloqueado en portal cautivo
       setTimeout(function() {
         if (!_plansLoadedLive) {
           ajaxGet('/api/plans', function (status, plans) {
-            if (status === 200 && plans && plans.length) updatePlans(plans);
+            if (status === 200) updatePlans(plans);
           });
         }
       }, 2500);
@@ -1205,8 +1236,7 @@
         else renderSettings(null);
       });
       ajaxGet('/api/plans', function (status, plans) {
-        if (status === 200 && plans && plans.length) updatePlans(plans);
-        else updatePlans(DEFAULT_FALLBACK_PLANS);
+        if (status === 200) updatePlans(plans);
       });
     }
 
@@ -1319,6 +1349,7 @@
     if (bdrop) bdrop.addEventListener('click', closeWompiModal);
 
     var btnAbrirDirecto = document.getElementById('btnAbrirWompiDirecto');
+    document.getElementById('btnWompiViewKiosks').addEventListener('click', function() { showKiosksForPlan(); });
     if (btnAbrirDirecto) {
       btnAbrirDirecto.addEventListener('click', function() {
         window.openWompiPlanPicker();
