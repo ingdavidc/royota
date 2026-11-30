@@ -486,7 +486,6 @@
     sendWhatsAppReply: function(phoneOrJid, message, complaintId, status, noteText) {
       if (!db) return Promise.reject(new Error('No db'));
       var actualNote = noteText || message;
-      var noteEntry = '[Respuesta WhatsApp ' + new Date().toLocaleTimeString('es-CO') + ']: ' + actualNote;
       var raw = String(phoneOrJid || '').trim();
       var cleanPhone = raw;
       if (!raw.includes('@')) {
@@ -494,29 +493,17 @@
         if (cleanPhone.length === 10 && cleanPhone.startsWith('3')) cleanPhone = '57' + cleanPhone;
       }
 
-      var pOutbox = db.collection('whatsapp_outbox').add({
+      return db.collection('whatsapp_outbox').add({
         phone:        cleanPhone,
         target:       raw,
         message:      message,
+        note:         actualNote,
         complaint_id: complaintId || null,
         status:       status || 'resolved',
         created_at:   new Date().toISOString(),
         sent:         false
       });
 
-      var pComplaint = complaintId ? db.collection('complaints').doc(String(complaintId)).get().then(function(doc) {
-        if (doc.exists) {
-          var curNotes = doc.data().admin_notes || '';
-          var combined = curNotes ? (curNotes + '\n' + noteEntry) : noteEntry;
-          return db.collection('complaints').doc(String(complaintId)).update({
-            status: status || 'resolved',
-            admin_notes: combined,
-            updated_at: new Date().toISOString()
-          });
-        }
-      }) : Promise.resolve();
-
-      return Promise.all([pOutbox, pComplaint]);
     },
 
     // ── Activación de Ficha Atómica (Anti-Carrera / TOCTOU) ───

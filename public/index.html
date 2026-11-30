@@ -238,7 +238,16 @@
     </header>
 
     <!-- ══ TARJETA 1: Ingreso y Activación de Ficha ═════════════ -->
-    <section class="card" aria-labelledby="cardTitleActivation">
+    <section class="card" id="wifiWelcome" aria-labelledby="wifiWelcomeTitle" hidden>
+      <div class="card-title-row center-title">
+        <h2 class="card-title" id="wifiWelcomeTitle">¡Bienvenido al WiFi de Río Royota!</h2>
+      </div>
+      <p>Tu dispositivo está conectado.</p>
+      <p id="wifiWelcomePlan" hidden></p>
+      <a id="wifiContinue" class="btn-river" href="https://www.google.com" style="text-decoration:none; text-align:center;">Continuar navegando</a>
+    </section>
+
+    <section class="card" id="wifiActivation" aria-labelledby="cardTitleActivation">
       <div class="card-title-row center-title">
         <span class="card-icon" aria-hidden="true">🎫</span>
         <h2 class="card-title" id="cardTitleActivation">Activar Ficha de Internet</h2>
@@ -343,6 +352,23 @@
         <div id="portalKiosksList" style="display:flex; flex-direction:column; gap:10px;">
           <div style="font-size:13px; color:#80cbc4; text-align:center;">Cargando casetas autorizadas...</div>
         </div>
+      </div>
+    </details>
+
+    <details class="card portal-accordion" id="wifiHelpSection">
+      <summary>
+        <div class="card-title-row" style="margin:0; width:100%; justify-content:space-between;">
+          <h2 class="card-title" style="font-size:15px; margin:0;">Ayuda con el WiFi</h2>
+          <span class="accordion-arrow" aria-hidden="true">▼</span>
+        </div>
+      </summary>
+      <div style="margin-top:12px; font-size:13px; line-height:1.45;">
+        <p>Tu ficha vence al terminar el plan o a medianoche (hora de Colombia), lo que ocurra primero.</p>
+        <p id="wifiHelpOffline">Para contactar por WhatsApp si aún no estás conectado, usa tus datos móviles. También puedes pedir ayuda en una caseta.</p>
+        <ul style="list-style:none; padding:0; display:grid; gap:7px;">
+          <li><a class="wompi-change-plan-btn" id="wifiSupportLink" hidden>Hablar por WhatsApp sobre mi ficha</a></li>
+          <li><a class="wompi-change-plan-btn" id="wifiRecoveryLink" hidden>Ya pagué y necesito mi ficha</a></li>
+        </ul>
       </div>
     </details>
 
@@ -489,6 +515,7 @@
     var infoBadge   = document.getElementById('infoBadge');
     var infoTitle   = document.getElementById('infoTitle');
     var infoContent = document.getElementById('infoContent');
+    var linkedSupportPhone = '';
 
     var DEFAULT_SETTINGS = {
       business_name:          'R\u00edo Royota',
@@ -1074,6 +1101,19 @@
       xhr.send();
     }
 
+    function renderSupportLinks(phone) {
+      var helpPhone = String(phone || '').replace(/\D/g, '');
+      if (/^3\d{9}$/.test(helpPhone)) helpPhone = '57' + helpPhone;
+      if (!/^\d{8,15}$/.test(helpPhone)) return;
+      var waBase = 'https://wa.me/' + helpPhone + '?text=';
+      var supportLink = document.getElementById('wifiSupportLink');
+      var recoveryLink = document.getElementById('wifiRecoveryLink');
+      supportLink.href = waBase + encodeURIComponent('Ayuda con mi ficha WiFi');
+      recoveryLink.href = waBase + encodeURIComponent('Ya pagué mi ficha WiFi');
+      supportLink.removeAttribute('hidden');
+      recoveryLink.removeAttribute('hidden');
+    }
+
     /* ── Render de Ajustes ── */
     function renderSettings(data) {
       if (data) {
@@ -1088,6 +1128,7 @@
       if (_settings.business_slogan) {
         sloganEl.textContent = _settings.business_slogan;
       }
+      renderSupportLinks(linkedSupportPhone || _settings.wifi_support_number || _settings.whatsapp_number);
       var biz = _settings.business_name || 'Río Royota';
       var isOnlineActive = isOnlinePurchaseActive();
       if (isOnlineActive) {
@@ -1132,6 +1173,12 @@
 
     /* ── Carga y Sincronización en Tiempo Real desde Firestore o API ── */
     if (window.firebaseDb) {
+      ajaxGet('/api/settings/public', function (status, data) {
+        if (status === 200 && data && data.wifi_support_number) {
+          linkedSupportPhone = data.wifi_support_number;
+          renderSupportLinks(linkedSupportPhone);
+        }
+      });
       if (window.firebaseDb.onSettingsChange) {
         window.firebaseDb.onSettingsChange(renderSettings);
       } else {
@@ -1407,6 +1454,52 @@
       );
     }
 
+    var wifiWelcomeKey = 'royota_wifi_login_destination';
+
+    function paidLoginDestination(details) {
+      try {
+        var url = new URL(window.location.href);
+        url.search = '?modo=wifi_conectado';
+        url.hash = '';
+        var continueUrl = 'https://www.google.com';
+        if (qsLinkOrig && !isProbeUrl(qsLinkOrig)) {
+          var original = new URL(qsLinkOrig);
+          if (/^https?:$/.test(original.protocol) && !original.username && !original.password) continueUrl = original.href;
+        }
+        sessionStorage.setItem(wifiWelcomeKey, JSON.stringify({
+          continueUrl: continueUrl,
+          plan: details && details.plan,
+          expiresAt: details && details.expires_at,
+          reused: details && details.reused,
+          until: Date.now() + 120000
+        }));
+        return url.href;
+      } catch (_) { return ''; }
+    }
+
+    function showAuthenticatedWelcome() {
+      if (qsModo !== 'wifi_conectado') return;
+      var saved;
+      try { saved = JSON.parse(sessionStorage.getItem(wifiWelcomeKey)); } catch (_) { return; }
+      if (!saved || saved.until < Date.now()) return;
+      document.getElementById('wifiContinue').href = saved.continueUrl;
+      if (saved.reused) document.getElementById('wifiWelcomeTitle').textContent = 'WiFi de Río Royota conectado';
+      var welcomePlan = document.getElementById('wifiWelcomePlan');
+      if (saved.plan && saved.expiresAt) {
+        welcomePlan.textContent = saved.plan + ' · Vence ' + new Date(saved.expiresAt).toLocaleString('es-CO', {
+          timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short'
+        });
+        welcomePlan.removeAttribute('hidden');
+      }
+      document.getElementById('wifiWelcome').removeAttribute('hidden');
+      document.getElementById('wifiActivation').setAttribute('hidden', '');
+      document.getElementById('wifiHelpOffline').setAttribute('hidden', '');
+      document.getElementById('wifiHelpSection').open = true;
+      waSec.open = false;
+    }
+
+    showAuthenticatedWelcome();
+
     /* ── Autologin de Pase de Pago Controlado (PAYPOOL en ventana principal -> Safari/Chrome) ── */
     function submitMikrotikPayPassLogin(username, password, dstOverride) {
       try {
@@ -1435,7 +1528,7 @@
     }
 
     /* ── Autologin a MikroTik RouterOS tras validar ficha ── */
-    function submitMikrotikLogin(voucherCode, customMsg, redirectMain, delayMs) {
+    function submitMikrotikLogin(voucherCode, customMsg, redirectMain, delayMs, details) {
       var waitMs = (typeof delayMs === 'number' && delayMs >= 0) ? delayMs : (redirectMain ? 1000 : 300);
       showStatus(customMsg || '¡Ficha activada! Conectando tu dispositivo a la red WiFi…', 'ok');
       setTimeout(function() {
@@ -1456,7 +1549,7 @@
         p.type = 'hidden'; p.name = 'password'; p.value = voucherCode;
         postForm.appendChild(p);
 
-        var dstUrl = qsLinkOrig;
+        var dstUrl = (redirectMain && paidLoginDestination(details)) || qsLinkOrig;
         if (!dstUrl || isProbeUrl(dstUrl)) {
           dstUrl = (window.MIKROTIK_LOGIN_URL ? window.MIKROTIK_LOGIN_URL.replace('/login', '/status') : 'http://192.168.20.1/status');
         }
@@ -1561,7 +1654,7 @@
             setText('cSpeed',    data.speed);
             setText('cExpires',  data.expires_at ? fmtDate(data.expires_at) : '—');
             info.removeAttribute('hidden');
-            submitMikrotikLogin(code, okBanner, true, waitRouterMs);
+            submitMikrotikLogin(code, okBanner, true, waitRouterMs, data);
           } else if (xhr.status >= 400 && xhr.status < 500) {
             showActivationFailure(data.error || 'Código no válido, expirado o ya utilizado.', 'error');
           } else if (!payment && xhr.status === 503 && hasRouterMac && /^[A-Z0-9_-]{3,24}$/.test(code)) {

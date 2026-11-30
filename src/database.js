@@ -236,6 +236,11 @@ function _initSchema(db) {
       updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS whatsapp_support_blocks (
+      sender_key   TEXT PRIMARY KEY,
+      blocked_until INTEGER NOT NULL
+    );
+
     -- ── Quejas, Reclamos y Soporte al Cliente (PQRS) ─────────
     CREATE TABLE IF NOT EXISTS complaints (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -9,6 +9,7 @@ const { Router } = require('express');
 const { getDb } = require('../database');
 const { authRequired } = require('../middleware/auth');
 const { getSettingsLive, updateSettingsLive } = require('../services/firestore-store');
+const { getLinkedBotPhone } = require('../services/whatsapp-bot');
 const config = require('../config');
 
 const router = Router();
@@ -20,6 +21,7 @@ router.get('/public', async (req, res) => {
     business_name:          s.business_name || config.business.name,
     business_slogan:        s.business_slogan || 'El paraíso natural junto al río',
     whatsapp_number:        s.whatsapp_number || '',
+    wifi_support_number:    getLinkedBotPhone() || s.whatsapp_number || '',
     payment_phone:          s.payment_phone || '3174251419',
     online_purchase_active: s.online_purchase_active !== '0' && s.online_purchase_active !== 0 && s.online_purchase_active !== false,
     wompi_mode:             s.wompi_mode || config.wompi.mode || 'production',
