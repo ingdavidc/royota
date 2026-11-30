@@ -445,6 +445,22 @@ function findPlanForVoucher(plans, voucher) {
   );
 }
 
+async function readConfiguredKiosks() {
+  const docs = await listCollection('kiosks', 50);
+  return docs
+    .filter((kiosk) => kiosk.is_active == null || kiosk.is_active === 1 || kiosk.is_active === true)
+    .map((kiosk) => ({
+      id: kiosk._id,
+      name: kiosk.name || 'Caseta autorizada',
+      location: kiosk.location || '',
+      contact: kiosk.contact || '',
+      notes: kiosk.notes || '',
+      sort_order: Number(kiosk.sort_order || 0),
+      is_active: 1,
+    }))
+    .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name));
+}
+
 async function getKiosksLive({ force = false, db = null } = {}) {
   const now = Date.now();
   if (!force && _cache.kiosks.value && (now - _cache.kiosks.ts) < LIVE_CACHE_TTL_MS) {
@@ -453,19 +469,7 @@ async function getKiosksLive({ force = false, db = null } = {}) {
 
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     try {
-      const docs = await runQuery({
-        from: [{ collectionId: 'kiosks' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'is_active' },
-            op: 'EQUAL',
-            value: { integerValue: '1' },
-          },
-        },
-      });
-      const list = docs
-        .map((d) => ({ id: d._id, ...d }))
-        .sort((a, b) => Number(a.sort_order ?? 99) - Number(b.sort_order ?? 99));
+      const list = await readConfiguredKiosks();
       _cache.kiosks = { value: list, ts: now };
       return list;
     } catch (err) {
@@ -1683,6 +1687,7 @@ module.exports = {
   getPlansLive,
   findPlanForVoucher,
   getKiosksLive,
+  readConfiguredKiosks,
   enqueueMikrotikOp,
   getPendingMikrotikOps,
   ackMikrotikOps,

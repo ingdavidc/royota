@@ -367,7 +367,7 @@
         <p id="wifiHelpOffline">Para contactar por WhatsApp si aún no estás conectado, usa tus datos móviles. También puedes pedir ayuda en una caseta.</p>
         <ul style="list-style:none; padding:0; display:grid; gap:7px;">
           <li><a class="wompi-change-plan-btn" id="wifiSupportLink" hidden>Hablar por WhatsApp sobre mi ficha</a></li>
-          <li><a class="wompi-change-plan-btn" id="wifiRecoveryLink" hidden>Ya pagué y necesito mi ficha</a></li>
+          <li><a class="wompi-change-plan-btn" id="wifiRecoveryLink" hidden>Ayuda para consultar un pago anterior</a></li>
         </ul>
       </div>
     </details>
@@ -1109,7 +1109,7 @@
       var supportLink = document.getElementById('wifiSupportLink');
       var recoveryLink = document.getElementById('wifiRecoveryLink');
       supportLink.href = waBase + encodeURIComponent('Ayuda con mi ficha WiFi');
-      recoveryLink.href = waBase + encodeURIComponent('Ya pagué mi ficha WiFi');
+      recoveryLink.href = waBase + encodeURIComponent('Quiero consultar un pago anterior de WiFi');
       supportLink.removeAttribute('hidden');
       recoveryLink.removeAttribute('hidden');
     }

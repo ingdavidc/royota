@@ -1,4 +1,4 @@
-/** Servicio de WhatsApp para soporte del WiFi de R?o Royota. */
+/** Servicio de WhatsApp para soporte del WiFi de Río Royota. */
 'use strict';
 
 const path = require('path');
@@ -19,8 +19,9 @@ const {
 const config = require('../config');
 const { getDb } = require('../database');
 const { firestoreFetch, toFirestoreFields, isFirestoreQuotaBackoffActive } = require('./firestore-client');
-const { handleWifiMessage, isPaused, restoreSupportBlocks, senderKey } = require('./whatsapp-support');
-const { getDoc, setDoc } = require('./firestore-store');
+const { getWifiReply, normalize } = require('./whatsapp-support');
+const { acceptMessage, isPaused, restoreSupportBlocks, senderKey } = require('./whatsapp-abuse');
+const { getKiosksLive } = require('./firestore-store');
 const {
   restoreBaileysAuthFromFirestore,
   saveFileToFirestore,
@@ -65,104 +66,9 @@ async function syncWhatsAppStateToFirestore() {
 
 const _outboxDispatching = new Set();
 
-let _cachedLiveKiosks = null;
-let _lastKiosksFetch = 0;
-
-function invalidateKiosksCache() {
-  _cachedLiveKiosks = null;
-  _lastKiosksFetch = 0;
-}
-
-async function getLiveKiosks() {
-  const now = Date.now();
-  if (_cachedLiveKiosks && (now - _lastKiosksFetch < 10_000)) {
-    return _cachedLiveKiosks;
-  }
-
-  try {
-    const res = await firestoreFetch('/kiosks?pageSize=50');
-    if (res.ok) {
-      const data = await res.json();
-      if (data.documents && data.documents.length) {
-        const firestoreKiosks = [];
-        data.documents.forEach((doc) => {
-          const f = doc.fields || {};
-          let isActive = 1;
-          if (f.is_active) {
-            if (f.is_active.booleanValue !== undefined) {
-              isActive = f.is_active.booleanValue ? 1 : 0;
-            } else if (f.is_active.integerValue !== undefined) {
-              isActive = Number(f.is_active.integerValue);
-            }
-          }
-          if (isActive === 1) {
-            firestoreKiosks.push({
-              id: doc.name.split('/').pop(),
-              name: f.name ? f.name.stringValue : 'Caseta Autorizada',
-              location: f.location ? f.location.stringValue : '',
-              contact: f.contact ? f.contact.stringValue : '',
-              notes: f.notes ? f.notes.stringValue : '',
-              sort_order: f.sort_order ? Number(f.sort_order.integerValue || 0) : 0,
-              is_active: 1,
-            });
-          }
-        });
-
-        if (firestoreKiosks.length) {
-          firestoreKiosks.sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name));
-          _cachedLiveKiosks = firestoreKiosks;
-          _lastKiosksFetch = now;
-
-          try {
-            const db = getDb();
-            const syncTrans = db.transaction(() => {
-              db.prepare('UPDATE kiosks SET is_active = 0').run();
-              for (const k of firestoreKiosks) {
-                const existing = db.prepare('SELECT id FROM kiosks WHERE name = ?').get(k.name);
-                if (existing) {
-                  db.prepare(`
-                    UPDATE kiosks
-                    SET location = ?, contact = ?, notes = ?, sort_order = ?, is_active = 1
-                    WHERE id = ?
-                  `).run(k.location, k.contact, k.notes, k.sort_order, existing.id);
-                  k.sqlite_id = existing.id;
-                } else {
-                  const ins = db.prepare(`
-                    INSERT INTO kiosks (name, location, contact, notes, sort_order, is_active)
-                    VALUES (?, ?, ?, ?, ?, 1)
-                  `).run(k.name, k.location, k.contact, k.notes, k.sort_order);
-                  k.sqlite_id = ins.lastInsertRowid;
-                }
-              }
-            });
-            syncTrans();
-          } catch (_) {}
-
-          return _cachedLiveKiosks;
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[WhatsApp Bot] Error consultando casetas/kioskos en Firestore:', err.message);
-  }
-
-  try {
-    const db = getDb();
-    const localKiosks = db.prepare('SELECT * FROM kiosks WHERE is_active = 1 ORDER BY sort_order ASC, id ASC').all();
-    if (localKiosks && localKiosks.length) {
-      _cachedLiveKiosks = localKiosks;
-      return localKiosks;
-    }
-  } catch (_) {}
-
-  return [
-    { name: 'Estadero El Viajero', location: 'Al lado de Pan de Yuca', contact: 'Recepción', notes: 'Abierto 8:00 AM - 10:00 PM' },
-  ];
-}
-
 function formatKiosksList(kiosks, full = false) {
   if (!kiosks || !kiosks.length) {
-    return '• Estadero El Viajero (Al lado de Pan de Yuca)';
+    return 'Consulta al personal de Río Royota por los puntos de venta disponibles.';
   }
   return kiosks.map((k) => {
     let line = `📍 *${k.name}:* ${k.location}`;
@@ -239,8 +145,6 @@ async function startWhatsAppBot(forceClean = false) {
   _state.status = 'connecting';
   _state.lastError = null;
   console.log('[WhatsApp Bot] Iniciando servicio de WhatsApp con Baileys...');
-
-  getLiveKiosks().catch(() => {});
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
@@ -333,12 +237,6 @@ async function startWhatsAppBot(forceClean = false) {
         console.log(`[WhatsApp Bot] ✅ Conectado exitosamente como: ${sock.user?.name || rawPhone}`);
         startOutboxPolling();
 
-        if (rawPhone) {
-          try {
-            const db = getDb();
-            db.prepare("INSERT INTO settings (key, value) VALUES ('whatsapp_number', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(rawPhone);
-          } catch (_) {}
-        }
       }
     });
 
@@ -355,15 +253,17 @@ async function startWhatsAppBot(forceClean = false) {
 
         try {
           const phone = await resolveSenderPhone(sock, remoteJid, remoteJidAlt);
-          await handleWifiMessage({
-            id,
+          const text = content.conversation || content.extendedTextMessage?.text || '';
+          const key = senderKey(remoteJid, phone);
+          const signature = normalize(text).replace(/\s+/g, ' ').slice(0, 500);
+          if (!await acceptMessage(key, id, signature, Date.now())) continue;
+          const reply = await getWifiReply({
             jid: remoteJid,
             phone,
-            name: msg.pushName || 'Visitante',
-            text: content.conversation || content.extendedTextMessage?.text || '',
-            getKiosks: async () => formatKiosksList(await getLiveKiosks(), true),
-            reply: (text) => sock.sendMessage(remoteJid, { text }, { quoted: msg }),
+            text,
+            getKiosks: async () => formatKiosksList(await getKiosksLive({ db: getDb() }), true),
           });
+          if (!isPaused(key)) await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
         } catch (err) {
           console.error('[WhatsApp WiFi] No se pudo atender un mensaje:', err.code || err.name);
         }
@@ -475,8 +375,6 @@ async function checkWhatsAppOutbox() {
       const phone = f.phone ? f.phone.stringValue : '';
       const target = f.target ? f.target.stringValue : (f.jid ? f.jid.stringValue : phone);
       const message = f.message ? f.message.stringValue : '';
-      const complaintId = f.complaint_id ? f.complaint_id.stringValue : null;
-      const statusVal = f.status ? f.status.stringValue : 'resolved';
 
       if (!target || !message) continue;
 
@@ -488,7 +386,7 @@ async function checkWhatsAppOutbox() {
 
         await sendDirectWhatsAppMessage(target, message);
 
-        await firestoreFetch(`/whatsapp_outbox/${encodeURIComponent(docId)}?updateMask.fieldPaths=sent&updateMask.fieldPaths=sent_at`, {
+        await firestoreFetch(`/whatsapp_outbox/${encodeURIComponent(docId)}?updateMask.fieldPaths=sent&updateMask.fieldPaths=sent_at&currentDocument.exists=true`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -499,19 +397,6 @@ async function checkWhatsAppOutbox() {
           }),
         });
 
-        if (complaintId) {
-          const casePath = `/complaints/${encodeURIComponent(complaintId)}`;
-          const complaint = await getDoc(casePath);
-          if (complaint) {
-            const note = f.note ? f.note.stringValue : message;
-            const noteEntry = `[WhatsApp ${new Date().toLocaleTimeString('es-CO')}]: ${note}`;
-            await setDoc(casePath, {
-              status: statusVal,
-              admin_notes: [complaint.admin_notes, noteEntry].filter(Boolean).join('\n'),
-              updated_at: new Date().toISOString(),
-            }, { updateTime: complaint._updateTime });
-          }
-        }
       } catch (sendErr) {
         console.error(`[WhatsApp Outbox] ❌ Error enviando a ${target}:`, sendErr.message);
       } finally {
@@ -589,7 +474,5 @@ module.exports = {
   logoutBot,
   restartBot,
   sendDirectWhatsAppMessage,
-  getLiveKiosks,
-  invalidateKiosksCache,
   resolveSenderPhone,
 };

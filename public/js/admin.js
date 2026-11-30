@@ -2062,47 +2062,32 @@ function sendReplyViaBot() {
     btn.textContent = '⏳ Enviando...';
   }
 
-  var statusVal = document.getElementById('cStatus').value || 'resolved';
   var target = _activeComplaint.jid || _activeComplaint.phone;
-  var displayContact = _activeComplaint.client_name ? (_activeComplaint.client_name + ' (' + _activeComplaint.phone + ')') : _activeComplaint.phone;
 
-  function onSuccess() {
-    toast('✅ Mensaje programado exitosamente. El servidor del bot lo está entregando al cliente.', 'ok');
+  function onSuccess(queued) {
+    toast((queued ? 'Mensaje en cola. ' : 'Mensaje enviado. ') + 'Usa «Guardar Registro» para actualizar la PQRS.', 'ok');
     if (btn) {
       btn.disabled = false;
       btn.textContent = '📤 Enviar Respuesta por WhatsApp';
     }
-    closeComplaintModal();
-    loadComplaintsSection();
+    document.getElementById('cReplyMsg').value = '';
   }
 
-  // Enviar mediante Firestore Outbox y respaldo POST autenticado
-  if (window.firebaseDb && window.firebaseDb.sendWhatsAppReply) {
-    window.firebaseDb.sendWhatsAppReply(target, formattedMsg, _activeComplaint.id, statusVal, rawMsg)
-      .then(function() {
-        onSuccess();
-      })
-      .catch(function() {
-        httpApiFetch('POST', '/api/whatsapp/send-message', {
-          phone: target,
-          message: formattedMsg,
-          complaint_id: _activeComplaint.id || null,
-          status: statusVal,
-        }).then(onSuccess).catch(function(err2) {
-          if (btn) { btn.disabled = false; btn.textContent = '📤 Enviar Respuesta por WhatsApp'; }
-          toast((err2 && err2.error) || 'Error al enviar mensaje por WhatsApp', 'error');
-        });
-      });
-  } else {
-    httpApiFetch('POST', '/api/whatsapp/send-message', {
+  function sendDirectly() {
+    return httpApiFetch('POST', '/api/whatsapp/send-message', {
       phone: target,
       message: formattedMsg,
-      complaint_id: _activeComplaint.id || null,
-      status: statusVal,
-    }).then(onSuccess).catch(function(err2) {
+    }).then(function() { onSuccess(false); }).catch(function(err) {
       if (btn) { btn.disabled = false; btn.textContent = '📤 Enviar Respuesta por WhatsApp'; }
-      toast((err2 && err2.error) || 'Error al enviar mensaje por WhatsApp', 'error');
+      toast((err && err.error) || 'Error al enviar mensaje por WhatsApp', 'error');
     });
+  }
+
+  if (window.firebaseDb && window.firebaseDb.sendWhatsAppReply) {
+    window.firebaseDb.sendWhatsAppReply(target, formattedMsg, _activeComplaint.id)
+      .then(function() { onSuccess(true); }, sendDirectly);
+  } else {
+    sendDirectly();
   }
 }
 

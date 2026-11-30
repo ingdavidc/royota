@@ -8,7 +8,7 @@
 const { Router } = require('express');
 const { authRequired } = require('../middleware/auth');
 const { getDb } = require('../database');
-const { getLiveKiosks, invalidateKiosksCache } = require('../services/whatsapp-bot');
+const { getKiosksLive, invalidateKiosksCache, readConfiguredKiosks } = require('../services/firestore-store');
 
 const router = Router();
 
@@ -17,26 +17,30 @@ const router = Router();
 router.get('/', async (req, res) => {
   const all = req.query.all === 'true';
   if (!all) {
-    try {
-      const live = await getLiveKiosks();
-      if (live && live.length) {
-        return res.json(live);
-      }
-    } catch (_) {}
+    return res.json(await getKiosksLive({ db: getDb() }));
   }
   const db = getDb();
-  const query = all
-    ? 'SELECT * FROM kiosks ORDER BY sort_order ASC, id ASC'
-    : 'SELECT * FROM kiosks WHERE is_active = 1 ORDER BY sort_order ASC, id ASC';
-  const kiosks = db.prepare(query).all();
+  const kiosks = db.prepare('SELECT * FROM kiosks ORDER BY sort_order ASC, id ASC').all();
   res.json(kiosks);
 });
 
 // POST /api/kiosks/sync — Sincronización explícita desde panel (Autenticado)
 router.post('/sync', authRequired, async (req, res) => {
   try {
+    const live = await readConfiguredKiosks();
+    const db = getDb();
+    db.transaction(() => {
+      db.prepare('UPDATE kiosks SET is_active = 0').run();
+      const find = db.prepare('SELECT id FROM kiosks WHERE name = ?');
+      const update = db.prepare('UPDATE kiosks SET location = ?, contact = ?, notes = ?, sort_order = ?, is_active = 1 WHERE id = ?');
+      const insert = db.prepare('INSERT INTO kiosks (name, location, contact, notes, sort_order, is_active) VALUES (?, ?, ?, ?, ?, 1)');
+      for (const kiosk of live) {
+        const existing = find.get(kiosk.name);
+        if (existing) update.run(kiosk.location, kiosk.contact, kiosk.notes, kiosk.sort_order, existing.id);
+        else insert.run(kiosk.name, kiosk.location, kiosk.contact, kiosk.notes, kiosk.sort_order);
+      }
+    })();
     invalidateKiosksCache();
-    const live = await getLiveKiosks();
     res.json({ message: 'Kioskos sincronizados con éxito desde Firestore', count: live.length, kiosks: live });
   } catch (err) {
     res.status(500).json({ error: err.message });

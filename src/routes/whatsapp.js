@@ -8,53 +8,19 @@
 const { Router } = require('express');
 const { authRequired } = require('../middleware/auth');
 const { getBotStatus, logoutBot, restartBot, sendDirectWhatsAppMessage } = require('../services/whatsapp-bot');
-const { firestoreFetch, toFirestoreFields } = require('../services/firestore-client');
 const { getDb } = require('../database');
 
 const router = Router();
 
 // Enviar mensaje de WhatsApp a un cliente directamente desde el panel (Auth requerido)
 router.post('/send-message', authRequired, async (req, res) => {
-  const { phone, message, complaint_id, status } = req.body;
+  const { phone, message } = req.body;
   if (!phone || !message) {
     return res.status(400).json({ error: 'phone y message son requeridos' });
   }
 
   try {
     const result = await sendDirectWhatsAppMessage(phone, message);
-
-    if (complaint_id) {
-      const nowStr = new Date().toISOString();
-      const noteEntry = `[WhatsApp ${new Date().toLocaleTimeString('es-CO')}]: ${message}`;
-
-      try {
-        const db = getDb();
-        db.prepare(`
-          UPDATE complaints
-          SET admin_notes = CASE WHEN admin_notes IS NULL OR admin_notes = '' THEN ? ELSE admin_notes || '\n' || ? END,
-              status = COALESCE(?, status),
-              updated_at = datetime('now')
-          WHERE id = ?
-        `).run(noteEntry, noteEntry, status || 'resolved', complaint_id);
-      } catch (_) {}
-
-      try {
-        await firestoreFetch(
-          `/complaints/${encodeURIComponent(String(complaint_id))}?updateMask.fieldPaths=status&updateMask.fieldPaths=admin_notes&updateMask.fieldPaths=updated_at`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fields: toFirestoreFields({
-                status: status || 'resolved',
-                admin_notes: noteEntry,
-                updated_at: nowStr,
-              }),
-            }),
-          }
-        );
-      } catch (_) {}
-    }
 
     res.json(result);
   } catch (err) {
