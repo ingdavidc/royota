@@ -939,7 +939,7 @@ async function getVoucherSSOT(code, db = null, { throwOnOutage = false } = {}) {
   return null;
 }
 
-async function activateVoucherSSOT({ code, mac = null, db = null, deferTrialReset = false } = {}) {
+async function activateVoucherSSOT({ code, mac = null, db = null } = {}) {
   const cleanCode = normalizeCode(code);
   if (!cleanCode) {
     return { ok: false, status: 400, error: 'Código de ficha inválido.' };
@@ -1104,10 +1104,6 @@ async function activateVoucherSSOT({ code, mac = null, db = null, deferTrialRese
           notes: 'Auto-facturación por activación en portal',
           created_at: nowIso,
         }).catch((err) => console.error('[FirestoreStore] sale record err:', err.message));
-      }
-
-      if (cleanMac && !deferTrialReset) {
-        await unblockWaTrialSSOT({ mac: cleanMac, db }).catch(() => {});
       }
 
       if (needsMikrotikSync) {
@@ -1336,16 +1332,18 @@ async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference 
   const cleanMac = normalizeMac(mac);
   const unused = { attempts: 0, remaining: PAYMENT_ACCESS_ATTEMPTS, blocked: false, inProgress: false };
   if (!cleanMac) return unused;
+  const now = new Date();
+  const today = getBogotaDateStr(now);
 
   if (hasServiceAccount()) {
     try {
       const doc = await getDoc('/wa_trials/' + encodeURIComponent(cleanMac));
-      if (!doc) return unused;
+      if (doc?.last_date !== today) return unused;
       const attempts = Number(doc.attempts || 0);
       const blocked = attempts >= PAYMENT_ACCESS_ATTEMPTS;
       let inProgress = false;
       let checkoutReady = false;
-      if (blocked && CHECKOUT_CODE.test(doc.temp_code || '') && Date.parse(doc.temp_expires_at) > Date.now()) {
+      if (blocked && CHECKOUT_CODE.test(doc.temp_code || '') && Date.parse(doc.temp_expires_at) > now.getTime()) {
         const pass = await getDoc('/payment_pass_pool/' + doc.temp_code);
         inProgress = !pass?.ended_at;
         checkoutReady = Boolean(inProgress && reference && doc.payment_reference === reference &&
@@ -1365,7 +1363,7 @@ async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference 
     }
   }
 
-  const row = db?.prepare('SELECT attempts FROM wa_trials WHERE mac = ? ORDER BY date_str DESC LIMIT 1').get(cleanMac);
+  const row = db?.prepare('SELECT attempts FROM wa_trials WHERE mac = ? AND date_str = ?').get(cleanMac, today);
   if (!row) return unused;
   const attempts = Number(row.attempts || 0);
   return {
@@ -1374,29 +1372,6 @@ async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference 
     blocked: attempts >= PAYMENT_ACCESS_ATTEMPTS,
     inProgress: false,
   };
-}
-
-async function unblockWaTrialSSOT({ mac, db = null, reference = null } = {}) {
-  const cleanMac = normalizeMac(mac);
-  if (!cleanMac) return;
-
-  if (hasServiceAccount()) {
-    const path = '/wa_trials/' + encodeURIComponent(cleanMac);
-    const trial = await getDoc(path);
-    if (!trial || !Number(trial.attempts || 0) || (reference && trial.payment_reference !== reference)) return;
-    await setDoc(path, {
-      attempts: 0,
-      blocked: false,
-      unblocked: true,
-      unblocked_at: new Date().toISOString(),
-    }, { updateTime: trial._updateTime });
-  }
-
-  if (db) {
-    try {
-      db.prepare("UPDATE wa_trials SET attempts = 0, blocked = 0, unblocked = 1, updated_at = datetime('now') WHERE mac = ?").run(cleanMac);
-    } catch (_) { /* ignore */ }
-  }
 }
 
 async function endPaymentPassSSOT({ mac, paidCode, paidAt, reference }) {
@@ -1409,7 +1384,7 @@ async function endPaymentPassSSOT({ mac, paidCode, paidAt, reference }) {
   const pass = await getDoc(`/payment_pass_pool/${passCode}`);
   if (!pass || pass.status !== 'claimed' || pass.mac_address !== mac || pass.ended_at) return true;
   if (pass.payment_reference) {
-    if (pass.payment_reference !== reference) return true;
+    if (!paidCode && pass.payment_reference !== reference) return true;
   } else if (!paidCode || Date.parse(trial.last_attempt_at) > Date.parse(paidAt)) {
     return true;
   }
@@ -1441,7 +1416,12 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
   const trialPath = '/wa_trials/' + encodeURIComponent(mac);
   let trial = await getDoc(trialPath);
   const linkDeadline = Date.parse(linkExpiresAt);
-  const hasActivePass = Number(trial?.attempts || 0) > 0 && Date.parse(trial.temp_expires_at) > now.getTime() &&
+  const sameDay = trial?.last_date === today;
+  const attempts = sameDay ? Number(trial.attempts || 0) : 0;
+  if (!sameDay && trial?.payment_reference === reference) {
+    return { allowed: false, status: 410, reason: 'CHECKOUT_LINK_EXPIRED', error: 'El enlace corresponde al día anterior. Elige un plan para usar tu intento de hoy.' };
+  }
+  const hasActivePass = attempts > 0 && Date.parse(trial.temp_expires_at) > now.getTime() &&
     CHECKOUT_CODE.test(trial.temp_code || '');
   let pass = hasActivePass ? await getDoc('/payment_pass_pool/' + trial.temp_code) : null;
 
@@ -1450,9 +1430,8 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
       return { allowed: false, status: 409, reason: 'PAYMENT_IN_PROGRESS', error: 'Ya hay un pago en curso para este equipo. Usa «Consultar mi pago».' };
     }
   } else {
-    const attempts = Number(trial?.attempts || 0);
     if (attempts >= PAYMENT_ACCESS_ATTEMPTS) {
-      return { allowed: false, status: 403, reason: 'PAY_AT_KIOSK', error: 'Tu único intento en línea terminó. Compra tu ficha en una de las casetas disponibles.' };
+      return { allowed: false, status: 403, reason: 'PAY_AT_KIOSK', error: 'Tu intento de hoy terminó. Compra tu ficha en una de las casetas disponibles.' };
     }
     if (Number.isFinite(linkDeadline) && linkDeadline <= now.getTime()) {
       return { allowed: false, status: 410, reason: 'CHECKOUT_LINK_EXPIRED', error: 'El enlace venció antes de iniciar el pago. Vuelve a elegir tu plan.' };
@@ -1466,7 +1445,9 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
       last_attempt_at: now.toISOString(),
       payment_reference: reference,
       temp_code: generateRandomCode('P', 10),
-      temp_expires_at: new Date(Math.min(now.getTime() + CHECKOUT_TTL_MS, Number.isFinite(linkDeadline) ? linkDeadline : Infinity)).toISOString(),
+      temp_expires_at: new Date(Math.min(
+        now.getTime() + CHECKOUT_TTL_MS, getBogotaMidnightMs(now) + 1, Number.isFinite(linkDeadline) ? linkDeadline : Infinity
+      )).toISOString(),
     }, trial?._updateTime ? { updateTime: trial._updateTime } : { exists: false });
     pass = null;
   }
@@ -1713,7 +1694,6 @@ module.exports = {
   getWaTrialStatusSSOT,
   requestTempPaymentPassSSOT,
   endPaymentPassSSOT,
-  unblockWaTrialSSOT,
   hasDuplicateTransactionRefSSOT,
   recordWhatsappPaymentSSOT,
   getStrikesSSOT,

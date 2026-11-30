@@ -21,6 +21,7 @@ const {
   getWaTrialStatusSSOT,
 } = require('../services/firestore-store');
 const { CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
+const { getBogotaMidnightMs } = require('../utils/helpers');
 const { getDb } = require('../database');
 
 const router = Router();
@@ -158,7 +159,7 @@ router.post('/wompi/create-order', async (req, res) => {
           reason: attempt.inProgress ? 'PAYMENT_IN_PROGRESS' : 'PAY_AT_KIOSK',
           error: attempt.inProgress
             ? 'Ya hay un pago en curso para este equipo. Usa «Consultar mi pago».'
-            : 'Tu único intento en línea terminó. Compra tu ficha en una caseta.',
+            : 'Tu intento de hoy terminó. Compra tu ficha en una caseta.',
         });
       }
     }
@@ -173,11 +174,12 @@ router.post('/wompi/create-order', async (req, res) => {
       return res.status(404).json({ error: 'Plan no encontrado o no disponible' });
     }
 
+    const now = new Date();
     const order = await wompiService.createPaymentOrder({
       plan,
       clientPhone: String(client_phone).trim(),
       clientMac: String(client_mac).trim(),
-      expiresAt: mac ? new Date(Date.now() + CHECKOUT_TTL_MS).toISOString() : null,
+      expiresAt: mac ? new Date(Math.min(now.getTime() + CHECKOUT_TTL_MS, getBogotaMidnightMs(now) + 1)).toISOString() : null,
     });
 
     res.status(201).json({

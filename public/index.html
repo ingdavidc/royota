@@ -309,7 +309,7 @@
             Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará cuando se confirme el pago.
           </p>
           <p style="font-size:12px; color:#b9f6ca; margin:0 0 12px 0; line-height:1.45;">
-            Tienes <strong>un solo intento de pago en línea</strong> en este dispositivo. Si no lo completas, compra tu ficha en una caseta.
+            Tienes <strong>un intento de pago en línea al día</strong> en este dispositivo. Si no lo completas, compra tu ficha en una caseta.
           </p>
           <button type="button" id="btnAbrirWompiDirecto" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 14px rgba(0, 229, 255, 0.35);">
             💳 Elegir plan y pagar en línea
@@ -553,6 +553,7 @@
     var _voucherSubmitting = false;
     var _onlineAttemptState = 'available';
     var _onlineAttemptTimer = null;
+    var _onlineAttemptResetTimer = null;
     var savedOrderKey = 'royota_recent_online_payment';
 
     function stopWompiPolling() {
@@ -599,7 +600,7 @@
       setOnlineAttemptState('spent');
       closeWompiModal();
       var notice = document.getElementById('cashCheckoutNotice');
-      notice.textContent = message || 'Tu único intento en línea terminó. Compra tu ficha en una caseta.';
+      notice.textContent = message || 'Tu intento de hoy terminó. Compra tu ficha en una caseta.';
       notice.removeAttribute('hidden');
       document.getElementById('btnConsultCashPayment').toggleAttribute('hidden', !couldBePending || !_savedOnlineOrder);
       if (couldBePending && _savedOnlineOrder) {
@@ -1588,11 +1589,23 @@
       var sameDeviceOrder = _savedOnlineOrder && _savedOnlineOrder.mac === clientMac ? _savedOnlineOrder : null;
       var knownDeadline = sameDeviceOrder && sameDeviceOrder.attemptExpiresAt;
       if (knownDeadline) setOnlineAttemptState(Date.parse(knownDeadline) > Date.now() ? 'pending' : 'spent');
-      var stateAtRequest = _onlineAttemptState;
+      refreshDailyPaymentAttempt();
+    }
+    function refreshDailyPaymentAttempt() {
+      var deadlineAtRequest = _savedOnlineOrder && _savedOnlineOrder.attemptExpiresAt;
       ajaxGet('/api/vouchers/trial/status?mac=' + encodeURIComponent(clientMac), function (status, data) {
-        if (status !== 200 || !data || _confirmedPayment || (_onlineAttemptState !== stateAtRequest && !data.blocked)) return;
+        if (status !== 200 || !data || _confirmedPayment) return;
+        var nextReset = Date.parse(data.resetsAt);
+        if (isFinite(nextReset)) {
+          clearTimeout(_onlineAttemptResetTimer);
+          _onlineAttemptResetTimer = setTimeout(refreshDailyPaymentAttempt, Math.max(1000, nextReset - Date.now() + 500));
+        }
         if (!data.blocked) {
+          if ((_savedOnlineOrder && _savedOnlineOrder.attemptExpiresAt) !== deadlineAtRequest) return;
+          clearTimeout(_onlineAttemptTimer);
           setOnlineAttemptState('available');
+          document.getElementById('cashCheckoutNotice').setAttribute('hidden', '');
+          document.getElementById('btnConsultCashPayment').setAttribute('hidden', '');
           return;
         }
         if (data.inProgress && !/limit.*(?:traffic|uptime)|(?:traffic|uptime).*limit/i.test(qsError || '')) {

@@ -14,7 +14,7 @@ const mikrotik           = require('../services/mikrotik-api');
 const wompiService       = require('../services/wompi-service');
 const { paymentAccessStatus } = require('../services/mikrotik-payment-access');
 const { generateBatch, listBatches, getBatchVouchers, CHARSETS } = require('../services/voucher-generator');
-const { getBogotaDateStr } = require('../utils/helpers');
+const { getBogotaDateStr, getBogotaMidnightMs } = require('../utils/helpers');
 const {
   REGEX_CODE,
   REGEX_MAC,
@@ -24,7 +24,6 @@ const {
   getWaTrialStatusSSOT,
   requestTempPaymentPassSSOT,
   endPaymentPassSSOT,
-  unblockWaTrialSSOT,
   ackMikrotikOps,
   setDoc,
   enqueueMikrotikOp,
@@ -334,7 +333,6 @@ router.post('/activate', async (req, res) => {
       code: cleanCode,
       mac: req.body?.mac,
       db,
-      deferTrialReset: Boolean(boundPayment),
     });
 
     if (!result.ok) {
@@ -368,7 +366,6 @@ router.post('/activate', async (req, res) => {
         if (queuedForMikrotik || !(await endPaymentPassSSOT({ mac, paidCode: cleanCode, paidAt: paymentOrder.paid_at, reference: paymentRef }))) {
           return res.status(202).json({ pending: true });
         }
-        unblockWaTrialSSOT({ mac, db, reference: paymentRef }).catch(() => {});
       } catch (err) {
         console.warn('[Activate] Aviso preparando el cambio de sesión:', err.message);
         return res.status(503).json({ error: 'No pudimos completar el cambio de conexión. Intenta conectar de nuevo con tu ficha.' });
@@ -486,14 +483,17 @@ router.post('/revoke/:id', authRequired, async (req, res) => {
 router.get('/trial/status', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const rawMac = String(req.query.mac || '').trim().toUpperCase().replace(/-/g, ':');
-  const dateStr = getBogotaDateStr();
+  const now = new Date();
+  const dateStr = getBogotaDateStr(now);
+  const resetsAt = new Date(getBogotaMidnightMs(now) + 1).toISOString();
   if (!REGEX_MAC.test(rawMac)) {
-    return res.json({ date: dateStr, attempts: 0, blocked: false, remaining: 1, inProgress: false, unblocked: false });
+    return res.json({ date: dateStr, resetsAt, attempts: 0, blocked: false, remaining: 1, inProgress: false, unblocked: false });
   }
   const st = await getWaTrialStatusSSOT({ mac: rawMac, db: getDb() });
   res.json({
     mac: rawMac,
     date: dateStr,
+    resetsAt,
     attempts: st.attempts,
     remaining: st.remaining,
     blocked: st.blocked,
@@ -524,6 +524,13 @@ router.post('/trial/request', async (req, res) => {
     }
     if (order.status !== 'PENDING') {
       return res.status(409).json({ error: 'Consulta el resultado de tu pago.' });
+    }
+    const createdAt = Date.parse(order.created_at);
+    if (Number.isFinite(createdAt) && getBogotaDateStr(new Date(createdAt)) !== getBogotaDateStr()) {
+      return res.status(410).json({
+        reason: 'CHECKOUT_LINK_EXPIRED',
+        error: 'El enlace corresponde al día anterior. Elige un plan para usar tu intento de hoy.',
+      });
     }
     if (!paymentAccessStatus().ready) {
       return res.status(503).json({ error: 'El WiFi aún no está listo para abrir el pago. Intenta nuevamente o compra en una caseta.' });
