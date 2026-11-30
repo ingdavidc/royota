@@ -368,7 +368,7 @@ router.post('/activate', async (req, res) => {
         if (queuedForMikrotik || !(await endPaymentPassSSOT({ mac, paidCode: cleanCode, paidAt: paymentOrder.paid_at, reference: paymentRef }))) {
           return res.status(202).json({ pending: true });
         }
-        unblockWaTrialSSOT({ mac, db }).catch(() => {});
+        unblockWaTrialSSOT({ mac, db, reference: paymentRef }).catch(() => {});
       } catch (err) {
         console.warn('[Activate] Aviso preparando el cambio de sesión:', err.message);
         return res.status(503).json({ error: 'No pudimos completar el cambio de conexión. Intenta conectar de nuevo con tu ficha.' });
@@ -482,12 +482,13 @@ router.post('/revoke/:id', authRequired, async (req, res) => {
   }
 });
 
-// ── PASE TEMPORAL DE PAGO (3 min x 2 intentos/día, SSOT Firestore, reemplaza trial bypass) ─
+// ── PERMISO DE PAGO TEMPORAL ──────────────────────────────────
 router.get('/trial/status', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const rawMac = String(req.query.mac || '').trim().toUpperCase().replace(/-/g, ':');
   const dateStr = getBogotaDateStr();
   if (!REGEX_MAC.test(rawMac)) {
-    return res.json({ date: dateStr, attempts: 0, blocked: false, remaining: 2, unblocked: false });
+    return res.json({ date: dateStr, attempts: 0, blocked: false, remaining: 1, inProgress: false, unblocked: false });
   }
   const st = await getWaTrialStatusSSOT({ mac: rawMac, db: getDb() });
   res.json({
@@ -496,6 +497,8 @@ router.get('/trial/status', async (req, res) => {
     attempts: st.attempts,
     remaining: st.remaining,
     blocked: st.blocked,
+    inProgress: st.inProgress,
+    expiresAt: st.expiresAt || null,
     unblocked: !st.blocked && st.attempts === 0,
   });
 });
@@ -511,19 +514,26 @@ router.post('/trial/request', async (req, res) => {
   if (!mac || !/^[\w-]{1,100}$/.test(reference)) {
     return res.status(400).json({ error: 'Elige tu plan desde el portal del WiFi para iniciar el pago.' });
   }
-  if (!paymentAccessStatus().ready) {
-    return res.status(503).json({ error: 'El WiFi aún no está listo para abrir el pago. Vuelve a intentar o usa tus datos móviles.' });
-  }
-
   try {
     const order = await wompiService.getPaymentOrder(reference);
-    if (!order || normalizeMac(order.client_mac) !== mac || order.status !== 'PENDING') {
+    if (!order || normalizeMac(order.client_mac) !== mac) {
       return res.status(409).json({ error: 'Este pago no admite acceso temporal. Consulta el estado de tu orden.' });
     }
+    if (['DECLINED', 'ERROR', 'VOIDED'].includes(order.status)) {
+      return res.status(403).json({ reason: 'PAY_AT_KIOSK' });
+    }
+    if (order.status !== 'PENDING') {
+      return res.status(409).json({ error: 'Consulta el resultado de tu pago.' });
+    }
+    if (!paymentAccessStatus().ready) {
+      return res.status(503).json({ error: 'El WiFi aún no está listo para abrir el pago. Intenta nuevamente o compra en una caseta.' });
+    }
 
-    const outcome = await requestTempPaymentPassSSOT({ mac, reference, db: getDb() });
-    if (!outcome.allowed) return res.status(outcome.status).json({ error: outcome.error });
-    if (!outcome.ready) return res.status(202).json({ pending: true, retryWaitMs: 2500 });
+    const outcome = await requestTempPaymentPassSSOT({
+      mac, reference, linkExpiresAt: order.checkout_expires_at, db: getDb(),
+    });
+    if (!outcome.allowed) return res.status(outcome.status).json({ error: outcome.error, reason: outcome.reason });
+    if (!outcome.ready) return res.status(202).json({ pending: true, expiresAt: outcome.expiresAt, retryWaitMs: 2500 });
 
     res.json({
       ok: true,

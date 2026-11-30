@@ -18,13 +18,25 @@ const {
   claimBotPoolVoucherSSOT,
   normalizeMac,
   endPaymentPassSSOT,
+  getWaTrialStatusSSOT,
 } = require('../services/firestore-store');
+const { CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
 const { getDb } = require('../database');
 
 const router = Router();
 
 // Bloqueo en memoria para evitar doble entrega si webhook y polling llegan simultáneamente
 const _approvingLocks = new Map();
+
+async function closeFailedPayment(order, update) {
+  const updated = await wompiService.updatePaymentOrder(order.reference, update);
+  const mac = normalizeMac(order.client_mac);
+  if (mac) {
+    endPaymentPassSSOT({ mac, reference: order.reference }).catch((err) =>
+      console.warn('[PaymentsRoute] No se pudo cerrar el acceso temporal:', err.message));
+  }
+  return updated;
+}
 
 /**
  * Procesa de forma idempotente y segura una transacción de Wompi asociada a una orden.
@@ -53,7 +65,7 @@ async function processWompiTransactionUpdate(order, transaction) {
 
       if (expectedCents > 0 && paidCents < expectedCents) {
         console.warn(`[Wompi] ⚠️ Monto insuficiente para ${ref}: pagado=${paidCents}, esperado=${expectedCents}`);
-        return wompiService.updatePaymentOrder(ref, {
+        return closeFailedPayment(freshOrder, {
           status: 'ERROR',
           transaction_id: transaction.id,
           error_reason: `Monto pagado (${paidCents}) menor al esperado (${expectedCents})`,
@@ -93,17 +105,11 @@ async function processWompiTransactionUpdate(order, transaction) {
     }
 
     if (txStatus === 'DECLINED' || txStatus === 'ERROR' || txStatus === 'VOIDED') {
-      const updated = await wompiService.updatePaymentOrder(ref, {
+      return closeFailedPayment(freshOrder, {
         status: txStatus,
         transaction_id: transaction.id,
         wompi_reference: transaction.reference || null,
       });
-      const mac = normalizeMac(freshOrder.client_mac);
-      if (mac) {
-        endPaymentPassSSOT({ mac, reference: ref }).catch((err) =>
-          console.warn('[PaymentsRoute] No se pudo cerrar el acceso temporal:', err.message));
-      }
-      return updated;
     }
 
     return freshOrder;
@@ -143,7 +149,20 @@ router.post('/wompi/create-order', async (req, res) => {
       return res.status(400).json({ error: 'plan_id o plan_name es requerido' });
     }
 
-    const plans = await getPlansLive({ db: getDb() });
+    const db = getDb();
+    const mac = normalizeMac(client_mac);
+    if (mac) {
+      const attempt = await getWaTrialStatusSSOT({ mac, db, strict: true });
+      if (attempt.blocked) {
+        return res.status(attempt.inProgress ? 409 : 403).json({
+          reason: attempt.inProgress ? 'PAYMENT_IN_PROGRESS' : 'PAY_AT_KIOSK',
+          error: attempt.inProgress
+            ? 'Ya hay un pago en curso para este equipo. Usa «Consultar mi pago».'
+            : 'Tu único intento en línea terminó. Compra tu ficha en una caseta.',
+        });
+      }
+    }
+    const plans = await getPlansLive({ db });
     let plan = plan_id ? plans.find((p) => String(p.id) === String(plan_id)) : null;
     if (!plan && plan_name) {
       const normalized = String(plan_name).trim().toLowerCase();
@@ -158,11 +177,12 @@ router.post('/wompi/create-order', async (req, res) => {
       plan,
       clientPhone: String(client_phone).trim(),
       clientMac: String(client_mac).trim(),
+      expiresAt: mac ? new Date(Date.now() + CHECKOUT_TTL_MS).toISOString() : null,
     });
 
     res.status(201).json({
       success: true,
-      order,
+      order: mac ? { reference: order.reference, mode: order.mode, expiresAt: order.expiresAt } : order,
     });
   } catch (err) {
     console.error('[PaymentsRoute] Error en create-order:', err.message);
@@ -189,6 +209,12 @@ router.get('/wompi/status/:reference', async (req, res) => {
       }
     }
 
+    const mac = normalizeMac(order.client_mac);
+    const linkActive = order.status === 'PENDING' &&
+      (!order.checkout_expires_at || Date.parse(order.checkout_expires_at) > Date.now());
+    const allowLink = linkActive && (!mac || (req.query.open_checkout === '1' &&
+      (await getWaTrialStatusSSOT({ mac, reference, db: getDb(), strict: true })).checkoutReady));
+
     res.json({
       reference: order.reference,
       status: order.status, // PENDING | APPROVED | DECLINED | VOIDED | ERROR
@@ -197,8 +223,9 @@ router.get('/wompi/status/:reference', async (req, res) => {
       plan_id: order.plan_id || null,
       amount: order.amount,
       plan_name: order.plan_name,
-      payment_url: order.payment_url || null,
-      qr_data_url: order.qr_data_url || null,
+      checkout_expires_at: order.checkout_expires_at || null,
+      payment_url: allowLink ? order.payment_url || null : null,
+      qr_data_url: allowLink && !mac ? order.qr_data_url || null : null,
       mode: order.wompi_mode || 'production',
       paid_at: order.paid_at || null,
     });

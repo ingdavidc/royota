@@ -29,7 +29,7 @@ const MAX_PENDING_OPS_PER_BATCH = 12;
 const QUEUE_STALE_POLL_MS = 10 * 60 * 1000;
 const POOL_RESTOCK_POLL_MS = 6 * 60 * 60 * 1000;
 const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
-const TRIAL_MAX_ATTEMPTS_PER_DAY = 2;
+const PAYMENT_ACCESS_ATTEMPTS = 1;
 const PAY_PASS_END_OP = /^END_PAY_(P(?:[A-Z0-9]{5}|[A-Z0-9]{10}))$/;
 
 const _cache = {
@@ -1035,9 +1035,6 @@ async function activateVoucherSSOT({ code, mac = null, db = null, deferTrialRese
         }
 
         const remainingSeconds = computeRemainingSeconds(v.expires_at);
-        if (cleanMac && !deferTrialReset) {
-          unblockWaTrialSSOT({ mac: cleanMac, db }).catch(() => {});
-        }
         return {
           ok: true,
           reused: true,
@@ -1335,61 +1332,70 @@ async function expireStaleVouchersSSOT(db = null, { skipFirestore = false } = {}
 
 // -------------------- Temporary Payment Pass (Replaces Trial Bypass) --------------------
 
-async function getWaTrialStatusSSOT({ mac, db = null } = {}) {
+async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference = null } = {}) {
   const cleanMac = normalizeMac(mac);
-  if (!cleanMac) return { attempts: 0, remaining: TRIAL_MAX_ATTEMPTS_PER_DAY, blocked: false };
-
-  const today = getBogotaDateStr();
+  const unused = { attempts: 0, remaining: PAYMENT_ACCESS_ATTEMPTS, blocked: false, inProgress: false };
+  if (!cleanMac) return unused;
 
   if (hasServiceAccount()) {
     try {
-      const doc = await getDoc(`/wa_trials/${encodeURIComponent(cleanMac)}`);
-      if (!doc) return { attempts: 0, remaining: TRIAL_MAX_ATTEMPTS_PER_DAY, blocked: false };
-      const sameDay = !doc.last_date || doc.last_date === today;
-      const attempts = sameDay ? Number(doc.attempts || 0) : 0;
-      const blocked = sameDay && (Boolean(doc.blocked) || attempts >= TRIAL_MAX_ATTEMPTS_PER_DAY);
+      const doc = await getDoc('/wa_trials/' + encodeURIComponent(cleanMac));
+      if (!doc) return unused;
+      const attempts = Number(doc.attempts || 0);
+      const blocked = attempts >= PAYMENT_ACCESS_ATTEMPTS;
+      let inProgress = false;
+      let checkoutReady = false;
+      if (blocked && CHECKOUT_CODE.test(doc.temp_code || '') && Date.parse(doc.temp_expires_at) > Date.now()) {
+        const pass = await getDoc('/payment_pass_pool/' + doc.temp_code);
+        inProgress = !pass?.ended_at;
+        checkoutReady = Boolean(inProgress && reference && doc.payment_reference === reference &&
+          pass?.mikrotik_synced && pass.payment_reference === reference && pass.mac_address === cleanMac);
+      }
       return {
         attempts,
-        remaining: Math.max(0, TRIAL_MAX_ATTEMPTS_PER_DAY - attempts),
+        remaining: Math.max(0, PAYMENT_ACCESS_ATTEMPTS - attempts),
         blocked,
+        inProgress,
+        checkoutReady,
+        ...(inProgress ? { expiresAt: doc.temp_expires_at } : {}),
       };
     } catch (err) {
+      if (strict) throw err;
       console.error('[FirestoreStore] getWaTrialStatus err:', err.message);
     }
   }
 
-  if (db) {
-    const row = db.prepare('SELECT attempts, blocked FROM wa_trials WHERE mac = ? AND date_str = ?').get(cleanMac, today);
-    if (row) {
-      const attempts = Number(row.attempts || 0);
-      return {
-        attempts,
-        remaining: Math.max(0, TRIAL_MAX_ATTEMPTS_PER_DAY - attempts),
-        blocked: row.blocked === 1 || attempts >= TRIAL_MAX_ATTEMPTS_PER_DAY,
-      };
-    }
-  }
-  return { attempts: 0, remaining: TRIAL_MAX_ATTEMPTS_PER_DAY, blocked: false };
+  const row = db?.prepare('SELECT attempts FROM wa_trials WHERE mac = ? ORDER BY date_str DESC LIMIT 1').get(cleanMac);
+  if (!row) return unused;
+  const attempts = Number(row.attempts || 0);
+  return {
+    attempts,
+    remaining: Math.max(0, PAYMENT_ACCESS_ATTEMPTS - attempts),
+    blocked: attempts >= PAYMENT_ACCESS_ATTEMPTS,
+    inProgress: false,
+  };
 }
 
-async function unblockWaTrialSSOT({ mac, db = null } = {}) {
+async function unblockWaTrialSSOT({ mac, db = null, reference = null } = {}) {
   const cleanMac = normalizeMac(mac);
   if (!cleanMac) return;
-  const nowIso = new Date().toISOString();
+
+  if (hasServiceAccount()) {
+    const path = '/wa_trials/' + encodeURIComponent(cleanMac);
+    const trial = await getDoc(path);
+    if (!trial || !Number(trial.attempts || 0) || (reference && trial.payment_reference !== reference)) return;
+    await setDoc(path, {
+      attempts: 0,
+      blocked: false,
+      unblocked: true,
+      unblocked_at: new Date().toISOString(),
+    }, { updateTime: trial._updateTime });
+  }
 
   if (db) {
     try {
       db.prepare("UPDATE wa_trials SET attempts = 0, blocked = 0, unblocked = 1, updated_at = datetime('now') WHERE mac = ?").run(cleanMac);
     } catch (_) { /* ignore */ }
-  }
-
-  if (hasServiceAccount()) {
-    await setDoc(`/wa_trials/${encodeURIComponent(cleanMac)}`, {
-      attempts: 0,
-      blocked: false,
-      unblocked: true,
-      unblocked_at: nowIso,
-    }).catch(() => {});
   }
 }
 
@@ -1421,7 +1427,7 @@ async function endPaymentPassSSOT({ mac, paidCode, paidAt, reference }) {
   return false;
 }
 
-async function requestTempPaymentPassSSOT({ mac, reference, db = null }) {
+async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = null }) {
   const settings = await getSettingsLive({ db });
   if (['0', 0, 'false', false].includes(settings.online_purchase_active)) {
     return { allowed: false, status: 403, error: 'La compra en línea está pausada. Puedes comprar en una caseta.' };
@@ -1434,29 +1440,33 @@ async function requestTempPaymentPassSSOT({ mac, reference, db = null }) {
   const today = getBogotaDateStr(now);
   const trialPath = '/wa_trials/' + encodeURIComponent(mac);
   let trial = await getDoc(trialPath);
-  const hasActivePass = trial && Date.parse(trial.temp_expires_at) > now.getTime() &&
+  const linkDeadline = Date.parse(linkExpiresAt);
+  const hasActivePass = Number(trial?.attempts || 0) > 0 && Date.parse(trial.temp_expires_at) > now.getTime() &&
     CHECKOUT_CODE.test(trial.temp_code || '');
   let pass = hasActivePass ? await getDoc('/payment_pass_pool/' + trial.temp_code) : null;
 
   if (hasActivePass && !pass?.ended_at) {
     if (trial.payment_reference !== reference) {
-      return { allowed: false, status: 409, error: 'Ya hay un pago en curso para este equipo. Usa «Consultar mi pago».' };
+      return { allowed: false, status: 409, reason: 'PAYMENT_IN_PROGRESS', error: 'Ya hay un pago en curso para este equipo. Usa «Consultar mi pago».' };
     }
   } else {
-    const attempts = trial?.last_date === today ? Number(trial.attempts || 0) : 0;
-    if (attempts >= TRIAL_MAX_ATTEMPTS_PER_DAY) {
-      return { allowed: false, status: 403, error: 'Agotaste el acceso temporal de pago de hoy. Puedes pagar con datos móviles o en una caseta.' };
+    const attempts = Number(trial?.attempts || 0);
+    if (attempts >= PAYMENT_ACCESS_ATTEMPTS) {
+      return { allowed: false, status: 403, reason: 'PAY_AT_KIOSK', error: 'Tu único intento en línea terminó. Compra tu ficha en una de las casetas disponibles.' };
+    }
+    if (Number.isFinite(linkDeadline) && linkDeadline <= now.getTime()) {
+      return { allowed: false, status: 410, reason: 'CHECKOUT_LINK_EXPIRED', error: 'El enlace venció antes de iniciar el pago. Vuelve a elegir tu plan.' };
     }
 
     trial = await setDoc(trialPath, {
       attempts: attempts + 1,
-      blocked: attempts + 1 >= TRIAL_MAX_ATTEMPTS_PER_DAY,
+      blocked: true,
       unblocked: false,
       last_date: today,
       last_attempt_at: now.toISOString(),
       payment_reference: reference,
       temp_code: generateRandomCode('P', 10),
-      temp_expires_at: new Date(now.getTime() + CHECKOUT_TTL_MS).toISOString(),
+      temp_expires_at: new Date(Math.min(now.getTime() + CHECKOUT_TTL_MS, Number.isFinite(linkDeadline) ? linkDeadline : Infinity)).toISOString(),
     }, trial?._updateTime ? { updateTime: trial._updateTime } : { exists: false });
     pass = null;
   }
@@ -1669,7 +1679,7 @@ module.exports = {
   REGEX_SPEED,
   BOT_POOL_TARGET_PER_PLAN,
   MAX_PENDING_OPS_PER_BATCH,
-  TRIAL_MAX_ATTEMPTS_PER_DAY,
+  PAYMENT_ACCESS_ATTEMPTS,
   normalizeCode,
   normalizeMac,
   normalizePhone,

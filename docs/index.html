@@ -309,7 +309,7 @@
             Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará cuando se confirme el pago.
           </p>
           <p style="font-size:12px; color:#b9f6ca; margin:0 0 12px 0; line-height:1.45;">
-            Al tocar <strong>Pagar en línea</strong>, el WiFi habilita una conexión temporal para completar la compra.
+            Tienes <strong>un solo intento de pago en línea</strong> en este dispositivo. Si no lo completas, compra tu ficha en una caseta.
           </p>
           <button type="button" id="btnAbrirWompiDirecto" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 14px rgba(0, 229, 255, 0.35);">
             💳 Elegir plan y pagar en línea
@@ -333,6 +333,10 @@
         </div>
       </summary>
       <div style="margin-top:14px;">
+        <p id="cashCheckoutNotice" role="status" style="font-size:13px; color:#b9f6ca; line-height:1.45;" hidden></p>
+        <button type="button" id="btnConsultCashPayment" class="wompi-change-plan-btn" style="margin-bottom:12px;" hidden>
+          Consultar mi pago
+        </button>
         <p style="font-size:12.5px; color:#80cbc4; margin-bottom:12px;">
           ¿Prefieres pagar en efectivo? Adquiere tu ficha impresa directamente en nuestras casetas y kioskos autorizados:
         </p>
@@ -547,6 +551,8 @@
     var _wompiOrderReqId = 0;
     var _confirmedPayment = null;
     var _voucherSubmitting = false;
+    var _onlineAttemptState = 'available';
+    var _onlineAttemptTimer = null;
     var savedOrderKey = 'royota_recent_online_payment';
 
     function stopWompiPolling() {
@@ -568,17 +574,64 @@
       return window.location.origin + '/?modo=wompi_retorno&ref=' + encodeURIComponent(reference);
     }
 
-    function rememberOnlineOrder(reference) {
+    function rememberOnlineOrder(reference, attemptExpiresAt) {
       var previous = _savedOnlineOrder && _savedOnlineOrder.reference === reference ? _savedOnlineOrder : {};
       _savedOnlineOrder = {
         reference: reference,
         mac: hasRouterMac ? clientMac : previous.mac || '',
+        attemptExpiresAt: attemptExpiresAt || previous.attemptExpiresAt || '',
         savedAt: Date.now(),
       };
       try {
         localStorage.setItem(savedOrderKey, JSON.stringify(_savedOnlineOrder));
       } catch (_) {}
       document.getElementById('btnResumeOnlinePayment').removeAttribute('hidden');
+    }
+
+    function setOnlineAttemptState(state) {
+      _onlineAttemptState = state;
+      document.getElementById('btnAbrirWompiDirecto').toggleAttribute('hidden', state !== 'available');
+      document.getElementById('btnWompiChangePlan').toggleAttribute('hidden', state !== 'available');
+    }
+
+    function showCashPaymentOptions(message, couldBePending) {
+      clearTimeout(_onlineAttemptTimer);
+      setOnlineAttemptState('spent');
+      closeWompiModal();
+      var notice = document.getElementById('cashCheckoutNotice');
+      notice.textContent = message || 'Tu único intento en línea terminó. Compra tu ficha en una caseta.';
+      notice.removeAttribute('hidden');
+      document.getElementById('btnConsultCashPayment').toggleAttribute('hidden', !couldBePending || !_savedOnlineOrder);
+      if (couldBePending && _savedOnlineOrder) {
+        notice.textContent += ' Si ya autorizaste el pago, consulta su estado antes de pagar en efectivo.';
+      }
+      kiosksSec.open = true;
+      kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function trackOnlineAttempt(expiresAt) {
+      var deadline = Date.parse(expiresAt);
+      if (!isFinite(deadline) || _onlineAttemptState === 'spent') return;
+      clearTimeout(_onlineAttemptTimer);
+      setOnlineAttemptState('pending');
+      _onlineAttemptTimer = setTimeout(function () {
+        if (!_confirmedPayment) showCashPaymentOptions('El tiempo del pago en línea terminó. Compra tu ficha en una caseta.', true);
+      }, Math.max(0, deadline - Date.now()));
+    }
+
+    function handleOnlineAttemptDenial(data) {
+      if (data.reason === 'PAY_AT_KIOSK') {
+        showCashPaymentOptions(data.error, true);
+        return true;
+      }
+      if (data.reason === 'PAYMENT_IN_PROGRESS') {
+        setOnlineAttemptState('pending');
+        closeWompiModal();
+        waSec.open = true;
+        showStatus(data.error || 'Ya tienes un pago en curso. Usa «Consultar mi pago».', 'warn');
+        return true;
+      }
+      return false;
     }
 
     function prepareCheckoutAccess() {
@@ -620,6 +673,14 @@
 
           var data = {};
           try { data = JSON.parse(xhr.responseText) || {}; } catch (_) {}
+          if (handleOnlineAttemptDenial(data)) {
+            finish('');
+            return;
+          }
+          if (data.expiresAt && (xhr.status === 202 || xhr.status === 200)) {
+            rememberOnlineOrder(reference, data.expiresAt);
+            trackOnlineAttempt(data.expiresAt);
+          }
           if (xhr.status === 202 && retries < 7) {
             retries++;
             setTimeout(request, 2500);
@@ -633,7 +694,8 @@
 
           rememberOnlineOrder(reference);
           notice.textContent = 'Abriendo la página de pago…';
-          var destination = onlinePaymentReturnUrl(reference) + '&mac=' + encodeURIComponent(clientMac) + '&checkout=1';
+          var destination = onlinePaymentReturnUrl(reference) + '&mac=' + encodeURIComponent(clientMac) +
+            '&checkout=1&exp=' + encodeURIComponent(data.expiresAt);
           submitMikrotikPayPassLogin(data.code, data.code, destination);
           setTimeout(unavailable, 8000);
         };
@@ -712,6 +774,7 @@
     }
 
     window.openWompiPlanPicker = function(preselectedId) {
+      if (_onlineAttemptState !== 'available') return;
       if (!isOnlinePurchaseActive()) {
         if (kiosksSec) {
           kiosksSec.open = true;
@@ -734,6 +797,7 @@
     };
 
     window.openWompiPayment = function(planOrName, formattedPrice) {
+      if (_onlineAttemptState !== 'available') return;
       if (!isOnlinePurchaseActive()) {
         if (kiosksSec) {
           kiosksSec.open = true;
@@ -805,14 +869,16 @@
       xhr.onreadystatechange = function() {
         if (xhr.readyState !== 4) return;
         if (myReqId !== _wompiOrderReqId) return;
+        var res = null;
+        try { res = JSON.parse(xhr.responseText); } catch (_) {}
+        if (res && handleOnlineAttemptDenial(res)) return;
 
         if (xhr.status >= 200 && xhr.status < 300) {
           try {
-            var res = JSON.parse(xhr.responseText);
-            if (res.success && res.order && res.order.reference && res.order.paymentUrl) {
+            if (res && res.success && res.order && res.order.reference && (hasRouterMac || res.order.paymentUrl)) {
               _currentOrderRef = res.order.reference;
-              rememberOnlineOrder(_currentOrderRef);
-              if (checkoutLink) checkoutLink.href = res.order.paymentUrl;
+              if (!hasRouterMac) rememberOnlineOrder(_currentOrderRef);
+              if (checkoutLink) checkoutLink.href = res.order.paymentUrl || '#';
 
               if (res.order.mode === 'sandbox') {
                 if (sandboxBox) sandboxBox.removeAttribute('hidden');
@@ -867,6 +933,8 @@
         if (txIdHint) {
           url += '?tx_id=' + encodeURIComponent(txIdHint);
         }
+        var openingCheckout = isReturnMode && hasRouterMac && getQueryParam('checkout') === '1';
+        if (openingCheckout) url += (txIdHint ? '&' : '?') + 'open_checkout=1';
         var xhr = new XMLHttpRequest();
         xhr.open('GET', url, true);
         xhr.timeout = 9000;
@@ -880,18 +948,21 @@
               if (data.status === 'APPROVED' && data.voucher_code) {
                 showWompiPaymentSuccess(data.voucher_code, reference);
               } else if (data.status === 'DECLINED' || data.status === 'ERROR' || data.status === 'VOIDED') {
-                stopWompiPolling();
-                var errW = document.getElementById('wompiErrorWrap');
-                var errM = document.getElementById('wompiErrorMsg');
-                var checkoutW = document.getElementById('wompiCheckoutWrap');
-                var ldW  = document.getElementById('wompiLoadingWrap');
-                if (ldW) ldW.setAttribute('hidden', '');
-                if (checkoutW) checkoutW.setAttribute('hidden', '');
-                if (errM) {
-                  errM.textContent = 'El pago fue rechazado o cancelado (' + data.status + '). Puedes reintentar, cambiar de plan o elegir otro medio de pago.';
+                showCashPaymentOptions('El pago en línea fue rechazado o cancelado. Compra tu ficha en una caseta.', false);
+              } else if (data.status === 'PENDING' && (_onlineAttemptState === 'spent' ||
+                  Date.parse(data.checkout_expires_at) <= Date.now() ||
+                  (qsRef === reference && Date.parse(getQueryParam('exp')) <= Date.now()))) {
+                if (_onlineAttemptState === 'available' && !(qsRef === reference && getQueryParam('exp'))) {
+                  stopWompiPolling();
+                  hideAllWompiViews();
+                  document.getElementById('wompiErrorMsg').textContent = 'El enlace venció antes de iniciar el pago. Vuelve a elegir tu plan.';
+                  document.getElementById('wompiErrorWrap').removeAttribute('hidden');
+                } else {
+                  showCashPaymentOptions('El tiempo del pago en línea terminó. Compra tu ficha en una caseta.', true);
                 }
-                if (errW) errW.removeAttribute('hidden');
-              } else if (isReturnMode && !restoredReturnView && data.status === 'PENDING' && data.payment_url) {
+              } else if (openingCheckout && data.status === 'PENDING' && !data.payment_url) {
+                showCashPaymentOptions(null, true);
+              } else if (isReturnMode && !restoredReturnView && data.status === 'PENDING' && (data.payment_url || hasRouterMac)) {
                 restoredReturnView = true;
                 _currentOrderRef = reference;
                 var sym = (_settings && _settings.currencySymbol) || '$';
@@ -920,7 +991,7 @@
                     ? ('⏱ ' + (foundPlan.duration || '') + ' · ⚡ ' + (foundPlan.speed_limit || 'Alta velocidad'))
                     : 'Pago en línea';
                 }
-                if (checkoutLink) checkoutLink.href = data.payment_url;
+                if (checkoutLink) checkoutLink.href = data.payment_url || '#';
                 if (sBox) {
                   if (data.mode === 'sandbox') sBox.removeAttribute('hidden');
                   else sBox.setAttribute('hidden', '');
@@ -929,8 +1000,9 @@
                 if (sumEl) sumEl.removeAttribute('hidden');
                 if (checkoutWrap) checkoutWrap.removeAttribute('hidden');
 
-                rememberOnlineOrder(reference);
-                if (hasRouterMac && getQueryParam('checkout') === '1') {
+                rememberOnlineOrder(reference, getQueryParam('exp'));
+                if (qsRef === reference && getQueryParam('exp')) trackOnlineAttempt(getQueryParam('exp'));
+                if (openingCheckout) {
                   stopWompiPolling();
                   window.location.replace(data.payment_url);
                 }
@@ -964,6 +1036,7 @@
     }
 
     function showWompiPaymentSuccess(voucherCode, reference) {
+      clearTimeout(_onlineAttemptTimer);
       var successWrap = document.getElementById('wompiSuccessWrap');
       var voucherDisp = document.getElementById('wompiVoucherDisplay');
       var paidStatus = document.getElementById('paidVoucherStatus');
@@ -1184,11 +1257,13 @@
     }
 
     // ── Eventos de Modal Wompi ──
-    resumePaymentBtn.addEventListener('click', function () {
+    function consultOnlinePayment() {
       if (!_savedOnlineOrder) return;
       var url = onlinePaymentReturnUrl(_savedOnlineOrder.reference);
       window.location.href = hasRouterMac ? url + '&mac=' + encodeURIComponent(clientMac) : url;
-    });
+    }
+    resumePaymentBtn.addEventListener('click', consultOnlinePayment);
+    document.getElementById('btnConsultCashPayment').addEventListener('click', consultOnlinePayment);
 
     var btnWClose = document.getElementById('btnWompiClose');
     if (btnWClose) btnWClose.addEventListener('click', closeWompiModal);
@@ -1509,6 +1584,26 @@
 
     // Retorno automático desde pasarela Wompi (?modo=wompi_retorno&ref=...&id=...)
     var qsWompiTxId = getQueryParam('id');
+    if (hasRouterMac) {
+      var sameDeviceOrder = _savedOnlineOrder && _savedOnlineOrder.mac === clientMac ? _savedOnlineOrder : null;
+      var knownDeadline = sameDeviceOrder && sameDeviceOrder.attemptExpiresAt;
+      if (knownDeadline) setOnlineAttemptState(Date.parse(knownDeadline) > Date.now() ? 'pending' : 'spent');
+      var stateAtRequest = _onlineAttemptState;
+      ajaxGet('/api/vouchers/trial/status?mac=' + encodeURIComponent(clientMac), function (status, data) {
+        if (status !== 200 || !data || _confirmedPayment || (_onlineAttemptState !== stateAtRequest && !data.blocked)) return;
+        if (!data.blocked) {
+          setOnlineAttemptState('available');
+          return;
+        }
+        if (data.inProgress && !/limit.*(?:traffic|uptime)|(?:traffic|uptime).*limit/i.test(qsError || '')) {
+          trackOnlineAttempt(data.expiresAt);
+        } else if (qsModo !== 'wompi_retorno' || !qsRef) {
+          showCashPaymentOptions(null, true);
+        } else {
+          setOnlineAttemptState('spent');
+        }
+      });
+    }
     if (qsModo === 'wompi_retorno' && qsRef) {
       var wModal = document.getElementById('wompiModal');
       var wLoading = document.getElementById('wompiLoadingWrap');

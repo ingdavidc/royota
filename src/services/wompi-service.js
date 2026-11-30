@@ -128,6 +128,7 @@ async function createPaymentOrder({
   plan,
   clientPhone = '',
   clientMac = '',
+  expiresAt = null,
   redirectUrl = null,
   overrideMode = null,
 }) {
@@ -146,6 +147,7 @@ async function createPaymentOrder({
     collect_shipping: false,
     currency: 'COP',
     amount_in_cents: amountInCents,
+    ...(expiresAt ? { expires_at: expiresAt } : {}),
     sku: `PLAN_${String(plan.id).slice(0, 30)}`,
     redirect_url: redirectUrl || `https://royota.dctelematica.com/?modo=wompi_retorno&ref=${encodeURIComponent(reference)}`,
   };
@@ -188,6 +190,7 @@ async function createPaymentOrder({
     amount: Number(plan.price),
     amount_in_cents: amountInCents,
     status: 'PENDING', // PENDING | APPROVED | DECLINED | VOIDED | ERROR
+    ...(expiresAt ? { checkout_expires_at: expiresAt } : {}),
     payment_url: paymentUrl,
     qr_data_url: qrDataUrl,
     client_phone: clientPhone || '',
@@ -214,6 +217,7 @@ async function createPaymentOrder({
     reference,
     linkId,
     paymentUrl,
+    expiresAt,
     qrDataUrl,
     amount: plan.price,
     planName: plan.name,

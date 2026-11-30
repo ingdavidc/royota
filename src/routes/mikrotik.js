@@ -1000,7 +1000,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     '/api/mikrotik/sync/ack?token=' + encodeURIComponent(config.mikrotik.syncToken);
   if (paymentAccess.paymentAccessInstallDue()) {
     rscCommands += paymentAccess.buildPaymentAccessInstall(checkoutAckUrl) + '\n';
-    rscCommands += paymentAccess.buildCheckoutCleanup() + '\n';
+    rscCommands += paymentAccess.buildCheckoutCleanup(checkoutAckUrl) + '\n';
   }
 
   // 1. Despliegue/confirmación/rollback one-shot de hardening controlado (prioritario, 1 disparo)
