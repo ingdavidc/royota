@@ -113,26 +113,22 @@ function buildCheckoutUser(op, ackUrl) {
   ].join('\n');
 }
 
-function buildCheckoutCleanup(ackUrl) {
+function buildCheckoutCleanup() {
   return [
     ':do {',
     '  :local now ([:tonsec [:timestamp]] / 1000000000)',
-    '  :local endedCheckouts ""',
     `  :foreach checkoutUser in=[/ip hotspot user find where profile="${CHECKOUT_PROFILE}"] do={`,
     '    :local checkoutComment [/ip hotspot user get $checkoutUser comment]',
     '    :if ([:pick $checkoutComment 0 17] = "PAYPOOL CHECKOUT ") do={',
     '      :local expires [:tonum [:pick $checkoutComment 17 [:len $checkoutComment]]]',
-    '      :local checkoutBytes ([/ip hotspot user get $checkoutUser bytes-in] + [/ip hotspot user get $checkoutUser bytes-out])',
-    `      :if (([:typeof $expires] = "num" && $expires <= $now) || $checkoutBytes >= ${CHECKOUT_BYTES}) do={`,
+    '      :if ([:typeof $expires] = "num" && $expires <= $now) do={',
     '        :local checkoutName [/ip hotspot user get $checkoutUser name]',
     '        :foreach sessionId in=[/ip hotspot active find where user=$checkoutName] do={ /ip hotspot active remove $sessionId }',
     '        :foreach cookieId in=[/ip hotspot cookie find where user=$checkoutName] do={ /ip hotspot cookie remove $cookieId }',
     '        /ip hotspot user remove $checkoutUser',
-    '        :if ($checkoutName ~ "^P[A-Z0-9]{10}$") do={ :set endedCheckouts ($endedCheckouts . "END_PAY_" . $checkoutName . ",") }',
     '      }',
     '    }',
     '  }',
-    `  :if ([:len $endedCheckouts] > 0) do={ /tool fetch url=("${ackUrl}&q=" . $endedCheckouts) check-certificate=no output=none }`,
     '} on-error={}',
   ].join('\n');
 }
