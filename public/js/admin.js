@@ -2063,28 +2063,33 @@ function sendReplyViaBot() {
   }
 
   var target = _activeComplaint.jid || _activeComplaint.phone;
+  var caseId = _activeComplaint.id;
+  var status = document.getElementById('cStatus').value;
 
   function onSuccess(queued) {
-    toast((queued ? 'Mensaje en cola. ' : 'Mensaje enviado. ') + 'Usa «Guardar Registro» para actualizar la PQRS.', 'ok');
+    toast(queued ? 'Mensaje en cola. El estado de la PQRS se actualizará al enviarlo.' : 'Mensaje enviado.', 'ok');
     if (btn) {
       btn.disabled = false;
       btn.textContent = '📤 Enviar Respuesta por WhatsApp';
     }
-    document.getElementById('cReplyMsg').value = '';
+    if (_activeComplaint && _activeComplaint.id === caseId) closeComplaintModal();
   }
 
   function sendDirectly() {
     return httpApiFetch('POST', '/api/whatsapp/send-message', {
       phone: target,
       message: formattedMsg,
-    }).then(function() { onSuccess(false); }).catch(function(err) {
+      complaint_id: caseId,
+      status: status,
+      note: rawMsg,
+    }).then(function(result) { onSuccess(result.queued); }).catch(function(err) {
       if (btn) { btn.disabled = false; btn.textContent = '📤 Enviar Respuesta por WhatsApp'; }
       toast((err && err.error) || 'Error al enviar mensaje por WhatsApp', 'error');
     });
   }
 
   if (window.firebaseDb && window.firebaseDb.sendWhatsAppReply) {
-    window.firebaseDb.sendWhatsAppReply(target, formattedMsg, _activeComplaint.id)
+    window.firebaseDb.sendWhatsAppReply(target, formattedMsg, caseId, status, rawMsg)
       .then(function() { onSuccess(true); }, sendDirectly);
   } else {
     sendDirectly();

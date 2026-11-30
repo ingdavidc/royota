@@ -112,7 +112,7 @@ const config = {
   whatsapp: {
     enabled:        optional('WHATSAPP_ENABLED', 'true') === 'true',
     geminiApiKey:   optional('GEMINI_API_KEY', ''),
-    geminiModel:    optional('GEMINI_MODEL', 'gemini-2.5-flash'),
+    geminiModel:    optional('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
     paymentPhone:   optional('PAYMENT_PHONE', '3174251419'),
     daviplataPhone: optional('DAVIPLATA_PHONE', '3174251419'),
     brebKey:        optional('BREB_KEY', '3174251419'),

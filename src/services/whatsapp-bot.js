@@ -3,6 +3,7 @@
 
 const path = require('path');
 const fs   = require('fs');
+const { createHash } = require('node:crypto');
 const pino = require('pino');
 const QRCode = require('qrcode');
 const qrcodeTerminal = require('qrcode-terminal');
@@ -21,7 +22,9 @@ const { getDb } = require('../database');
 const { firestoreFetch, toFirestoreFields, isFirestoreQuotaBackoffActive } = require('./firestore-client');
 const { getWifiReply, normalize } = require('./whatsapp-support');
 const { acceptMessage, isPaused, restoreSupportBlocks, senderKey } = require('./whatsapp-abuse');
-const { getKiosksLive } = require('./firestore-store');
+const { getKiosksLive, getPlansLive, getSettingsLive } = require('./firestore-store');
+const { finishCaseReply } = require('./whatsapp-case-replies');
+const { interpretWifiMessage } = require('./gemini-support');
 const {
   restoreBaileysAuthFromFirestore,
   saveFileToFirestore,
@@ -34,6 +37,8 @@ const logger = pino({ level: 'silent' });
 
 let _sock = null;
 let _reconnectTimer = null;
+let _conversationProbe = null;
+let _conversationAiStatus = config.whatsapp.geminiApiKey ? 'checking' : 'missing_key';
 let _state = {
   status: 'disconnected',
   qr: null,
@@ -57,6 +62,7 @@ async function syncWhatsAppStateToFirestore() {
           qrCodeDataUrl: _state.qrCodeDataUrl || '',
           botPhone: rawPhone,
           user: _state.user ? JSON.stringify(_state.user) : '',
+          conversationAi: _conversationAiStatus,
           updatedAt: new Date().toISOString(),
         }),
       }),
@@ -65,16 +71,26 @@ async function syncWhatsAppStateToFirestore() {
 }
 
 const _outboxDispatching = new Set();
+const _outboxAccepted = new Map();
+const _wifiReplyQueues = new Map();
 
-function formatKiosksList(kiosks, full = false) {
-  if (!kiosks || !kiosks.length) {
-    return 'Consulta al personal de Río Royota por los puntos de venta disponibles.';
-  }
-  return kiosks.map((k) => {
-    let line = `📍 *${k.name}:* ${k.location}`;
-    if (full && k.notes) line += ` _(${k.notes})_`;
-    return line;
-  }).join('\n');
+async function readWifiFacts() {
+  const db = getDb();
+  const [kiosks, plans, settings] = await Promise.all([getKiosksLive({ db }), getPlansLive({ db }), getSettingsLive({ db })]);
+  return {
+    kiosks: kiosks.slice(0, 20).map(({ name, location, notes }) => ({ name, location, notes })),
+    plans: plans.slice(0, 15).map(({ name, duration, price }) => ({ name, duration, priceCOP: price })),
+    onlinePaymentAvailable: !['0', 'false'].includes(String(settings.online_purchase_active)),
+  };
+}
+
+function queueWifiReply(key, task) {
+  const next = (_wifiReplyQueues.get(key) || Promise.resolve()).then(task).catch((err) => {
+    console.error('[WhatsApp WiFi] No se pudo responder:', err.code || err.name);
+  }).finally(() => {
+    if (_wifiReplyQueues.get(key) === next) _wifiReplyQueues.delete(key);
+  });
+  _wifiReplyQueues.set(key, next);
 }
 
 /**
@@ -226,6 +242,13 @@ async function startWhatsAppBot(forceClean = false) {
         _state.qrCodeDataUrl = null;
         _state.user = sock.user;
         syncWhatsAppStateToFirestore();
+        if (!_conversationProbe && config.whatsapp.geminiApiKey) {
+          _conversationProbe = interpretWifiMessage({ message: 'Hola, ¿qué pasa si mi ficha de WiFi vence?', history: [], facts: { conditions: 'La ficha vence al terminar el plan.' }, awaitingReport: false })
+            .then((result) => {
+              _conversationAiStatus = result ? 'ready' : 'unavailable';
+              return syncWhatsAppStateToFirestore();
+            });
+        }
 
         syncAllAuthFilesToFirestore(AUTH_DIR).catch(() => {});
 
@@ -246,7 +269,7 @@ async function startWhatsAppBot(forceClean = false) {
       await supportReady;
 
       for (const msg of messages) {
-        const { id, remoteJid, remoteJidAlt, fromMe } = msg.key;
+        const { id, remoteJid, remoteJidAlt, fromMe } = msg.key || {};
         if (fromMe || !id || !remoteJid || !/@(?:s\.whatsapp\.net|lid)$/.test(remoteJid)) continue;
         const content = normalizeMessageContent(msg.message);
         if (!content || content.protocolMessage || content.reactionMessage || content.senderKeyDistributionMessage) continue;
@@ -257,13 +280,11 @@ async function startWhatsAppBot(forceClean = false) {
           const key = senderKey(remoteJid, phone);
           const signature = normalize(text).replace(/\s+/g, ' ').slice(0, 500);
           if (!await acceptMessage(key, id, signature, Date.now())) continue;
-          const reply = await getWifiReply({
-            jid: remoteJid,
-            phone,
-            text,
-            getKiosks: async () => formatKiosksList(await getKiosksLive({ db: getDb() }), true),
+          queueWifiReply(key, async () => {
+            if (isPaused(key) || _sock !== sock) return;
+            const reply = await getWifiReply({ id, key, jid: remoteJid, phone, text, name: msg.pushName, getFacts: readWifiFacts });
+            if (!isPaused(key) && _sock === sock) await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
           });
-          if (!isPaused(key)) await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
         } catch (err) {
           console.error('[WhatsApp WiFi] No se pudo atender un mensaje:', err.code || err.name);
         }
@@ -340,6 +361,9 @@ async function checkWhatsAppOutbox() {
   if (!_sock || _state.status !== 'connected' || isFirestoreQuotaBackoffActive()) return;
 
   try {
+    for (const [id, at] of _outboxAccepted) {
+      if (Date.now() - at >= 30 * 60_000) _outboxAccepted.delete(id);
+    }
     const res = await firestoreFetch(':runQuery', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -384,19 +408,13 @@ async function checkWhatsAppOutbox() {
         const recipient = await resolveSenderPhone(_sock, jid);
         if (isPaused(senderKey(jid, recipient))) continue;
 
-        await sendDirectWhatsAppMessage(target, message);
-
-        await firestoreFetch(`/whatsapp_outbox/${encodeURIComponent(docId)}?updateMask.fieldPaths=sent&updateMask.fieldPaths=sent_at&currentDocument.exists=true`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields: toFirestoreFields({
-              sent: true,
-              sent_at: new Date().toISOString(),
-            }),
-          }),
-        });
-
+        if (!_outboxAccepted.has(docId)) {
+          const messageId = `3EB0${createHash('sha256').update(docId).digest('hex').slice(0, 18).toUpperCase()}`;
+          await sendDirectWhatsAppMessage(target, message, { messageId });
+          _outboxAccepted.set(docId, Date.now());
+        }
+        await finishCaseReply(doc);
+        _outboxAccepted.delete(docId);
       } catch (sendErr) {
         console.error(`[WhatsApp Outbox] ❌ Error enviando a ${target}:`, sendErr.message);
       } finally {
@@ -433,7 +451,7 @@ function getOutboundJid(phoneOrJid) {
   return jid;
 }
 
-async function sendDirectWhatsAppMessage(phoneOrJid, messageText) {
+async function sendDirectWhatsAppMessage(phoneOrJid, messageText, options) {
   if (!_sock || _state.status !== 'connected') {
     throw new Error('El bot de WhatsApp no está conectado actualmente. Verifica que el bot esté en verde en el panel.');
   }
@@ -444,7 +462,7 @@ async function sendDirectWhatsAppMessage(phoneOrJid, messageText) {
     throw new Error('El mensaje no puede estar vacío');
   }
 
-  await _sock.sendMessage(jid, { text });
+  await _sock.sendMessage(jid, { text }, options);
   console.log(`[WhatsApp Bot] 💬 Mensaje directo enviado desde el panel a ${jid}`);
   return { success: true, message: `Mensaje enviado exitosamente a ${jid}` };
 }

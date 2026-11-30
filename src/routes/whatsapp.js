@@ -8,24 +8,29 @@
 const { Router } = require('express');
 const { authRequired } = require('../middleware/auth');
 const { getBotStatus, logoutBot, restartBot, sendDirectWhatsAppMessage } = require('../services/whatsapp-bot');
+const { enqueueCaseReply } = require('../services/whatsapp-case-replies');
 const { getDb } = require('../database');
 
 const router = Router();
 
 // Enviar mensaje de WhatsApp a un cliente directamente desde el panel (Auth requerido)
 router.post('/send-message', authRequired, async (req, res) => {
-  const { phone, message } = req.body;
+  const { phone, message, complaint_id, status, note } = req.body;
   if (!phone || !message) {
     return res.status(400).json({ error: 'phone y message son requeridos' });
   }
 
   try {
+    if (complaint_id) {
+      await enqueueCaseReply({ phone, message, complaintId: complaint_id, status, note });
+      return res.status(202).json({ success: true, queued: true });
+    }
     const result = await sendDirectWhatsAppMessage(phone, message);
 
     res.json(result);
   } catch (err) {
     console.error('[WhatsApp Send Message] Error:', err.message);
-    res.status(500).json({ error: err.message });
+    res.status(err.status === 400 ? 400 : 500).json({ error: err.message });
   }
 });
 

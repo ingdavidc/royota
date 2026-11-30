@@ -483,7 +483,7 @@
       return db.collection('complaints').doc(String(id)).delete();
     },
 
-    sendWhatsAppReply: function(phoneOrJid, message, complaintId) {
+    sendWhatsAppReply: function(phoneOrJid, message, complaintId, status, note) {
       if (!db) return Promise.reject(new Error('No db'));
       var raw = String(phoneOrJid || '').trim();
       var cleanPhone = raw;
@@ -497,6 +497,8 @@
         target:       raw,
         message:      message,
         complaint_id: complaintId || null,
+        status:       status,
+        note:         note || message,
         created_at:   new Date().toISOString(),
         sent:         false
       });
