@@ -9,7 +9,7 @@
 const { Router } = require('express');
 const config     = require('../config');
 const { getDb }  = require('../database');
-const { authRequired }   = require('../middleware/auth');
+const { authRequired, superadminRequired } = require('../middleware/auth');
 const mikrotik           = require('../services/mikrotik-api');
 const wompiService       = require('../services/wompi-service');
 const { paymentAccessStatus } = require('../services/mikrotik-payment-access');
@@ -23,6 +23,7 @@ const {
   getVoucherSSOT,
   getWaTrialStatusSSOT,
   requestTempPaymentPassSSOT,
+  confirmTrialLoginSSOT,
   endPaymentPassSSOT,
   ackMikrotikOps,
   setDoc,
@@ -32,6 +33,7 @@ const { hasServiceAccount } = require('../services/firestore-client');
 
 const router = Router();
 const _activatingCodes = new Set();
+const _trialRequests = new Set();
 
 // ── GENERAR LOTE DE FICHAS ────────────────────────────────────
 router.post('/generate', authRequired, async (req, res) => {
@@ -81,8 +83,11 @@ router.post('/generate', authRequired, async (req, res) => {
   }
 });
 
-// ── ELIMINAR TODAS LAS FICHAS (Requiere Admin Autenticado) ────
-router.post('/clear-all', authRequired, (req, res) => {
+// ── ELIMINAR TODAS LAS FICHAS (Requiere Superadmin y flag explícito fuera de producción) ────
+router.post('/clear-all', authRequired, superadminRequired, (req, res) => {
+  if (process.env.NODE_ENV === 'production' || process.env.ALLOW_DESTRUCTIVE_RESET !== 'true') {
+    return res.status(403).json({ error: 'Borrado masivo deshabilitado' });
+  }
   const db = getDb();
   try {
     const tx = db.transaction(() => {
@@ -487,7 +492,7 @@ router.get('/trial/status', async (req, res) => {
   const dateStr = getBogotaDateStr(now);
   const resetsAt = new Date(getBogotaMidnightMs(now) + 1).toISOString();
   if (!REGEX_MAC.test(rawMac)) {
-    return res.json({ date: dateStr, resetsAt, attempts: 0, blocked: false, remaining: 1, inProgress: false, unblocked: false });
+    return res.json({ date: dateStr, resetsAt, attempts: 0, blocked: false, remaining: 2, maxAttempts: 2, durationMinutes: 3, inProgress: false, unblocked: false });
   }
   const st = await getWaTrialStatusSSOT({ mac: rawMac, db: getDb() });
   res.json({
@@ -496,11 +501,35 @@ router.get('/trial/status', async (req, res) => {
     resetsAt,
     attempts: st.attempts,
     remaining: st.remaining,
+    maxAttempts: st.maxAttempts || 2,
+    durationMinutes: st.durationMinutes || 3,
     blocked: st.blocked,
     inProgress: st.inProgress,
+    loginConfirmed: Boolean(st.loginConfirmed),
     expiresAt: st.expiresAt || null,
+    remainingSeconds: st.remainingSeconds ?? null,
     unblocked: !st.blocked && st.attempts === 0,
   });
+});
+
+router.post('/trial/confirm-login', async (req, res) => {
+  const mac = normalizeMac(req.body?.mac);
+  const reference = String(req.body?.reference || '').trim() || null;
+  if (!mac) return res.status(400).json({ error: 'MAC requerida' });
+  if (_trialRequests.has(mac)) {
+    return res.status(429).json({ error: 'Confirmación en curso para este dispositivo.' });
+  }
+  _trialRequests.add(mac);
+  try {
+    const out = await confirmTrialLoginSSOT({ mac, reference, db: getDb() });
+    if (!out.ok) return res.status(out.status || 400).json({ error: out.error || 'No hay pase activo para confirmar.', pending: Boolean(out.pending) });
+    res.json(out);
+  } catch (err) {
+    if (err.code === 'PRECONDITION_FAILED') return res.status(409).json({ error: 'Conflicto concurrente confirmando pase.' });
+    res.status(503).json({ error: 'No se pudo confirmar inicio de cortesía.' });
+  } finally {
+    _trialRequests.delete(mac);
+  }
 });
 
 router.get('/trial/access', (_req, res) => {
@@ -514,6 +543,10 @@ router.post('/trial/request', async (req, res) => {
   if (!mac || !/^[\w-]{1,100}$/.test(reference)) {
     return res.status(400).json({ error: 'Elige tu plan desde el portal del WiFi para iniciar el pago.' });
   }
+  if (_trialRequests.has(mac)) {
+    return res.status(429).json({ error: 'Solicitud en curso para este dispositivo.' });
+  }
+  _trialRequests.add(mac);
   try {
     const order = await wompiService.getPaymentOrder(reference);
     if (!order || normalizeMac(order.client_mac) !== mac) {
@@ -551,6 +584,8 @@ router.post('/trial/request', async (req, res) => {
     if (err.code === 'PRECONDITION_FAILED') return res.status(202).json({ pending: true, retryWaitMs: 2500 });
     console.warn('[Trial] Error temporal preparando el acceso de pago:', err.message);
     return res.status(503).json({ error: 'No pudimos preparar el WiFi para el pago. Intenta de nuevo en unos segundos.' });
+  } finally {
+    _trialRequests.delete(mac);
   }
 });
 

@@ -166,6 +166,7 @@ app.use('/api/auth/change-password',  authLimiter);
 app.use('/api/vouchers/activate',     voucherLimiter);
 app.use('/api/vouchers/check',        voucherLimiter);
 app.use('/api/vouchers/trial',        trialLimiter);
+app.use('/api/vouchers/trial',        rateLimit({ windowMs: 60000, max: 60, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/mikrotik/bindings',     apiWriteLimiter);
 app.use('/api/mikrotik/sync/push-batch',   apiWriteLimiter);
 app.use('/api/mikrotik/sync/push-binding', apiWriteLimiter);

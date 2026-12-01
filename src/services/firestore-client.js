@@ -55,8 +55,15 @@ function getServiceAccount() {
   return _serviceAccount;
 }
 
+function getEmulatorHost() {
+  return String(process.env.FIRESTORE_EMULATOR_HOST || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+}
+
 function hasServiceAccount() {
-  return !!getServiceAccount();
+  return !!getServiceAccount() || !!getEmulatorHost();
 }
 
 function base64Url(input) {
@@ -111,9 +118,26 @@ async function getAccessToken() {
   return _cachedToken;
 }
 
+function getProjectId() {
+  return (getServiceAccount()?.project_id) || config.firebase.projectId || 'fichas-royota';
+}
+
+function getRootUrl() {
+  const projectId = getProjectId();
+  const emulatorHost = getEmulatorHost();
+  if (emulatorHost) {
+    return `http://${emulatorHost}/v1/projects/${projectId}/databases/(default)`;
+  }
+  return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)`;
+}
+
 function getBaseUrl() {
-  const projectId = (getServiceAccount()?.project_id) || config.firebase.projectId || 'fichas-royota';
-  return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+  return `${getRootUrl()}/documents`;
+}
+
+function getDocumentResourceName(relPath) {
+  const clean = String(relPath || '').replace(/^\/+/, '');
+  return `projects/${getProjectId()}/databases/(default)/documents/${clean}`;
 }
 
 /**
@@ -121,18 +145,26 @@ function getBaseUrl() {
  * `relPath` puede empezar con `/` (ej. `/telemetry/mikrotik`) o ser URL completa.
  */
 async function firestoreFetch(relPath, options = {}) {
-  const url = relPath.startsWith('https://')
+  const url = (relPath.startsWith('https://') || relPath.startsWith('http://'))
     ? relPath
-    : `${getBaseUrl()}${relPath.startsWith('/') ? '' : '/'}${relPath}`;
+    : (relPath.startsWith(':')
+        ? `${getBaseUrl()}${relPath}`
+        : `${getBaseUrl()}${relPath.startsWith('/') ? '' : '/'}${relPath}`);
 
   const headers = { ...(options.headers || {}) };
-  try {
-    const token = await getAccessToken();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
+  if (getEmulatorHost()) {
+    if (!headers.Authorization) {
+      headers.Authorization = 'Bearer owner';
     }
-  } catch (err) {
-    console.warn('[FirestoreClient] Falló obtención de token OAuth2:', err.message);
+  } else {
+    try {
+      const token = await getAccessToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    } catch (err) {
+      console.warn('[FirestoreClient] Falló obtención de token OAuth2:', err.message);
+    }
   }
 
   const res = await fetch(url, { ...options, headers });
@@ -140,6 +172,25 @@ async function firestoreFetch(relPath, options = {}) {
     tripFirestoreQuotaBackoff(5 * 60 * 1000);
   }
   return res;
+}
+
+/**
+ * Ejecuta un commit atómico (Firestore REST :commit) con múltiples writes y precondiciones.
+ */
+async function commitWrites(writes = []) {
+  const res = await firestoreFetch(`${getRootUrl()}/documents:commit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes }),
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (_) {
+    data = { raw: text };
+  }
+  return { ok: res.ok, status: res.status, data };
 }
 
 /**
@@ -181,8 +232,12 @@ function decodeFirestoreValue(val) {
 module.exports = {
   hasServiceAccount,
   getAccessToken,
+  getProjectId,
+  getRootUrl,
   getBaseUrl,
+  getDocumentResourceName,
   firestoreFetch,
+  commitWrites,
   toFirestoreFields,
   decodeFirestoreValue,
   isFirestoreQuotaBackoffActive,

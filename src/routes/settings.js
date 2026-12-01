@@ -30,6 +30,8 @@ router.get('/public', async (req, res) => {
     info_badge:             s.info_badge || 'Avisos & Servicios',
     info_title:             s.info_title || 'Información del Balneario',
     info_content:           s.info_content || '',
+    trial_duration_minutes: Math.min(30, Math.max(1, parseInt(s.trial_duration_minutes, 10) || 3)),
+    trial_max_attempts:     Math.min(10, Math.max(1, parseInt(s.trial_max_attempts, 10) || 2)),
     currency:               config.business.currency,
     currencySymbol:         config.business.currencySymbol,
   });
@@ -87,6 +89,8 @@ router.put('/', authRequired, async (req, res) => {
     info_badge,
     info_title,
     info_content,
+    trial_duration_minutes,
+    trial_max_attempts,
   } = req.body;
 
   const toUpdate = {};
@@ -101,6 +105,8 @@ router.put('/', authRequired, async (req, res) => {
   if (info_badge !== undefined)             toUpdate.info_badge             = String(info_badge).trim();
   if (info_title !== undefined)             toUpdate.info_title             = String(info_title).trim();
   if (info_content !== undefined)           toUpdate.info_content           = String(info_content);
+  if (trial_duration_minutes !== undefined) toUpdate.trial_duration_minutes = String(Math.min(30, Math.max(1, parseInt(trial_duration_minutes, 10) || 3)));
+  if (trial_max_attempts !== undefined)     toUpdate.trial_max_attempts     = String(Math.min(10, Math.max(1, parseInt(trial_max_attempts, 10) || 2)));
 
   const updated = await updateSettingsLive(toUpdate, getDb());
 

@@ -11,16 +11,19 @@
 'use strict';
 
 const { Router } = require('express');
+const { authRequired, superadminRequired } = require('../middleware/auth');
 const wompiService = require('../services/wompi-service');
 const { isPlanAvailableOnline } = require('../services/online-payment-plans');
+const { deliverVoucherIdempotently } = require('../services/payment-delivery-ssot');
+const firestoreStore = require('../services/firestore-store');
 const {
   getSettingsLive,
   getPlansLive,
-  claimBotPoolVoucherSSOT,
+  createDoc,
   normalizeMac,
   endPaymentPassSSOT,
   getWaTrialStatusSSOT,
-} = require('../services/firestore-store');
+} = firestoreStore;
 const { CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
 const { getBogotaMidnightMs } = require('../utils/helpers');
 const { getDb } = require('../database');
@@ -55,55 +58,100 @@ async function processWompiTransactionUpdate(order, transaction) {
   const workPromise = (async () => {
     const freshOrder = (await wompiService.getPaymentOrder(ref)) || order;
 
-    if (freshOrder.status === 'APPROVED' && freshOrder.voucher_code) {
+    if (['TEST_APPROVED', 'PENDING_REVIEW'].includes(freshOrder.status) || (freshOrder.status === 'APPROVED' && freshOrder.voucher_code)) {
       return freshOrder;
     }
 
     const txStatus = String(transaction.status || '').toUpperCase();
 
     if (txStatus === 'APPROVED') {
+      // Nunca entregar inventario comercial por transacciones de prueba.
+      if (freshOrder.wompi_mode === 'sandbox') {
+        return closeFailedPayment(freshOrder, {
+          status: 'TEST_APPROVED',
+          voucher_code: null,
+          transaction_id: transaction.id || null,
+          error_reason: 'Pago de prueba: no entrega ficha comercial',
+        });
+      }
+      if (freshOrder.wompi_mode !== 'production') {
+        throw new Error('Modo de pago no verificable');
+      }
+
       const paidCents = Number(transaction.amount_in_cents || 0);
       const expectedCents = Number(freshOrder.amount_in_cents || 0);
 
-      if (expectedCents > 0 && paidCents < expectedCents) {
-        console.warn(`[Wompi] ⚠️ Monto insuficiente para ${ref}: pagado=${paidCents}, esperado=${expectedCents}`);
+      if (!Number.isSafeInteger(expectedCents) || expectedCents <= 0 || paidCents !== expectedCents || transaction.currency !== 'COP' || !transaction.id) {
+        console.warn(`[Wompi] ⚠️ Monto/moneda inválida para ${ref}: pagado=${paidCents}, esperado=${expectedCents}, moneda=${transaction.currency}`);
         return closeFailedPayment(freshOrder, {
           status: 'ERROR',
           transaction_id: transaction.id,
-          error_reason: `Monto pagado (${paidCents}) menor al esperado (${expectedCents})`,
+          error_reason: `Monto o moneda inválida (${paidCents} vs ${expectedCents} ${transaction.currency || ''})`,
         });
       }
 
-      const db = getDb();
-      const plans = await getPlansLive({ db });
-      const plan = plans.find((p) => String(p.id) === String(freshOrder.plan_id)) || {
-        id: freshOrder.plan_id,
-        name: freshOrder.plan_name,
-        price: freshOrder.amount,
-        duration: '1h',
-        speed_limit: '2M/3M',
-      };
+      // Idempotencia persistente en SQLite + Firestore: una orden/tx produce a lo sumo 1 revisión/entrega.
+      try {
+        const db = getDb();
+        db.prepare(`
+          INSERT OR IGNORE INTO payment_deliveries (payment_ref, transaction_id, mode, amount_cents, status)
+          VALUES (?, ?, ?, ?, 'PENDING_REVIEW')
+        `).run(ref, String(transaction.id), freshOrder.wompi_mode, paidCents);
+      } catch (_) {}
 
-      const claimResult = await claimBotPoolVoucherSSOT({
-        plan,
-        senderPhone: freshOrder.client_phone || transaction.customer_email || 'Wompi Online',
-        paymentId: transaction.id,
-        paymentMethod: `wompi_${String(transaction.payment_method_type || 'online').toLowerCase()}`,
-        db,
-      });
+      // Si ENABLE_LIVE_WOMPI_PAYMENTS !== 'true', las órdenes reales quedan en PENDING_REVIEW.
+      if (process.env.ENABLE_LIVE_WOMPI_PAYMENTS === 'true') {
+        const db = getDb();
+        const plans = await getPlansLive({ db });
+        const plan = plans.find((p) => String(p.id) === String(freshOrder.plan_id)) || {
+          id: freshOrder.plan_id,
+          name: freshOrder.plan_name,
+          price: freshOrder.amount,
+          duration: '1h',
+          speed_limit: '2M/3M',
+        };
+        const delivery = await deliverVoucherIdempotently({
+          reference: ref,
+          transactionId: transaction.id,
+          mode: freshOrder.wompi_mode,
+          amountCents: paidCents,
+          plan,
+          senderPhone: freshOrder.client_phone || transaction.customer_email || 'Wompi Online',
+          paymentMethod: `wompi_${String(transaction.payment_method_type || 'online').toLowerCase()}`,
+          store: firestoreStore,
+          db,
+        });
+        return wompiService.updatePaymentOrder(ref, {
+          status: delivery.status,
+          voucher_code: delivery.voucher_code,
+          instant_ready: Boolean(delivery.instant_ready),
+          transaction_id: transaction.id,
+          payment_method_type: transaction.payment_method_type || 'online',
+          wompi_reference: transaction.reference || null,
+          paid_at: new Date().toISOString(),
+        });
+      }
 
-      const updated = await wompiService.updatePaymentOrder(ref, {
-        status: 'APPROVED',
-        voucher_code: claimResult.code,
-        instant_ready: Boolean(claimResult.instantReady),
+      // Órdenes reales previas pasan a revisión manual para conciliación financiera hasta habilitar pagos reales.
+      await createDoc('wompi_payment_reviews', {
+        reference: ref,
+        transaction_id: transaction.id,
+        amount_in_cents: paidCents,
+        plan_id: freshOrder.plan_id,
+        client_phone: freshOrder.client_phone || '',
+        status: 'PENDING_REVIEW',
+        created_at: new Date().toISOString(),
+      }, ref).catch((e) => { if (e.code !== 'PRECONDITION_FAILED') throw e; });
+
+      return closeFailedPayment(freshOrder, {
+        status: 'PENDING_REVIEW',
+        voucher_code: null,
         transaction_id: transaction.id,
         payment_method_type: transaction.payment_method_type || 'online',
         wompi_reference: transaction.reference || null,
         paid_at: new Date().toISOString(),
+        error_reason: 'Pago real pendiente de conciliación y entrega manual',
       });
-
-      console.log(`[Wompi] ✅ Orden ${ref} APROBADA (tx ${transaction.id}). Ficha entregada: ${claimResult.code}`);
-      return updated;
     }
 
     if (txStatus === 'DECLINED' || txStatus === 'ERROR' || txStatus === 'VOIDED') {
@@ -181,8 +229,14 @@ router.post('/wompi/create-order', async (req, res) => {
       });
     }
 
+    const mode = await wompiService.getEffectiveWompiConfig();
+    if (mode.mode !== 'sandbox') {
+      return res.status(403).json({ error: 'Pagos reales temporalmente pausados por seguridad. Compra en caseta.' });
+    }
+
     const now = new Date();
     const order = await wompiService.createPaymentOrder({
+      overrideMode: 'sandbox',
       plan,
       clientPhone: String(client_phone).trim(),
       clientMac: String(client_mac).trim(),
@@ -276,6 +330,15 @@ router.post('/wompi-webhook', async (req, res) => {
       return res.json({ received: true, warning: 'Orden no registrada' });
     }
 
+    // La firma general acepta ambos entornos: comprobar el secreto específico de la orden.
+    if (!['sandbox', 'production'].includes(existingOrder.wompi_mode)) {
+      return res.status(400).json({ error: 'Modo de orden inválido' });
+    }
+    const modeConfig = await wompiService.getEffectiveWompiConfig(existingOrder.wompi_mode);
+    if (!modeConfig.eventsSecret || !wompiService.verifyWebhookChecksum(body, modeConfig.eventsSecret, headerChecksum)) {
+      return res.status(400).json({ error: 'Firma no corresponde al entorno' });
+    }
+
     const updated = await processWompiTransactionUpdate(existingOrder, transaction);
 
     return res.json({
@@ -290,42 +353,45 @@ router.post('/wompi-webhook', async (req, res) => {
   }
 });
 
-// POST /api/payments/wompi/simulate-approval — Simulación instantánea para Modo Pruebas
-router.post('/wompi/simulate-approval', async (req, res) => {
+// POST /api/payments/wompi/simulate-approval — Simulación aislada solo para superadmin en Sandbox
+router.post('/wompi/simulate-approval', authRequired, superadminRequired, (_req, res) => {
+  // Simulación sin efectos: jamás toca órdenes, ventas ni inventario.
+  res.json({ success: true, status: 'TEST_APPROVED', voucher_code: null, message: 'Simulación aislada: no se ha generado ninguna ficha.' });
+});
+
+// GET /api/payments/reconciliation — Conciliación financiera (separa ingresos reales COP de pruebas/sandbox)
+router.get('/reconciliation', authRequired, superadminRequired, async (_req, res) => {
   try {
-    const { reference } = req.body;
-    if (!reference) {
-      return res.status(400).json({ error: 'reference es requerido' });
-    }
-
-    const order = await wompiService.getPaymentOrder(reference);
-    if (!order) {
-      return res.status(404).json({ error: 'Orden no encontrada' });
-    }
-
-    // Permitido únicamente en sandbox
-    const wompiConf = await wompiService.getEffectiveWompiConfig();
-    if (wompiConf.mode !== 'sandbox' && order.wompi_mode !== 'sandbox') {
-      return res.status(403).json({ error: 'Simulación solo permitida en modo Sandbox' });
-    }
-
-    const updated = await processWompiTransactionUpdate(order, {
-      id: `SIM-${Date.now()}`,
-      status: 'APPROVED',
-      amount_in_cents: order.amount_in_cents,
-      reference: order.reference,
-      payment_link_id: order.link_id,
-      payment_method_type: 'SANDBOX_SIMULATED',
-    });
-
+    const db = getDb();
+    const realSales = db.prepare(`
+      SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total_cop
+      FROM sales
+      WHERE LOWER(COALESCE(payment_method, '')) NOT LIKE '%sandbox%'
+        AND LOWER(COALESCE(payment_method, '')) NOT LIKE '%test%'
+        AND LOWER(COALESCE(payment_method, '')) NOT LIKE '%sim%'
+    `).get();
+    const simulatedSales = db.prepare(`
+      SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total_cop
+      FROM sales
+      WHERE LOWER(COALESCE(payment_method, '')) LIKE '%sandbox%'
+         OR LOWER(COALESCE(payment_method, '')) LIKE '%test%'
+         OR LOWER(COALESCE(payment_method, '')) LIKE '%sim%'
+    `).get();
+    const deliveries = db.prepare(`
+      SELECT status, mode, COUNT(*) AS count, COALESCE(SUM(amount_cents), 0) AS total_cents
+      FROM payment_deliveries
+      GROUP BY status, mode
+    `).all();
     res.json({
-      success: true,
-      status: updated.status,
-      voucher_code: updated.voucher_code,
-      order: updated,
+      currency: 'COP',
+      livePaymentsEnabled: process.env.ENABLE_LIVE_WOMPI_PAYMENTS === 'true',
+      realRevenueCop: Number(realSales?.total_cop || 0),
+      realSalesCount: Number(realSales?.count || 0),
+      simulatedRevenueCop: Number(simulatedSales?.total_cop || 0),
+      simulatedSalesCount: Number(simulatedSales?.count || 0),
+      deliveries,
     });
   } catch (err) {
-    console.error('[PaymentsRoute] Error en simulate-approval:', err.message);
     res.status(500).json({ error: err.message });
   }
 });

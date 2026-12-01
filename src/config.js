@@ -84,8 +84,9 @@ const config = {
     server:    optional('MIKROTIK_HOTSPOT_SERVER', 'hotspot1'),
     useSsl:    optional('MIKROTIK_USE_SSL', 'true') !== 'false',
     verifySsl: optional('MIKROTIK_VERIFY_SSL', 'true') === 'true',
-    timeoutMs: parseInt(optional('MIKROTIK_TIMEOUT_MS', '8000'), 10),
-    syncToken: optional('MIKROTIK_SYNC_TOKEN', ''),
+    timeoutMs:     parseInt(optional('MIKROTIK_TIMEOUT_MS', '8000'), 10),
+    syncToken:     optional('MIKROTIK_SYNC_TOKEN', ''),
+    syncTokenNext: optional('MIKROTIK_SYNC_TOKEN_NEXT', ''),
   },
 
   // ── Scheduler de limpieza ──────────────────────────────────
@@ -122,18 +123,18 @@ const config = {
   wompi: {
     mode: optional('WOMPI_MODE', 'production'), // 'sandbox' | 'production'
     sandbox: {
-      publicKey:       optional('WOMPI_SANDBOX_PUBLIC_KEY', 'pub_test_u2GlTvUapZlKCal8nsbBERMiRXdQiFIq'),
-      privateKey:      optional('WOMPI_SANDBOX_PRIVATE_KEY', 'prv_test_tjmevjilooQ8mbnqf1a3Vdk2Lmr1YTO4'),
-      eventsSecret:    optional('WOMPI_SANDBOX_EVENTS_SECRET', 'test_events_w1e6d6Y0nQG2MVimmn8litQwu32XMvVM'),
-      integritySecret: optional('WOMPI_SANDBOX_INTEGRITY_SECRET', 'test_integrity_n01mjNIUnLjSXo7nm4qigWe2vzG6tbji'),
+      publicKey:       optional('WOMPI_SANDBOX_PUBLIC_KEY', ''),
+      privateKey:      optional('WOMPI_SANDBOX_PRIVATE_KEY', ''),
+      eventsSecret:    optional('WOMPI_SANDBOX_EVENTS_SECRET', ''),
+      integritySecret: optional('WOMPI_SANDBOX_INTEGRITY_SECRET', ''),
       apiUrl:          'https://sandbox.wompi.co/v1',
       checkoutUrl:     'https://checkout.wompi.co',
     },
     production: {
-      publicKey:       optional('WOMPI_PROD_PUBLIC_KEY', 'pub_prod_Y9dK8ydKDs1ApXSgV9VraLOgBELc1NdU'),
-      privateKey:      optional('WOMPI_PROD_PRIVATE_KEY', 'prv_prod_nbj6fwOfeBxMsSq0EtGo96MhqxdVybhk'),
-      eventsSecret:    optional('WOMPI_PROD_EVENTS_SECRET', 'prod_events_BKTGwrUdR113UP8gha53mjTRelfvGGwj'),
-      integritySecret: optional('WOMPI_PROD_INTEGRITY_SECRET', 'prod_integrity_VKKrMW5mBVucjWYJTMDqkDpiKprHyQJf'),
+      publicKey:       optional('WOMPI_PROD_PUBLIC_KEY', ''),
+      privateKey:      optional('WOMPI_PROD_PRIVATE_KEY', ''),
+      eventsSecret:    optional('WOMPI_PROD_EVENTS_SECRET', ''),
+      integritySecret: optional('WOMPI_PROD_INTEGRITY_SECRET', ''),
       apiUrl:          'https://production.wompi.co/v1',
       checkoutUrl:     'https://checkout.wompi.co',
     },

@@ -14,7 +14,7 @@ const fs     = require('fs');
 const bcrypt = require('bcryptjs');
 const config = require('./config');
 
-const DB_PATH = path.join(__dirname, '..', 'data', 'fichas.db');
+const DB_PATH = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(__dirname, '..', 'data', 'fichas.db');
 
 let _db = null;
 
@@ -239,6 +239,43 @@ function _initSchema(db) {
     CREATE TABLE IF NOT EXISTS whatsapp_support_blocks (
       sender_key   TEXT PRIMARY KEY,
       blocked_until INTEGER NOT NULL
+    );
+
+    -- ── Idempotencia persistente de entregas de pago ─────────
+    CREATE TABLE IF NOT EXISTS payment_deliveries (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      payment_ref    TEXT    NOT NULL UNIQUE,
+      transaction_id TEXT    UNIQUE,
+      mode           TEXT    NOT NULL DEFAULT 'production',
+      amount_cents   INTEGER NOT NULL DEFAULT 0,
+      voucher_code   TEXT    DEFAULT NULL,
+      sale_id        TEXT    DEFAULT NULL,
+      status         TEXT    NOT NULL DEFAULT 'PENDING_REVIEW',
+      created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- ── Historial de operaciones administrativas ─────────────
+    CREATE TABLE IF NOT EXISTS admin_audit_log (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      admin_user  TEXT    NOT NULL,
+      action      TEXT    NOT NULL,
+      target      TEXT    DEFAULT '',
+      details     TEXT    DEFAULT '',
+      created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- ── Lotes pendientes de SYNC para validación de ACK ──────
+    CREATE TABLE IF NOT EXISTS pending_sync_batches (
+      batch_id       TEXT    PRIMARY KEY,
+      voucher_ids    TEXT    DEFAULT '',
+      binding_ids    TEXT    DEFAULT '',
+      removal_ids    TEXT    DEFAULT '',
+      queue_ids      TEXT    DEFAULT '',
+      voucher_codes  TEXT    DEFAULT '',
+      pay_pass_codes TEXT    DEFAULT '',
+      expires_at     TEXT    NOT NULL,
+      created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+      acked_at       TEXT    DEFAULT NULL
     );
 
     -- ── Quejas, Reclamos y Soporte al Cliente (PQRS) ─────────

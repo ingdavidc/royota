@@ -8,14 +8,24 @@
 
 const { Router } = require('express');
 const config     = require('../config');
-const { authRequired } = require('../middleware/auth');
+const { authRequired, superadminRequired } = require('../middleware/auth');
+const { randomBytes } = require('node:crypto');
+const safeDiagnostic = require('../services/mikrotik-safe-diagnostic');
+const { buildVerifiedCreate } = require('../services/mikrotik-verified-create');
+const syncRecovery = require('../services/mikrotik-sync-recovery');
+const {
+  buildProfileOnLoginScript,
+  buildSafeMidnightResetOnEvent,
+  buildStartupMidnightRecoveryOnEvent,
+  buildNtpAndTimezoneLines,
+} = require('../services/mikrotik-reconnection');
 const mikrotik   = require('../services/mikrotik-api');
 const { getDb, getSettings, setSettings } = require('../database');
-const { firestoreFetch, toFirestoreFields } = require('../services/firestore-client');
 const { recordTelemetry, getLatestTelemetry, getTelemetrySnapshot } = require('../services/mikrotik-telemetry');
 const hardening = require('../services/mikrotik-hardening');
 const paymentAccess = require('../services/mikrotik-payment-access');
 const { timingSafeEqualStr } = require('../utils/helpers');
+const { hasServiceAccount } = require('../services/firestore-client');
 const {
   getPlansLive,
   invalidatePlansCache,
@@ -24,17 +34,22 @@ const {
   getPendingMikrotikOps,
   ackMikrotikOps,
   ensurePoolsStocked,
+  getDoc,
+  createDoc,
+  setDoc,
 } = require('../services/firestore-store');
 
 const router = Router();
 
-let _profilesNeedSync = true;
-let _auditArmed = false;
-let _auditLastDispatchedMs = 0;
-let _hardeningAction = null; // 'apply' | 'confirm' | 'rollback' | null
+let _profilesNeedSync = false;
+let _hardeningAction = null; // 'apply' | 'confirm' | null
 let _hardeningLastDispatchedMs = 0;
 let _routerAlignArmed = false;
 let _routerAlignLastDispatchedMs = 0;
+
+function infraChangesAllowed() {
+  return process.env.ENABLE_ROUTER_INFRA_CHANGES === 'true';
+}
 
 // Rastrea IDs ya entregados al router en espera de ACK (evita re-inyección repetida en ventanas de 5s)
 const _inFlightSync = {
@@ -60,8 +75,7 @@ const REGEX_DURATION = /^\d+[mhd]$/;
 const REGEX_SPEED    = /^\d+[MkGmkg]\/\d+[MkGmkg]$/;
 const REGEX_MAC      = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
 const REGEX_IPV4     = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
-const REGEX_NUM_LIST = /^\d+(,\d+)*$/;
-const REGEX_AUDIT_PART = /^raud_[a-z0-9_]+\.(txt|rsc)$/;
+const REGEX_NUM_LIST = /^\d+(,\d+)*,?$/;
 
 function normalizeMac(raw) {
   return String(raw || '').trim().toUpperCase().replace(/-/g, ':');
@@ -78,12 +92,22 @@ function sanitizeRouterOsStr(str, fallback = 'Royota Cloud', maxLen = 64) {
 
 function verifySyncToken(req) {
   const expected = config.mikrotik.syncToken;
-  if (!expected) {
+  const expectedNext = config.mikrotik.syncTokenNext;
+  if (!expected && !expectedNext) {
     console.warn('[MikroTik-Sync] ⚠️ MIKROTIK_SYNC_TOKEN no configurado en variables de entorno.');
     return false;
   }
-  const provided = String(req.query.token || req.headers['x-sync-token'] || '');
-  return timingSafeEqualStr(provided, expected);
+  const headerToken = String(req.headers['x-sync-token'] || '');
+  const queryToken = String(req.query.token || '');
+  const provided = headerToken || queryToken;
+  const matchesCurrent = expected ? timingSafeEqualStr(provided, expected) : false;
+  const matchesNext = expectedNext ? timingSafeEqualStr(provided, expectedNext) : false;
+  if (!matchesCurrent && !matchesNext) {
+    return false;
+  }
+  req._syncAuthViaHeader = Boolean(headerToken);
+  req._matchedSyncToken = provided;
+  return true;
 }
 
 // GET /api/mikrotik/test — Estado de conectividad (Admin autenticado)
@@ -175,12 +199,86 @@ router.get('/sync-log', authRequired, (req, res) => {
   res.json(logs);
 });
 
-// GET /api/mikrotik/sync/setup-script — Comando Cloud Sync con el token desde entorno (solo Admin)
-router.get('/sync/setup-script', authRequired, (req, res) => {
-  const tokenPlaceholder = config.mikrotik.syncToken || '<CONFIGURAR_MIKROTIK_SYNC_TOKEN_EN_RENDER>';
+// GET /api/mikrotik/sync/setup-script — Comando Cloud Sync con TLS y token en cabecera X-Sync-Token (solo Superadmin)
+router.get('/sync/setup-script', authRequired, superadminRequired, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rawToken = config.mikrotik.syncTokenNext || config.mikrotik.syncToken || '';
+  const tokenPlaceholder = (req.query.include_token === '1' && rawToken) ? rawToken : '<MIKROTIK_SYNC_TOKEN>';
   const apiUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
-  const scriptCmd = `/system script add name="sync-cloud-vouchers" policy=read,write,test source=":global royotaSyncBusy; :if (\\$royotaSyncBusy != true) do={ :set royotaSyncBusy true; :do {\\r\\n :local cpu [/system resource get cpu-load];\\r\\n :local up [/system resource get uptime];\\r\\n :local ver [/system resource get version];\\r\\n :local mem [/system resource get free-memory];\\r\\n /tool fetch url=\\"${apiUrl}/api/mikrotik/sync/vouchers.rsc?token=${tokenPlaceholder}&cpu=\\$cpu&uptime=\\$up&version=\\$ver&mem=\\$mem\\" dst-path=\\"sync.rsc\\" check-certificate=no;\\r\\n :delay 500ms;\\r\\n :local f [/file find name=\\"sync.rsc\\"];\\r\\n :if (\\$f != \\"\\") do={\\r\\n :local fSize [/file get \\$f size];\\r\\n :if (\\$fSize > 40) do={\\r\\n /import file-name=\\"sync.rsc\\";\\r\\n };\\r\\n /file remove \\"sync.rsc\\";\\r\\n };\\r\\n} on-error={}; :set royotaSyncBusy false }"\n\n/system scheduler add interval=5s name="cloud-sync-scheduler" on-event="sync-cloud-vouchers" start-time=startup`;
-  res.json({ script: scriptCmd, tokenConfigured: !!config.mikrotik.syncToken });
+  const scriptCmd = `/system script add name="sync-cloud-vouchers" policy=read,write,test source=":global royotaSyncBusy; :if (\\$royotaSyncBusy != true) do={ :set royotaSyncBusy true; :do {\\r\\n :do { /file remove [find where name=\\"sync.tmp.rsc\\"] } on-error={};\\r\\n :local cpu [/system resource get cpu-load];\\r\\n :local up [/system resource get uptime];\\r\\n :local ver [/system resource get version];\\r\\n :local mem [/system resource get free-memory];\\r\\n /tool fetch url=\\"${apiUrl}/api/mikrotik/sync/vouchers.rsc?cpu=\\$cpu&uptime=\\$up&version=\\$ver&mem=\\$mem\\" http-header-field=\\"X-Sync-Token:${tokenPlaceholder}\\" dst-path=\\"sync.tmp.rsc\\" check-certificate=yes;\\r\\n :delay 500ms;\\r\\n :local f [/file find where name=\\"sync.tmp.rsc\\"];\\r\\n :if (\\$f != \\"\\") do={\\r\\n :local fSize [/file get \\$f size];\\r\\n :if (\\$fSize > 40) do={ :local head [:pick [/file get \\$f contents] 0 15]; :if (\\$head = \\"# ROYOTA-RSC-V1\\") do={ /import file-name=\\"sync.tmp.rsc\\"; }; };\\r\\n :do { /file remove \\$f } on-error={};\\r\\n };\\r\\n} on-error={ :do { /file remove [find where name=\\"sync.tmp.rsc\\"] } on-error={} }; :set royotaSyncBusy false }"\n\n/system scheduler add interval=5s name="cloud-sync-scheduler" on-event="sync-cloud-vouchers" start-time=startup`;
+  res.json({ script: scriptCmd, tokenConfigured: Boolean(rawToken), tokenMasked: req.query.include_token !== '1' });
+});
+
+// GET /api/mikrotik/sync/migration-preview — Vista previa de migración TLS + X-Sync-Token con recuperación exacta (sin aplicar)
+router.get('/sync/migration-preview', authRequired, superadminRequired, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rawToken = config.mikrotik.syncTokenNext || config.mikrotik.syncToken || '';
+  const token = (req.query.include_token === '1' && rawToken) ? rawToken : 'TOKEN_PLACEHOLDER_123456';
+  const apiUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
+  const migrationId = randomBytes(8).toString('hex');
+  const probeToken = randomBytes(8).toString('hex');
+  if (req.query.arm === '1') {
+    setSettings({
+      sync_mig_id: migrationId,
+      sync_mig_probe: probeToken,
+      sync_mig_expires: String(Date.now() + 10 * 60 * 1000),
+      sync_mig_proved: '0',
+    });
+  }
+  const s = getSettings();
+  try {
+    const migrationRsc = syncRecovery.buildSafeSyncMigrationRsc({ apiUrl, token, migrationId, probeToken });
+    const confirmRsc = syncRecovery.buildSyncRecoveryConfirmRsc(migrationId);
+    res.json({
+      ok: true,
+      tokenMasked: req.query.include_token !== '1',
+      migrationId: req.query.arm === '1' ? migrationId : (s.sync_mig_id || migrationId),
+      executionProved: s.sync_mig_proved === '1',
+      canConfirmWatchdog: s.sync_mig_proved === '1' && Number(s.sync_mig_expires || 0) > Date.now(),
+      migrationRsc,
+      confirmRsc,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/mikrotik/sync/confirm-migration — Solo permite confirmar si el router ejecutó la prueba de migración
+router.post('/sync/confirm-migration', authRequired, superadminRequired, (req, res) => {
+  const migrationId = String(req.body?.migration_id || '').trim();
+  const s = getSettings();
+  if (!migrationId || migrationId !== s.sync_mig_id) {
+    return res.status(409).json({ error: 'Identificador de migración inválido o no coincide.' });
+  }
+  if (Number(s.sync_mig_expires || 0) <= Date.now()) {
+    return res.status(410).json({ error: 'La ventana de confirmación de migración ha expirado.' });
+  }
+  if (s.sync_mig_proved !== '1') {
+    return res.status(409).json({ error: 'El router aún no ha demostrado ejecución efectiva con el nuevo SYNC.' });
+  }
+  res.json({
+    ok: true,
+    migrationId,
+    confirmRsc: syncRecovery.buildSyncRecoveryConfirmRsc(migrationId),
+  });
+});
+
+// POST /api/mikrotik/profiles/sync — Autorización explícita para sincronizar perfiles Hotspot
+router.post('/profiles/sync', authRequired, superadminRequired, (_req, res) => {
+  if (!infraChangesAllowed()) {
+    return res.status(403).json({ error: 'Cambios de infraestructura en router deshabilitados (ENABLE_ROUTER_INFRA_CHANGES != true).' });
+  }
+  _profilesNeedSync = true;
+  res.json({ ok: true, message: 'Sincronización de perfiles armada explícitamente.' });
+});
+
+// POST /api/mikrotik/payment-access/arm — Autorización explícita para instalar filtro de acceso temporal de pago
+router.post('/payment-access/arm', authRequired, superadminRequired, (_req, res) => {
+  if (!infraChangesAllowed()) {
+    return res.status(403).json({ error: 'Cambios de infraestructura en router deshabilitados (ENABLE_ROUTER_INFRA_CHANGES != true).' });
+  }
+  paymentAccess.armPaymentAccessInstall();
+  res.json({ ok: true, message: 'Instalación de filtro de acceso de pago armada explícitamente.' });
 });
 
 // ── IP BINDINGS (Dispositivos Exentos: Smart TVs, Cámaras, etc.) ──
@@ -403,394 +501,82 @@ router.post('/sync/plan-sync', authRequired, async (req, res) => {
     `).run(cleanName, dur, spd, prc, shr, activeFlag, cleanName);
   }
   invalidatePlansCache();
-  _profilesNeedSync = true;
+  if (infraChangesAllowed()) _profilesNeedSync = true;
   ensurePoolsStocked({ force: true, db }).catch(() => {});
   res.json({ ok: true, plan: cleanName });
 });
 
-// ── OPCIÓN A: COLECTOR AUTOMÁTICO DE AUDITORÍA MIKROTIK (SOLO LECTURA) ──
-const AUDIT_FILE_SPEC = [
-  { key: 'diag_01_resource',   file: 'raud_d01.txt',     cmd: '/system resource print file="raud_d01"' },
-  { key: 'diag_02_clock',      file: 'raud_d02.txt',     cmd: '/system clock print file="raud_d02"' },
-  { key: 'diag_03_hs_detail',  file: 'raud_d03.txt',     cmd: '/ip hotspot print detail without-paging file="raud_d03"' },
-  { key: 'diag_04_hs_prof',    file: 'raud_d04.txt',     cmd: '/ip hotspot profile print without-paging proplist=name,login-by,http-cookie-lifetime,ssl-certificate file="raud_d04"' },
-  { key: 'diag_05_uprof_det',  file: 'raud_d05.txt',     cmd: '/ip hotspot user profile print detail without-paging file="raud_d05"' },
-  { key: 'diag_06_scripts',    file: 'raud_d06.txt',     cmd: '/system script print without-paging proplist=name,policy,run-count file="raud_d06"' },
-  { key: 'diag_09_sched_full', file: 'raud_d09.txt',     cmd: '/system scheduler print without-paging proplist=name,interval,start-date,start-time,next-run,run-count,disabled,policy file="raud_d09"' },
-  { key: 'diag_17_ntp',        file: 'raud_d17.txt',     cmd: '/system ntp client print file="raud_d17"' },
-  { key: 'cmd_1_hotspot',      file: 'raud_cmd1.txt',    cmd: '/ip hotspot print without-paging proplist=name,profile,keepalive-timeout,addresses-per-mac file="raud_cmd1"' },
-  { key: 'cmd_2_hs_profile',   file: 'raud_cmd2.txt',    cmd: '/ip hotspot profile print without-paging proplist=name,login-by,http-cookie-lifetime file="raud_cmd2"' },
-  { key: 'cmd_3_hs_uprofile',  file: 'raud_cmd3.txt',    cmd: '/ip hotspot user profile print without-paging proplist=name,shared-users,idle-timeout,keepalive-timeout,session-timeout,add-mac-cookie,mac-cookie-timeout file="raud_cmd3"' },
-  { key: 'cmd_4_scheduler',    file: 'raud_cmd4.txt',    cmd: '/system scheduler print without-paging proplist=name,interval,start-time,disabled file="raud_cmd4"' },
-  { key: 'cmd_7_scripts',      file: 'raud_cmd7.txt',    cmd: '/system script print without-paging proplist=name,run-count file="raud_cmd7"' },
-  { key: 'cmd_8_uprof_hooks',  file: 'raud_cmd8.txt',    cmd: '/ip hotspot user profile print without-paging proplist=name,on-login,on-logout file="raud_cmd8"' },
-  { key: 'bridge_export', file: 'raud_bridge.rsc',  cmd: '/interface bridge export file="raud_bridge"' },
-  { key: 'bridge_ports',  file: 'raud_bport.txt',   cmd: '/interface bridge port print detail without-paging file="raud_bport"' },
-  { key: 'if_list',       file: 'raud_iflist.txt',  cmd: '/interface list member print without-paging file="raud_iflist"' },
-  { key: 'ip_address',    file: 'raud_addr.rsc',    cmd: '/ip address export file="raud_addr"' },
-  { key: 'ip_dhcp',       file: 'raud_dhcp.rsc',    cmd: '/ip dhcp-server export file="raud_dhcp"' },
-  { key: 'hotspot_srv',   file: 'raud_hs.txt',      cmd: '/ip hotspot print detail without-paging file="raud_hs"' },
-  { key: 'hotspot_prof',  file: 'raud_hsprof.txt',  cmd: '/ip hotspot profile print detail without-paging file="raud_hsprof"' },
-  { key: 'hs_user_prof',  file: 'raud_hsuprof.txt', cmd: '/ip hotspot user profile print without-paging file="raud_hsuprof"' },
-  { key: 'hs_active',     file: 'raud_hsact.txt',   cmd: '/ip hotspot active print detail without-paging file="raud_hsact"' },
-  { key: 'hs_hosts',      file: 'raud_hshost.txt',  cmd: '/ip hotspot host print without-paging file="raud_hshost"' },
-  { key: 'ip_bindings',   file: 'raud_bind.txt',    cmd: '/ip hotspot ip-binding print detail without-paging file="raud_bind"' },
-  { key: 'walled_garden', file: 'raud_wg.txt',      cmd: '/ip hotspot walled-garden print without-paging file="raud_wg"' },
-  { key: 'walled_ip',     file: 'raud_wgip.txt',    cmd: '/ip hotspot walled-garden ip print without-paging file="raud_wgip"' },
-  { key: 'firewall_flt',  file: 'raud_fw.txt',      cmd: '/ip firewall filter print all without-paging file="raud_fw"' },
-  { key: 'firewall_nat',  file: 'raud_nat.txt',     cmd: '/ip firewall nat print without-paging file="raud_nat"' },
-  { key: 'ip_service',    file: 'raud_svc.txt',     cmd: '/ip service print without-paging file="raud_svc"' },
-  { key: 'ip_dns',        file: 'raud_dns.txt',     cmd: '/ip dns print file="raud_dns"' },
-  { key: 'ip_route',      file: 'raud_route.txt',   cmd: '/ip route print without-paging file="raud_route"' },
-  { key: 'ip_pool',       file: 'raud_pool.txt',    cmd: '/ip pool print detail without-paging file="raud_pool"' },
-  { key: 'ipv6_settings', file: 'raud_ipv6.txt',    cmd: '/ipv6 settings print file="raud_ipv6"' },
-  { key: 'scheduler',     file: 'raud_sched.txt',   cmd: '/system scheduler print detail without-paging file="raud_sched"' },
-];
-
-function buildOneShotAuditRsc(token) {
-  const baseUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
-  const lines = [
-    '# ROYOTA One-Shot Read-Only Security Audit',
-    ':do {',
-  ];
-  for (const spec of AUDIT_FILE_SPEC) {
-    lines.push(`  :do { ${spec.cmd} } on-error={}`);
-  }
-  lines.push('  :delay 2000ms');
-  const fileList = AUDIT_FILE_SPEC.map((s) => `"${s.file}"`).join(';');
-  lines.push(`  :foreach fname in={${fileList}} do={`);
-  lines.push('    :local f [/file find name=$fname]');
-  lines.push('    :if ($f != "") do={');
-  lines.push('      :local body [/file get $f contents]');
-  lines.push('      :if ([:len $body] > 0) do={');
-  lines.push(`        :do { /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=$fname" http-method=post http-header-field="Content-Type: text/plain" http-data=$body check-certificate=no output=none } on-error={}`);
-  lines.push('      }');
-  lines.push('      :do { /file remove $f } on-error={}');
-  lines.push('    }');
-  lines.push('  }');
-  // Consultas compactas (< 3.5 KB) enviadas directo sin pasar por /file get contents
-  lines.push('  :do {');
-  lines.push('    :local bkid [/ip hotspot user find name="BK535P"]');
-  lines.push('    :local bkn [:len $bkid]');
-  lines.push('    :local tot [:len [/ip hotspot user find]]');
-  lines.push('    :local cas [:len [/ip hotspot user find comment~"Caseta"]]');
-  lines.push('    :local p5b [:len [/ip hotspot user find profile="5 Horas Basico"]]');
-  lines.push('    :local cks [/ip hotspot cookie find]');
-  lines.push('    :local dhl [:len [/ip dhcp-server lease find]]');
-  lines.push('    :local out ("USERS_TOTAL=" . $tot . " CASETA_CMT=" . $cas . " PROF_5HB=" . $p5b . " BK535P_MATCHES=" . $bkn . " COOKIES=" . [:len $cks] . " DHCP_LEASES=" . $dhl . "\\n")');
-  lines.push('    :if ($bkn > 0) do={');
-  lines.push('      :local bid ($bkid->0)');
-  lines.push('      :local bp ""; :do { :set bp [/ip hotspot user get $bid profile] } on-error={}');
-  lines.push('      :local bu ""; :do { :set bu [/ip hotspot user get $bid uptime] } on-error={}');
-  lines.push('      :local bl ""; :do { :set bl [/ip hotspot user get $bid limit-uptime] } on-error={}');
-  lines.push('      :local bd ""; :do { :set bd [/ip hotspot user get $bid disabled] } on-error={}');
-  lines.push('      :local bc ""; :do { :set bc [/ip hotspot user get $bid comment] } on-error={}');
-  lines.push('      :local pw ""; :do { :set pw [/ip hotspot user get $bid password] } on-error={}');
-  lines.push('      :local bi ""; :do { :set bi [/ip hotspot user get $bid bytes-in] } on-error={}');
-  lines.push('      :local bo ""; :do { :set bo [/ip hotspot user get $bid bytes-out] } on-error={}');
-  lines.push('      :set out ($out . "BK535P: profile=" . $bp . " uptime=" . $bu . " limit=" . $bl . " in=" . $bi . " out=" . $bo . " disabled=" . $bd . " pwdMatch=" . ($pw = "BK535P") . " comment=" . $bc . "\\n")');
-  lines.push('    }');
-  lines.push('    :if ([:len $cks] > 0) do={');
-  lines.push('      :local ckmax ([:len $cks] - 1)');
-  lines.push('      :if ($ckmax > 19) do={ :set ckmax 19 }');
-  lines.push('      :for i from=0 to=$ckmax do={');
-  lines.push('        :local cid ($cks->$i)');
-  lines.push('        :local cu ""; :do { :set cu [/ip hotspot cookie get $cid user] } on-error={}');
-  lines.push('        :local cm ""; :do { :set cm [/ip hotspot cookie get $cid mac-address] } on-error={}');
-  lines.push('        :local ce ""; :do { :set ce [/ip hotspot cookie get $cid expires-in] } on-error={}');
-  lines.push('        :set out ($out . "COOKIE[" . $i . "]: user=" . $cu . " mac=" . $cm . " exp=" . $ce . "\\n")');
-  lines.push('      }');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_hsubk.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$out check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local allu [/ip hotspot user find]');
-  lines.push('    :local nu [:len $allu]');
-  lines.push('    :local nup [:len [/ip hotspot user find uptime>0s]]');
-  lines.push('    :local ndis [:len [/ip hotspot user find disabled=yes]]');
-  lines.push('    :local uout ("TOTAL=" . $nu . " USED=" . $nup . " DISABLED=" . $ndis . "\\n")');
-  lines.push('    :if ($nu > 0) do={');
-  lines.push('      :local limit $nu');
-  lines.push('      :if ($limit > 25) do={ :set limit 25 }');
-  lines.push('      :for i from=0 to=($limit - 1) do={');
-  lines.push('        :local uid ($allu->$i)');
-  lines.push('        :local un ""; :do { :set un [/ip hotspot user get $uid name] } on-error={}');
-  lines.push('        :local up ""; :do { :set up [/ip hotspot user get $uid profile] } on-error={}');
-  lines.push('        :local uu ""; :do { :set uu [/ip hotspot user get $uid uptime] } on-error={}');
-  lines.push('        :local ul ""; :do { :set ul [/ip hotspot user get $uid limit-uptime] } on-error={}');
-  lines.push('        :local ud ""; :do { :set ud [/ip hotspot user get $uid disabled] } on-error={}');
-  lines.push('        :local uc ""; :do { :set uc [/ip hotspot user get $uid comment] } on-error={}');
-  lines.push('        :local row ($i . ": " . $un . " [" . $up . "] up=" . $uu . " lim=" . $ul . " dis=" . $ud . " " . $uc . "\\n")');
-  lines.push('        :if (([:len $uout] + [:len $row]) < 3300) do={ :set uout ($uout . $row) }');
-  lines.push('      }');
-  lines.push('      :if ($nu > 25) do={');
-  lines.push('        :local tstart ($nu - 10)');
-  lines.push('        :if ($tstart < 25) do={ :set tstart 25 }');
-  lines.push('        :set uout ($uout . "--- TAIL ---\\n")');
-  lines.push('        :for i from=$tstart to=($nu - 1) do={');
-  lines.push('          :local uid ($allu->$i)');
-  lines.push('          :local un ""; :do { :set un [/ip hotspot user get $uid name] } on-error={}');
-  lines.push('          :local up ""; :do { :set up [/ip hotspot user get $uid profile] } on-error={}');
-  lines.push('          :local uu ""; :do { :set uu [/ip hotspot user get $uid uptime] } on-error={}');
-  lines.push('          :local ul ""; :do { :set ul [/ip hotspot user get $uid limit-uptime] } on-error={}');
-  lines.push('          :local uc ""; :do { :set uc [/ip hotspot user get $uid comment] } on-error={}');
-  lines.push('          :local row ($i . ": " . $un . " [" . $up . "] up=" . $uu . " lim=" . $ul . " " . $uc . "\\n")');
-  lines.push('          :if (([:len $uout] + [:len $row]) < 3600) do={ :set uout ($uout . $row) }');
-  lines.push('        }');
-  lines.push('      }');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_hsu.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$uout check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local hslogs [/log find topics~"hotspot"]');
-  lines.push('    :local erlogs [/log find topics~"error"]');
-  lines.push('    :local nh [:len $hslogs]');
-  lines.push('    :local ne [:len $erlogs]');
-  lines.push('    :local lout ("LOG_TOTAL=" . [:len [/log find]] . " HS_LOGS=" . $nh . " ERR_LOGS=" . $ne . "\\n")');
-  lines.push('    :if ($nh > 0) do={');
-  lines.push('      :local start ($nh - 25)');
-  lines.push('      :if ($start < 0) do={ :set start 0 }');
-  lines.push('      :for i from=$start to=($nh - 1) do={');
-  lines.push('        :local lid ($hslogs->$i)');
-  lines.push('        :local lt ""; :do { :set lt [/log get $lid time] } on-error={}');
-  lines.push('        :local ltp ""; :do { :set ltp [:tostr [/log get $lid topics]] } on-error={}');
-  lines.push('        :local lm ""; :do { :set lm [/log get $lid message] } on-error={}');
-  lines.push('        :local row ($lt . " [" . $ltp . "] " . $lm . "\\n")');
-  lines.push('        :if (([:len $lout] + [:len $row]) < 2600) do={ :set lout ($lout . $row) }');
-  lines.push('      }');
-  lines.push('    }');
-  lines.push('    :if ($ne > 0) do={');
-  lines.push('      :set lout ($lout . "--- ERRORS ---\\n")');
-  lines.push('      :local start ($ne - 12)');
-  lines.push('      :if ($start < 0) do={ :set start 0 }');
-  lines.push('      :for i from=$start to=($ne - 1) do={');
-  lines.push('        :local lid ($erlogs->$i)');
-  lines.push('        :local lt ""; :do { :set lt [/log get $lid time] } on-error={}');
-  lines.push('        :local lm ""; :do { :set lm [/log get $lid message] } on-error={}');
-  lines.push('        :local row ($lt . " [ERR] " . $lm . "\\n")');
-  lines.push('        :if (([:len $lout] + [:len $row]) < 3600) do={ :set lout ($lout . $row) }');
-  lines.push('      }');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_log.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$lout check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local s1ids [/system scheduler find where name="reset-midnight-royota"]');
-  lines.push('    :local s1out "NOT_FOUND"');
-  lines.push('    :if ([:len $s1ids] > 0) do={');
-  lines.push('      :set s1out [:tostr [/system scheduler get ($s1ids->0) on-event]]');
-  lines.push('      :if ([:len $s1out] = 0) do={ :set s1out "(empty)" }');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_cmd5.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$s1out check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local s2ids [/system scheduler find where name="cloud-sync-scheduler"]');
-  lines.push('    :local s2out "NOT_FOUND"');
-  lines.push('    :if ([:len $s2ids] > 0) do={');
-  lines.push('      :set s2out [:tostr [/system scheduler get ($s2ids->0) on-event]]');
-  lines.push('      :if ([:len $s2out] = 0) do={ :set s2out "(empty)" }');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_cmd6.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$s2out check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local scids [/system script find where name="sync-cloud-vouchers"]');
-  lines.push('    :local scout "NOT_FOUND"');
-  lines.push('    :if ([:len $scids] > 0) do={');
-  lines.push('      :set scout [:tostr [/system script get ($scids->0) source]]');
-  lines.push('      :if ([:len $scout] = 0) do={ :set scout "(empty)" }');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_d07.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$scout check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local rbids [/system script find where name="royota-hardening-rollback"]');
-  lines.push('    :local rbout "NOT_FOUND"');
-  lines.push('    :if ([:len $rbids] > 0) do={');
-  lines.push('      :set rbout [:tostr [/system script get ($rbids->0) source]]');
-  lines.push('      :if ([:len $rbout] = 0) do={ :set rbout "(empty)" }');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_d08.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$rbout check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local c12 [:len [/ip hotspot user find]]');
-  lines.push('    :local c13 [:len [/ip hotspot user find where uptime>0s]]');
-  lines.push('    :local c14 [:len [/ip hotspot user find where uptime=0s]]');
-  lines.push('    :local c15 [:len [/ip hotspot active find]]');
-  lines.push('    :local c16 [:len [/ip hotspot cookie find]]');
-  lines.push('    :local cntOut ("12_TOTAL_FICHAS=" . $c12 . "\\n13_FICHAS_INICIADAS=" . $c13 . "\\n14_FICHAS_SIN_CONSUMO=" . $c14 . "\\n15_CLIENTES_ACTIVOS=" . $c15 . "\\n16_COOKIES=" . $c16 . "\\n")');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_d12_16.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$cntOut check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local pids [/ip hotspot user profile find]');
-  lines.push('    :local np [:len $pids]');
-  lines.push('    :local p1 ""');
-  lines.push('    :local p2 ""');
-  lines.push('    :if ($np > 0) do={');
-  lines.push('      :for i from=0 to=($np - 1) do={');
-  lines.push('        :local pid ($pids->$i)');
-  lines.push('        :local pnm ""; :do { :set pnm [:tostr [/ip hotspot user profile get $pid name]] } on-error={}');
-  lines.push('        :local pidl ""; :do { :set pidl [:tostr [/ip hotspot user profile get $pid idle-timeout]] } on-error={}');
-  lines.push('        :local pka ""; :do { :set pka [:tostr [/ip hotspot user profile get $pid keepalive-timeout]] } on-error={}');
-  lines.push('        :local pses ""; :do { :set pses [:tostr [/ip hotspot user profile get $pid session-timeout]] } on-error={}');
-  lines.push('        :local psar ""; :do { :set psar [:tostr [/ip hotspot user profile get $pid status-autorefresh]] } on-error={}');
-  lines.push('        :local psh ""; :do { :set psh [:tostr [/ip hotspot user profile get $pid shared-users]] } on-error={}');
-  lines.push('        :local pmc ""; :do { :set pmc [:tostr [/ip hotspot user profile get $pid add-mac-cookie]] } on-error={}');
-  lines.push('        :local pmct ""; :do { :set pmct [:tostr [/ip hotspot user profile get $pid mac-cookie-timeout]] } on-error={}');
-  lines.push('        :local prl ""; :do { :set prl [:tostr [/ip hotspot user profile get $pid rate-limit]] } on-error={}');
-  lines.push('        :local ptp ""; :do { :set ptp [:tostr [/ip hotspot user profile get $pid transparent-proxy]] } on-error={}');
-  lines.push('        :local pol ""; :do { :set pol [:tostr [/ip hotspot user profile get $pid on-login]] } on-error={}');
-  lines.push('        :local poo ""; :do { :set poo [:tostr [/ip hotspot user profile get $pid on-logout]] } on-error={}');
-  lines.push('        :local row ($i . " name=\\"" . $pnm . "\\" shared-users=" . $psh . " idle-timeout=" . $pidl . " keepalive-timeout=" . $pka . " session-timeout=" . $pses . " status-autorefresh=" . $psar . " add-mac-cookie=" . $pmc . " mac-cookie-timeout=" . $pmct . " rate-limit=\\"" . $prl . "\\" transparent-proxy=" . $ptp . " on-login=[" . $pol . "] on-logout=[" . $poo . "]\\n")');
-  lines.push('        :if ($i < 5) do={ :set p1 ($p1 . $row) } else={ :set p2 ($p2 . $row) }');
-  lines.push('      }');
-  lines.push('    }');
-  lines.push(`    :if ([:len $p1] > 0) do={ /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_d05a.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$p1 check-certificate=no output=none }`);
-  lines.push(`    :if ([:len $p2] > 0) do={ /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_d05b.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$p2 check-certificate=no output=none }`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local erlogs [/log find where topics~"error"]');
-  lines.push('    :local ne [:len $erlogs]');
-  lines.push('    :local eout ("ERR_COUNT=" . $ne . "\\n")');
-  lines.push('    :if ($ne > 0) do={');
-  lines.push('      :local start ($ne - 35)');
-  lines.push('      :if ($start < 0) do={ :set start 0 }');
-  lines.push('      :for i from=$start to=($ne - 1) do={');
-  lines.push('        :local lid ($erlogs->$i)');
-  lines.push('        :local lt ""; :do { :set lt [/log get $lid time] } on-error={}');
-  lines.push('        :local ltp ""; :do { :set ltp [:tostr [/log get $lid topics]] } on-error={}');
-  lines.push('        :local lm ""; :do { :set lm [/log get $lid message] } on-error={}');
-  lines.push('        :local row ($lt . " [" . $ltp . "] " . $lm . "\\n")');
-  lines.push('        :if (([:len $eout] + [:len $row]) < 3500) do={ :set eout ($eout . $row) }');
-  lines.push('      }');
-  lines.push('    } else={');
-  lines.push('      :set eout "ERR_COUNT=0\\n"');
-  lines.push('    }');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_d18.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$eout check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('  :do {');
-  lines.push('    :local royTLS 0');
-  lines.push('    :local royStatus ""');
-  lines.push('    :local royData ""');
-  lines.push('    :do {');
-  lines.push('      :local royResult [/tool fetch url="https://royota-bot.onrender.com/api/health" check-certificate=yes output=user as-value]');
-  lines.push('      :set royStatus [:tostr ($royResult->"status")]');
-  lines.push('      :set royData [:tostr ($royResult->"data")]');
-  lines.push('      :if (($royResult->"status") = "finished") do={ :set royTLS 1 }');
-  lines.push('    } on-error={ :set royTLS 0 }');
-  lines.push('    :local royTLSNone 0');
-  lines.push('    :do { /tool fetch url="https://royota-bot.onrender.com/api/health" check-certificate=yes output=none; :set royTLSNone 1 } on-error={ :set royTLSNone 0 }');
-  lines.push('    :local certCnt [:len [/certificate find]]');
-  lines.push('    :local tlsOut ("TLS_OK=" . $royTLS . "\\nTLS_NONE_OK=" . $royTLSNone . "\\nSTATUS=" . $royStatus . "\\nCERTS_COUNT=" . $certCnt . "\\nDATA=" . $royData . "\\n")');
-  lines.push(`    /tool fetch url="${baseUrl}/api/mikrotik/audit-upload?token=${token}&part=raud_tls.txt" http-method=post http-header-field="Content-Type: text/plain" http-data=$tlsOut check-certificate=no output=none`);
-  lines.push('  } on-error={}');
-
-  lines.push('} on-error={}');
-  return lines.join('\n') + '\n';
+// Colector seguro: datos agregados numéricos, sin exportar scripts, IP, MAC, PIN ni logs.
+const AUDIT_TTL = 120000;
+function diagnosticState() {
+  const s = getSettings();
+  const requested = Number(s.safe_diag_requested || 0);
+  let status = s.safe_diag_status || "idle";
+  if (["pending", "dispatched"].includes(status) && Date.now() - requested > AUDIT_TTL) status = "timeout";
+  return { id: s.safe_diag_id || "", requested, status, report: s.safe_diag_report || "" };
 }
 
-// POST /api/mikrotik/audit-upload — Recibe secciones de solo lectura enviadas por el router
-router.post('/audit-upload', async (req, res) => {
-  if (!verifySyncToken(req)) {
-    return res.status(403).json({ error: 'No autorizado' });
+router.post("/audit-upload", (req, res) => {
+  if (!verifySyncToken(req)) return res.status(403).json({ error: "No autorizado" });
+  const state = diagnosticState();
+  if (state.status !== "dispatched" || req.query.id !== state.id) {
+    return res.status(409).json({ error: "Solicitud vencida o no válida" });
   }
+  let report;
+  try { report = safeDiagnostic.parseReport(req.body); }
+  catch (_) { return res.status(400).json({ error: "Informe inválido; no se almacenó" }); }
+  setSettings({ safe_diag_status: "done", safe_diag_report: JSON.stringify(report) });
+  return res.json({ ok: true });
+});
 
-  const part = String(req.query.part || '').trim();
-  if (!REGEX_AUDIT_PART.test(part)) {
-    return res.status(400).json({ error: 'Nombre de sección inválido' });
-  }
+router.get("/audit-report", authRequired, superadminRequired, (req, res) => {
+  const state = diagnosticState();
+  const report = state.status === "done" ? JSON.parse(state.report) : null;
+  res.json({ id: state.id, status: state.status, done: state.status === "done", report });
+});
 
-  const content = typeof req.body === 'string'
-    ? req.body
-    : (req.body && typeof req.body === 'object' ? JSON.stringify(req.body) : '');
-
-  const settings = getSettings();
-  let report = {};
+router.post("/audit-trigger", authRequired, superadminRequired, (req, res) => {
+  const state = diagnosticState();
+  if (["pending", "dispatched"].includes(state.status)) return res.json({ ok: true, id: state.id, status: state.status });
+  const id = randomBytes(16).toString("hex");
   try {
-    report = settings.mikrotik_audit_report ? JSON.parse(settings.mikrotik_audit_report) : {};
+    safeDiagnostic.buildReportScript(
+      config.mikrotik.syncToken,
+      id,
+      process.env.RENDER_EXTERNAL_URL || "https://royota-bot.onrender.com"
+    );
   } catch (_) {
-    report = {};
+    return res.status(503).json({ error: "Diagnóstico automático no disponible con la configuración actual" });
   }
-
-  report[part] = content.slice(0, 65_000);
-  const updatedAt = new Date().toISOString();
-  setSettings({
-    mikrotik_audit_done: '1',
-    mikrotik_audit_updated_at: updatedAt,
-    mikrotik_audit_report: JSON.stringify(report),
-  });
-
-  // Espejar también en Firestore para consulta remota
-  try {
-    await firestoreFetch('/telemetry/mikrotik_audit', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: toFirestoreFields({
-          updated_at: updatedAt,
-          parts_count: Object.keys(report).length,
-          report_json: JSON.stringify(report).slice(0, 800_000),
-        }),
-      }),
-    });
-  } catch (_) {}
-
-  console.log(`[MikroTik-Audit] 📥 Sección recibida (${part}, ${content.length} bytes). Total secciones: ${Object.keys(report).length}`);
-  res.json({ ok: true, part, bytes: content.length });
+  setSettings({ safe_diag_id: id, safe_diag_requested: String(Date.now()), safe_diag_status: "pending", safe_diag_report: "" });
+  res.json({ ok: true, id, status: "pending" });
 });
 
-// GET /api/mikrotik/audit-report — Consultar reporte recolectado (Admin autenticado)
-router.get('/audit-report', authRequired, (req, res) => {
-  const s = getSettings();
-  let report = {};
-  try {
-    report = s.mikrotik_audit_report ? JSON.parse(s.mikrotik_audit_report) : {};
-  } catch (_) {}
-  res.json({
-    done: s.mikrotik_audit_done === '1',
-    updated_at: s.mikrotik_audit_updated_at || null,
-    parts_received: Object.keys(report),
-    report,
-  });
-});
-
-// POST /api/mikrotik/audit-trigger — Re-armar recolección única de auditoría (Admin autenticado)
-router.post('/audit-trigger', authRequired, (req, res) => {
-  _auditArmed = true;
-  _auditLastDispatchedMs = 0;
-  setSettings({ mikrotik_audit_done: '0' });
-  res.json({ ok: true, message: 'Auditoría one-shot armada para el próximo pulso único del router.' });
-});
-
-// POST /api/mikrotik/hardening-trigger — Desplegar hardening controlado con auto-rollback 3 min
-router.post('/hardening-trigger', authRequired, async (req, res) => {
+// POST /api/mikrotik/hardening-trigger — Desplegar hardening controlado (requiere superadmin + ENABLE_ROUTER_INFRA_CHANGES)
+router.post('/hardening-trigger', authRequired, superadminRequired, async (req, res) => {
+  if (!infraChangesAllowed()) {
+    return res.status(403).json({ error: 'Cambios de infraestructura en router deshabilitados (ENABLE_ROUTER_INFRA_CHANGES != true).' });
+  }
   _hardeningAction = 'apply';
   _hardeningLastDispatchedMs = 0;
   const state = await hardening.saveHardeningState('armed', 'Despliegue controlado armado; esperando próximo pulso Cloud Sync.');
   res.json({ ok: true, ...state });
 });
 
-// POST /api/mikrotik/hardening-confirm — Confirmar hardening validado y desarmar guardia auto-rollback
-router.post('/hardening-confirm', authRequired, async (req, res) => {
+// POST /api/mikrotik/hardening-confirm — Confirmar hardening validado (requiere superadmin + ENABLE_ROUTER_INFRA_CHANGES)
+router.post('/hardening-confirm', authRequired, superadminRequired, async (req, res) => {
+  if (!infraChangesAllowed()) {
+    return res.status(403).json({ error: 'Cambios de infraestructura en router deshabilitados (ENABLE_ROUTER_INFRA_CHANGES != true).' });
+  }
   _hardeningAction = 'confirm';
   _hardeningLastDispatchedMs = 0;
   const state = await hardening.saveHardeningState('confirm_armed', 'Confirmación armada para desactivar guardia auto-rollback.');
   res.json({ ok: true, ...state });
 });
 
-// POST /api/mikrotik/hardening-rollback — Forzar rollback remoto inmediato en el próximo pulso
-router.post('/hardening-rollback', authRequired, async (req, res) => {
-  _hardeningAction = 'rollback';
-  _hardeningLastDispatchedMs = 0;
-  const state = await hardening.saveHardeningState('rollback_armed', 'Rollback remoto armado para el próximo pulso.');
-  res.json({ ok: true, ...state });
+// POST /api/mikrotik/hardening-rollback — Deshabilitado permanentemente por seguridad
+router.post('/hardening-rollback', authRequired, superadminRequired, (_req, res) => {
+  return res.status(410).json({ error: 'El rollback antiguo está deshabilitado permanentemente porque altera firewall y permisos.' });
 });
 
 // GET /api/mikrotik/hardening-status — Consultar estado de hardening/auto-rollback
@@ -838,16 +624,21 @@ function buildOneShotRouterAlignRsc(token) {
     { host: '*davivienda.com', comment: 'App Davivienda' },
   ];
 
+  const midnightEv = syncRecovery.escapeRouterOsString(buildSafeMidnightResetOnEvent());
+  const startupEv = syncRecovery.escapeRouterOsString(buildStartupMidnightRecoveryOnEvent());
+  const ntpLines = buildNtpAndTimezoneLines();
   const lines = [
     '# ROYOTA One-Shot Safe Router Alignment',
     ':do {',
+    ...ntpLines.map((l) => `  ${l}`),
     '  /ip hotspot user profile',
-    '  :if ([:len [find name="royota-pay"]] = 0) do={ add name="royota-pay" rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m status-autorefresh=1m transparent-proxy=no } else={ set [find name="royota-pay"] rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m }',
-    '  :do { /ip hotspot set [find name="hotspot1"] keepalive-timeout=none addresses-per-mac=2 } on-error={}',
-    '  :do { /ip hotspot profile set [find name="hsprof-royota"] login-by=cookie,http-chap,http-pap http-cookie-lifetime=1d } on-error={}',
-    '  :do { /ip dhcp-server set [find name="dhcp-hotspot"] lease-time=12h } on-error={}',
-    '  :do { /system scheduler set [find name="cloud-sync-scheduler"] interval=5s } on-error={}',
-    '  :do { /system scheduler set [find name="reset-midnight-royota"] on-event=":do { /ip hotspot active remove [find] } on-error={}; :do { /ip hotspot cookie remove [find] } on-error={}; :do { /ip hotspot user remove [find uptime>0s] } on-error={}; :do { /ip hotspot user remove [find comment~\\"Cortesia\\"] } on-error={}; :do { /ip hotspot user remove [find comment~\\"WA-\\"] } on-error={}; :do { /ip hotspot user remove [find comment~\\"PAYPOOL\\" and uptime>0s] } on-error={}; :log info \\"ROYOTA: Limpieza de medianoche completada.\\"" } on-error={}',
+    '  :if ([:len [find name="royota-pay"]] = 0) do={ add name="royota-pay" rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no status-autorefresh=1m transparent-proxy=no } else={ set [find name="royota-pay"] rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no }',
+    '  :if ([:len [find name="perfil-trial-2m"]] = 0) do={ add name="perfil-trial-2m" rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no status-autorefresh=1m transparent-proxy=no } else={ set [find name="perfil-trial-2m"] rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no }',
+    '  :do { /ip hotspot set [find name="hotspot1"] keepalive-timeout=2m addresses-per-mac=2 } on-error={}',
+    '  :do { /ip hotspot profile set [find name="hsprof-royota"] login-by=cookie,http-chap,http-pap,mac-cookie http-cookie-lifetime=1d } on-error={}',
+
+    `  :do { /system scheduler set [find name="reset-midnight-royota"] start-time=00:00:00 on-event="${midnightEv}" } on-error={}`,
+    `  :if ([:len [/system scheduler find where name="royota-startup-cleanup"]] = 0) do={ /system scheduler add name="royota-startup-cleanup" interval=1m start-time=startup on-event="${startupEv}" disabled=no } else={ /system scheduler set [find where name="royota-startup-cleanup"] interval=1m start-time=startup on-event="${startupEv}" disabled=no }`,
     '  :do { /ip hotspot walled-garden remove [find comment="Servidor en la Nube Render"] } on-error={}',
     '  :do { /ip hotspot walled-garden remove [find comment="Backend Render"] } on-error={}',
     '  :do { /ip hotspot walled-garden remove [find comment="Portal Web Oficial"] } on-error={}',
@@ -877,32 +668,18 @@ function buildOneShotRouterAlignRsc(token) {
   lines.push('    }');
   lines.push('  }');
 
-  lines.push(`  :do { /tool fetch url="${baseUrl}/api/mikrotik/sync/ack?token=${token}&align=1" check-certificate=no output=none } on-error={}`);
+  lines.push(`  :do { /tool fetch url="${baseUrl}/api/mikrotik/sync/ack?align=1" http-header-field="X-Sync-Token:${token}" check-certificate=yes output=none } on-error={}`);
   lines.push('} on-error={}');
   return lines.join('\n') + '\n';
 }
 
-router.post('/sync/align-router', (req, res) => {
-  // Permite admin autenticado o token de sincronización para ejecución automatizada segura
-  let authorized = false;
-  if (verifySyncToken(req)) {
-    authorized = true;
-  } else {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      return authRequired(req, res, () => {
-        _routerAlignArmed = true;
-        _profilesNeedSync = true;
-        return res.json({ ok: true, message: 'Alineación one-shot de MikroTik armada para el próximo tick (<=5s).' });
-      });
-    }
-  }
-  if (!authorized) {
-    return res.status(401).json({ error: 'No autorizado' });
+router.post('/sync/align-router', authRequired, superadminRequired, (req, res) => {
+  if (!infraChangesAllowed()) {
+    return res.status(403).json({ error: 'Cambios de infraestructura en router deshabilitados (ENABLE_ROUTER_INFRA_CHANGES != true).' });
   }
   _routerAlignArmed = true;
   _profilesNeedSync = true;
-  return res.json({ ok: true, message: 'Alineación one-shot de MikroTik armada para el próximo tick (<=5s).' });
+  return res.json({ ok: true, message: 'Alineación one-shot de MikroTik armada explícitamente para el próximo tick (<=5s).' });
 });
 
 router.get('/sync/ack', async (req, res) => {
@@ -910,17 +687,56 @@ router.get('/sync/ack', async (req, res) => {
     return res.status(403).send('# unauthorized\n');
   }
   const db = getDb();
+  try {
+    db.prepare("DELETE FROM pending_sync_batches WHERE expires_at <= datetime('now') AND acked_at IS NULL").run();
+  } catch (_) {}
+
+  const batchId = String(req.query.batch || '').trim();
+  let batchRecord = null;
+  if (batchId) {
+    if (!/^[a-f0-9]{16}$/.test(batchId)) {
+      return res.status(400).send('# invalid batch\n');
+    }
+    batchRecord = db.prepare('SELECT * FROM pending_sync_batches WHERE batch_id = ?').get(batchId);
+    if (!batchRecord && hasServiceAccount()) {
+      try { batchRecord = await getDoc(`/sync_batches/${batchId}`); } catch (_) {}
+    }
+    if (!batchRecord) {
+      return res.status(409).send('# unknown batch\n');
+    }
+    if (batchRecord.expires_at) {
+      const expStr = String(batchRecord.expires_at);
+      const expIso = (expStr.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(expStr)) ? expStr : `${expStr}Z`;
+      const expMs = Date.parse(expIso);
+      if (Number.isFinite(expMs) && expMs <= Date.now()) {
+        return res.status(410).send('# expired batch\n');
+      }
+    }
+    if (batchRecord.acked_at) {
+      res.setHeader('Content-Type', 'text/plain');
+      return res.send('# ok\n');
+    }
+  }
+  const allowVal = (allowedCsv, val) => !batchRecord || String(allowedCsv || '').split(',').filter(Boolean).includes(String(val));
+
   const vRaw  = String(req.query.v || '').trim();
   const bRaw  = String(req.query.b || '').trim();
   const rRaw  = String(req.query.r || '').trim();
   const qRaw  = String(req.query.q || '').trim();
   const vcRaw = String(req.query.vc || '').trim();
   const pcRaw = String(req.query.pc || '').trim();
+  const apRaw = String(req.query.ap || '').trim();
   paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''));
+  if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
+    const st = getSettings();
+    if (req.query.mig === st.sync_mig_id && req.query.probe === st.sync_mig_probe && Number(st.sync_mig_expires || 0) > Date.now()) {
+      setSettings({ sync_mig_proved: '1' });
+    }
+  }
 
   try {
     if (REGEX_NUM_LIST.test(vRaw)) {
-      const ids = vRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0);
+      const ids = vRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.voucher_ids, n));
       if (ids.length) {
         const ph = ids.map(() => '?').join(',');
         db.prepare(`UPDATE vouchers SET mikrotik_synced = 1 WHERE id IN (${ph})`).run(...ids);
@@ -928,7 +744,7 @@ router.get('/sync/ack', async (req, res) => {
       }
     }
     if (REGEX_NUM_LIST.test(bRaw)) {
-      const ids = bRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0);
+      const ids = bRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.binding_ids, n));
       if (ids.length) {
         const ph = ids.map(() => '?').join(',');
         db.prepare(`UPDATE ip_bindings SET mikrotik_synced = 1 WHERE id IN (${ph})`).run(...ids);
@@ -936,7 +752,7 @@ router.get('/sync/ack', async (req, res) => {
       }
     }
     if (REGEX_NUM_LIST.test(rRaw)) {
-      const ids = rRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0);
+      const ids = rRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.removal_ids, n));
       if (ids.length) {
         const ph = ids.map(() => '?').join(',');
         db.prepare(`DELETE FROM pending_removals WHERE id IN (${ph})`).run(...ids);
@@ -945,18 +761,31 @@ router.get('/sync/ack', async (req, res) => {
     }
 
     const opIds = REGEX_OP_LIST.test(qRaw)
-      ? qRaw.split(',').map((s) => s.trim()).filter(Boolean)
+      ? qRaw.split(',').map((s) => s.trim()).filter((id) => id && allowVal(batchRecord?.queue_ids, id))
       : [];
     const voucherCodes = REGEX_CODE_LIST.test(vcRaw)
-      ? vcRaw.split(',').map((s) => s.trim().toUpperCase()).filter((c) => REGEX_CODE.test(c))
+      ? vcRaw.split(',').map((s) => s.trim().toUpperCase()).filter((c) => REGEX_CODE.test(c) && allowVal(batchRecord?.voucher_codes, c))
       : [];
     const payPassCodes = REGEX_CODE_LIST.test(pcRaw)
-      ? pcRaw.split(',').map((s) => s.trim().toUpperCase()).filter((c) => REGEX_CODE.test(c))
+      ? pcRaw.split(',').map((s) => s.trim().toUpperCase()).filter((c) => REGEX_CODE.test(c) && allowVal(batchRecord?.pay_pass_codes, c))
+      : [];
+    const activePayCodes = /^[A-Z0-9_-]{3,24}(~\d{1,6})?(,[A-Z0-9_-]{3,24}(~\d{1,6})?)*$/i.test(apRaw)
+      ? apRaw.split(',').map((s) => {
+          const [rawCode, rawUp] = s.trim().toUpperCase().split('~');
+          return { code: rawCode, uptimeSec: Math.max(0, parseInt(rawUp || '0', 10) || 0) };
+        }).filter((item) => REGEX_CODE.test(item.code))
       : [];
 
-    if (opIds.length || voucherCodes.length || payPassCodes.length) {
+    if (opIds.length || voucherCodes.length || payPassCodes.length || activePayCodes.length) {
       opIds.forEach((id) => _inFlightSync.queue.delete(id));
-      await ackMikrotikOps({ opIds, voucherCodes, payPassCodes, db });
+      await ackMikrotikOps({ opIds, voucherCodes, payPassCodes, activePayCodes, db });
+    }
+    if (batchRecord && !batchRecord.acked_at) {
+      const ackedIso = new Date().toISOString();
+      if (hasServiceAccount()) {
+        await setDoc(`/sync_batches/${batchId}`, { acked_at: ackedIso }, { merge: true });
+      }
+      db.prepare("UPDATE pending_sync_batches SET acked_at = datetime('now') WHERE batch_id = ?").run(batchId);
     }
     if (req.query.align === '1') {
       db.prepare(`
@@ -967,6 +796,8 @@ router.get('/sync/ack', async (req, res) => {
     }
   } catch (err) {
     console.error('[Cloud-Sync ACK] Error:', err.message);
+    res.setHeader('Content-Type', 'text/plain');
+    return res.status(500).send('# ack error\n');
   }
   res.setHeader('Content-Type', 'text/plain');
   res.send('# ack ok\n');
@@ -974,6 +805,7 @@ router.get('/sync/ack', async (req, res) => {
 
 // GET /api/mikrotik/sync/vouchers.rsc — Descargado autónomamente por el MikroTik (Token requerido)
 router.get('/sync/vouchers.rsc', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (!verifySyncToken(req)) {
     return res.status(403).send('# Error: Acceso no autorizado a la cola de aprovisionamiento\n');
   }
@@ -984,8 +816,11 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   const mem     = req.query.mem     || req.query.m;
 
   const prev = getTelemetrySnapshot();
+  const prevStreak = Number(prev.headerSyncStreak || 0);
   recordTelemetry({
     lastSeen: new Date().toISOString(),
+    authViaHeader: Boolean(req._syncAuthViaHeader),
+    headerSyncStreak: req._syncAuthViaHeader ? prevStreak + 1 : 0,
     version: version ? `RouterOS ${sanitizeRouterOsStr(version, 'v7', 24)}` : (prev.version || 'RouterOS v7.25.1'),
     uptime: uptime ? sanitizeRouterOsStr(uptime, 'Activo', 32) : (prev.uptime || 'Activo'),
     cpuLoad: cpu !== undefined ? (parseInt(cpu, 10) || 0) : (prev.cpuLoad || 3),
@@ -996,17 +831,29 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
 
   const db = getDb();
   let rscCommands = '';
-  const checkoutAckUrl = (process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com') +
-    '/api/mikrotik/sync/ack?token=' + encodeURIComponent(config.mikrotik.syncToken);
-  if (paymentAccess.paymentAccessInstallDue()) {
-    rscCommands += paymentAccess.buildPaymentAccessInstall(checkoutAckUrl) + '\n';
-    rscCommands += paymentAccess.buildCheckoutCleanup() + '\n';
+  const activeSyncToken = req._matchedSyncToken || config.mikrotik.syncToken;
+  let migProbeRsc = '';
+  if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
+    const st = getSettings();
+    if (req.query.mig === st.sync_mig_id && req.query.probe === st.sync_mig_probe && Number(st.sync_mig_expires || 0) > Date.now() && st.sync_mig_proved !== '1') {
+      const baseUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
+      migProbeRsc = `:do { :local royMigOk false; :local idn [/system identity get name]; :if ([:len $idn] >= 0) do={ :set royMigOk true }; :if ($royMigOk) do={ /tool fetch url="${baseUrl}/api/mikrotik/sync/ack?mig=${st.sync_mig_id}&probe=${st.sync_mig_probe}" http-header-field="X-Sync-Token:${activeSyncToken}" check-certificate=yes output=none } } on-error={}\n`;
+    }
+  }
+  const checkoutAckUrl = (process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com') + '/api/mikrotik/sync/ack';
+  if (infraChangesAllowed() && paymentAccess.paymentAccessInstallDue()) {
+    rscCommands += paymentAccess.buildPaymentAccessInstall(checkoutAckUrl, activeSyncToken) + '\n';
+  } else if (process.env.ENABLE_PAYMENT_ACCESS_PROBE === 'true') {
+    if (paymentAccess.paymentAccessProbeDue()) {
+      rscCommands += paymentAccess.buildPaymentAccessProbe(checkoutAckUrl, activeSyncToken) + '\n';
+    }
+    rscCommands += paymentAccess.buildCheckoutCleanup(checkoutAckUrl, activeSyncToken) + '\n';
   }
 
   // 1. Despliegue/confirmación/rollback one-shot de hardening controlado (prioritario, 1 disparo)
   let dispatchedHardening = false;
   try {
-    if (_hardeningAction && (Date.now() - _hardeningLastDispatchedMs) > 15_000) {
+    if (infraChangesAllowed() && _hardeningAction && (Date.now() - _hardeningLastDispatchedMs) > 15_000) {
       const action = _hardeningAction;
       _hardeningAction = null;
       _hardeningLastDispatchedMs = Date.now();
@@ -1016,8 +863,6 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         hardening.saveHardeningState('dispatched', 'Script de hardening con guardia 3-min enviado al router.').catch(() => {});
       } else if (action === 'confirm') {
         rscCommands += hardening.buildOneShotHardeningConfirmRsc(config.mikrotik.syncToken) + '\n';
-      } else if (action === 'rollback') {
-        rscCommands += hardening.buildOneShotHardeningRollbackRsc(config.mikrotik.syncToken) + '\n';
       }
       console.log(`[MikroTik-Hardening] 📡 Script one-shot (${action}) enviado al router.`);
     }
@@ -1028,7 +873,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   // 2. Alineación one-shot o Colector de auditoría Opción A
   let dispatchedControl = dispatchedHardening;
   try {
-    if (!dispatchedControl && _routerAlignArmed && (Date.now() - _routerAlignLastDispatchedMs) > 15_000) {
+    if (infraChangesAllowed() && !dispatchedControl && _routerAlignArmed && (Date.now() - _routerAlignLastDispatchedMs) > 15_000) {
       _routerAlignArmed = false;
       _routerAlignLastDispatchedMs = Date.now();
       dispatchedControl = true;
@@ -1039,33 +884,42 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     console.warn('[MikroTik-Align] Aviso preparando alineación:', err.message);
   }
 
+  let diagnosticRsc = '';
   try {
-    if (!dispatchedControl && _auditArmed && (Date.now() - _auditLastDispatchedMs) > 120_000) {
-      _auditArmed = false;
-      _auditLastDispatchedMs = Date.now();
-      rscCommands += buildOneShotAuditRsc(config.mikrotik.syncToken) + '\n';
-      console.log('[MikroTik-Audit] 📡 Instrucción one-shot de auditoría enviada al router (1 disparo).');
+    const audit = diagnosticState();
+    if (!dispatchedControl && audit.status === 'pending') {
+      const rsc = safeDiagnostic.buildReportScript(
+        config.mikrotik.syncToken,
+        audit.id,
+        process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com'
+      );
+      setSettings({ safe_diag_status: 'dispatched' });
+      // Ejecutar diagnóstico al final, para no impedir las operaciones comerciales si falla HTTPS.
+      diagnosticRsc = '\n' + rsc;
     }
   } catch (err) {
-    console.warn('[MikroTik-Audit] Aviso preparando colector:', err.message);
+    console.warn('[MikroTik-Audit] Aviso preparando diagnóstico seguro:', err.message);
   }
 
   // 3. Sincronizar perfiles Hotspot SIN parámetro comment= (RouterOS v7 prohíbe comment en profile)
-  if (_profilesNeedSync) {
+  if (infraChangesAllowed() && _profilesNeedSync) {
     try {
       const activePlans = await getPlansLive({ db });
       const seenProfiles = new Set();
       rscCommands += '/ip hotspot user profile\n';
-      rscCommands += ':if ([:len [find name="royota-pay"]] = 0) do={ add name="royota-pay" rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m status-autorefresh=1m transparent-proxy=no } else={ set [find name="royota-pay"] rate-limit="1M/1M" shared-users=1 }\n';
+      rscCommands += ':if ([:len [find name="royota-pay"]] = 0) do={ add name="royota-pay" rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no status-autorefresh=1m transparent-proxy=no } else={ set [find name="royota-pay"] rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no }\n';
       seenProfiles.add('royota-pay');
+      rscCommands += ':if ([:len [find name="perfil-trial-2m"]] = 0) do={ add name="perfil-trial-2m" rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no status-autorefresh=1m transparent-proxy=no } else={ set [find name="perfil-trial-2m"] rate-limit="1M/1M" shared-users=1 keepalive-timeout=2m add-mac-cookie=no }\n';
+      seenProfiles.add('perfil-trial-2m');
 
       for (const p of activePlans) {
         const effName = resolveEffectiveProfileName(p);
         const speed = String(p.speed_limit || '5M/5M').trim();
         if (!effName || seenProfiles.has(effName) || !REGEX_PROFILE.test(effName) || !REGEX_SPEED.test(speed)) continue;
         seenProfiles.add(effName);
-        const shared = Math.min(20, Math.max(1, parseInt(p.shared_users, 10) || 1));
-        rscCommands += `:if ([:len [find name="${effName}"]] = 0) do={ add name="${effName}" rate-limit="${speed}" shared-users=${shared} idle-timeout=none keepalive-timeout=none status-autorefresh=1m add-mac-cookie=yes mac-cookie-timeout=3d transparent-proxy=no } else={ set [find name="${effName}"] rate-limit="${speed}" shared-users=${shared} idle-timeout=none keepalive-timeout=none status-autorefresh=1m add-mac-cookie=yes mac-cookie-timeout=3d transparent-proxy=no }\n`;
+        const shared = 1;
+        const onLoginEsc = syncRecovery.escapeRouterOsString(buildProfileOnLoginScript(p.duration || '1h'));
+        rscCommands += `:if ([:len [find name="${effName}"]] = 0) do={ add name="${effName}" rate-limit="${speed}" shared-users=${shared} idle-timeout=none keepalive-timeout=2m status-autorefresh=1m add-mac-cookie=yes mac-cookie-timeout=1d transparent-proxy=no on-login="${onLoginEsc}" } else={ set [find name="${effName}"] rate-limit="${speed}" shared-users=${shared} idle-timeout=none keepalive-timeout=2m status-autorefresh=1m add-mac-cookie=yes mac-cookie-timeout=1d transparent-proxy=no on-login="${onLoginEsc}" }\n`;
       }
       _profilesNeedSync = false;
     } catch (pErr) {
@@ -1100,7 +954,9 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
           : (REGEX_PROFILE.test(profRaw) ? profRaw : 'default');
         const dur = (op.duration && REGEX_DURATION.test(op.duration)) ? op.duration : (op.action === 'create_pay_pass' ? '3m' : '1h');
         const comm = sanitizeRouterOsStr(op.comment, op.action === 'create_pay_pass' ? `PAYPOOL ${clean}` : 'Royota Cloud', 48);
-        userAddLines.push(`:do { add name="${clean}" password="${clean}" profile="${prof}" limit-uptime="${dur}" comment="${comm}" } on-error={ :do { add name="${clean}" password="${clean}" profile="default" limit-uptime="${dur}" comment="${comm}" } on-error={} }`);
+        if (prof === 'default' || !/^[1-9]\d{0,5}[mhd]$/.test(dur)) continue;
+        const vcBit = op.action === 'create_pay_pass' ? `:set royAckPC ($royAckPC . "${clean},")` : `:set royAckVC ($royAckVC . "${clean},")`;
+        userAddLines.push(`:do { ${buildVerifiedCreate({ code: clean, profile: prof, duration: dur, comment: comm })}; :set royAckQ ($royAckQ . "${op.op_id},"); ${vcBit} } on-error={}`);
         ackQueueIds.push(op.op_id);
         if (op.action === 'create_pay_pass') ackPayCodes.push(clean);
         else ackVoucherCodes.push(clean);
@@ -1112,7 +968,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
           continue;
         }
         if (!paymentAccess.paymentAccessStatus().ready) continue;
-        const checkoutScript = paymentAccess.buildCheckoutUser(op, checkoutAckUrl);
+        const checkoutScript = paymentAccess.buildCheckoutUser(op, checkoutAckUrl, activeSyncToken);
         if (checkoutScript) {
           payHandoffLines.push(checkoutScript);
           markInFlight(_inFlightSync.queue, op.op_id);
@@ -1143,7 +999,8 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         if (!REGEX_CODE.test(clean)) continue;
         userRemoveLines.push(`:do { /ip hotspot active remove [find user="${clean}"] } on-error={}`);
         userRemoveLines.push(`:do { /ip hotspot cookie remove [find user="${clean}"] } on-error={}`);
-        userRemoveLines.push(`:do { /ip hotspot user remove [find name="${clean}"] } on-error={}`);
+        userRemoveLines.push(`:do { /system scheduler remove [find where name="exp-${clean}"] } on-error={}`);
+        userRemoveLines.push(`:do { /ip hotspot user remove [find name="${clean}"]; :if ([:len [/ip hotspot user find where name="${clean}"]] = 0) do={ :set royAckQ ($royAckQ . "${op.op_id},") } } on-error={}`);
         ackQueueIds.push(op.op_id);
         markInFlight(_inFlightSync.queue, op.op_id);
       } else if (op.action === 'set_binding') {
@@ -1153,7 +1010,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         const cleanAddr = (op.address && REGEX_IPV4.test(String(op.address).trim())) ? String(op.address).trim() : '';
         const addrClause = cleanAddr ? ` address="${cleanAddr}"` : '';
         const commClean = sanitizeRouterOsStr(op.comment, 'Dispositivo Exento', 64);
-        bindingLines.push(`:do { add mac-address="${cleanMac}" type=${cleanType}${addrClause} comment="${commClean}" server=all } on-error={ :do { set [find mac-address="${cleanMac}"] type=${cleanType}${addrClause} comment="${commClean}" } on-error={} }`);
+        bindingLines.push(`:do { :do { add mac-address="${cleanMac}" type=${cleanType}${addrClause} comment="${commClean}" server=all } on-error={ set [find mac-address="${cleanMac}"] type=${cleanType}${addrClause} comment="${commClean}" }; :if ([:len [/ip hotspot ip-binding find where mac-address="${cleanMac}"]] > 0) do={ :set royAckQ ($royAckQ . "${op.op_id},") } } on-error={}`);
         ackQueueIds.push(op.op_id);
         handledMacs.add(cleanMac);
         markInFlight(_inFlightSync.queue, op.op_id);
@@ -1164,9 +1021,9 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     if (userRemoveLines.length) rscCommands += '\n' + userRemoveLines.join('\n') + '\n';
     if (bindingLines.length) rscCommands += '\n/ip hotspot ip-binding\n' + bindingLines.join('\n') + '\n';
     if (payHandoffLines.length) {
-      const ackUrl = checkoutAckUrl + '&q=';
+      const ackUrl = checkoutAckUrl + '?q=';
       rscCommands += '\n:do {\n:local payHandoffAcks ""\n' + payHandoffLines.join('\n') +
-        `\n:if ([:len $payHandoffAcks] > 0) do={ /tool fetch url=("${ackUrl}" . $payHandoffAcks) check-certificate=no output=none }\n} on-error={}\n`;
+        `\n:if ([:len $payHandoffAcks] > 0) do={ /tool fetch url=("${ackUrl}" . $payHandoffAcks) http-header-field="X-Sync-Token:${activeSyncToken}" check-certificate=yes output=none }\n} on-error={}\n`;
     }
   } catch (qErr) {
     console.error('[Cloud-Sync] Error procesando cola Firestore:', qErr.message);
@@ -1178,7 +1035,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
       SELECT v.id, v.code, p.name AS plan_name, p.profile_name, p.duration
       FROM vouchers v
       LEFT JOIN plans p ON v.plan_id = p.id
-      WHERE v.mikrotik_synced = 0
+      WHERE v.mikrotik_synced = 0 AND v.status IN ('available', 'sold')
       ORDER BY v.id ASC
       LIMIT 40
     `).all().filter((v) => !isInFlight(_inFlightSync.vouchers, v.id) && !handledCodes.has(String(v.code || '').trim().toUpperCase()));
@@ -1190,7 +1047,8 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         if (REGEX_CODE.test(clean)) {
           const prof = resolveEffectiveProfileName({ profile_name: v.profile_name, name: v.plan_name });
           const dur = (v.duration && REGEX_DURATION.test(v.duration)) ? v.duration : '1h';
-          lines.push(`:do { add name="${clean}" password="${clean}" profile="${prof}" limit-uptime="${dur}" comment="Royota Cloud" } on-error={ :do { add name="${clean}" password="${clean}" profile="default" limit-uptime="${dur}" comment="Royota Cloud" } on-error={} }`);
+          if (!REGEX_PROFILE.test(prof) || prof === 'default' || !/^[1-9]\d{0,5}[mhd]$/.test(dur)) return;
+          lines.push(`:do { ${buildVerifiedCreate({ code: clean, profile: prof, duration: dur, comment: 'Royota Cloud' })}; :set royAckV ($royAckV . "${v.id},") } on-error={}`);
           ackVouchers.push(v.id);
           markInFlight(_inFlightSync.vouchers, v.id);
         }
@@ -1222,7 +1080,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         const addrClause = cleanAddr ? ` address="${cleanAddr}"` : '';
         const commClean = sanitizeRouterOsStr(b.comment, 'Royota Cloud', 64);
 
-        lines.push(`:do { add mac-address="${cleanMac}" type=${cleanType}${addrClause} comment="${commClean}" server=all } on-error={ :do { set [find mac-address="${cleanMac}"] type=${cleanType}${addrClause} comment="${commClean}" } on-error={} }`);
+        lines.push(`:do { :do { add mac-address="${cleanMac}" type=${cleanType}${addrClause} comment="${commClean}" server=all } on-error={ set [find mac-address="${cleanMac}"] type=${cleanType}${addrClause} comment="${commClean}" }; :if ([:len [/ip hotspot ip-binding find where mac-address="${cleanMac}"]] > 0) do={ :set royAckB ($royAckB . "${b.id},") } } on-error={}`);
         ackBindings.push(b.id);
         markInFlight(_inFlightSync.bindings, b.id);
       });
@@ -1245,7 +1103,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
       removals.forEach((r) => {
         const cleanMac = normalizeMac(r.mac_address);
         if (!REGEX_MAC.test(cleanMac)) return;
-        lines.push(`:do { remove [find mac-address="${cleanMac}"] } on-error={}`);
+        lines.push(`:do { remove [find mac-address="${cleanMac}"]; :if ([:len [/ip hotspot ip-binding find where mac-address="${cleanMac}"]] = 0) do={ :set royAckR ($royAckR . "${r.id},") } } on-error={}`);
         ackRemovals.push(r.id);
         markInFlight(_inFlightSync.removals, r.id);
       });
@@ -1257,28 +1115,92 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     console.error('[Cloud-Sync] Error procesando eliminaciones pendientes:', rErr.message);
   }
 
-  // 8. Enviar ACK combinado
+  // 8. Enviar ACK combinado verificado individualmente (solo lo que pasó verificación en RouterOS)
   if (ackVouchers.length || ackBindings.length || ackRemovals.length || ackQueueIds.length) {
     const baseUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
-    const qs = [
-      `token=${config.mikrotik.syncToken}`,
-      ackVouchers.length ? `v=${ackVouchers.join(',')}` : '',
-      ackBindings.length ? `b=${ackBindings.join(',')}` : '',
-      ackRemovals.length ? `r=${ackRemovals.join(',')}` : '',
-      ackQueueIds.length ? `q=${ackQueueIds.join(',')}` : '',
-      ackVoucherCodes.length ? `vc=${ackVoucherCodes.join(',')}` : '',
-      ackPayCodes.length ? `pc=${ackPayCodes.join(',')}` : '',
-    ].filter(Boolean).join('&');
-    const ackUrl = `${baseUrl}/api/mikrotik/sync/ack?${qs}`;
-    rscCommands += `\n:do { /tool fetch url="${ackUrl}" check-certificate=no output=none } on-error={}\n`;
+    const batchId = randomBytes(8).toString('hex');
+    const expiresAtIso = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    let batchPersisted = false;
+    try {
+      if (hasServiceAccount()) {
+        await createDoc('sync_batches', {
+          batch_id: batchId,
+          voucher_ids: ackVouchers.join(','),
+          binding_ids: ackBindings.join(','),
+          removal_ids: ackRemovals.join(','),
+          queue_ids: ackQueueIds.join(','),
+          voucher_codes: ackVoucherCodes.join(','),
+          pay_pass_codes: ackPayCodes.join(','),
+          expires_at: expiresAtIso,
+          created_at: new Date().toISOString(),
+          acked_at: null,
+          attempts: 0,
+        }, batchId);
+      }
+      db.prepare(`
+        INSERT INTO pending_sync_batches (batch_id, voucher_ids, binding_ids, removal_ids, queue_ids, voucher_codes, pay_pass_codes, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+15 minutes'))
+      `).run(batchId, ackVouchers.join(','), ackBindings.join(','), ackRemovals.join(','), ackQueueIds.join(','), ackVoucherCodes.join(','), ackPayCodes.join(','));
+      batchPersisted = true;
+    } catch (bInsErr) {
+      console.error('[Cloud-Sync] Error persistiendo pending_sync_batches/sync_batches (lote omitido):', bInsErr.message);
+      rscCommands = '';
+    }
+    if (!batchPersisted) {
+      res.setHeader('Content-Type', 'text/plain');
+      return res.status(500).send('# Error persistiendo lote de sincronizacion\n');
+    }
+    const initVars = ':local royAckV ""; :local royAckB ""; :local royAckR ""; :local royAckQ ""; :local royAckVC ""; :local royAckPC "";\n';
+    const batchGuard = `:global royotaLastBatchId; :if ($royotaLastBatchId = "${batchId}") do={ :error "ROYOTA: lote duplicado" };\n`;
+    rscCommands = batchGuard + initVars + rscCommands;
+    rscCommands += `\n:if (([:len $royAckV] > 0) || ([:len $royAckB] > 0) || ([:len $royAckR] > 0) || ([:len $royAckQ] > 0)) do={ :do { /tool fetch url=("${baseUrl}/api/mikrotik/sync/ack?batch=${batchId}&v=" . $royAckV . "&b=" . $royAckB . "&r=" . $royAckR . "&q=" . $royAckQ . "&vc=" . $royAckVC . "&pc=" . $royAckPC) http-header-field="X-Sync-Token:${activeSyncToken}" check-certificate=yes output=none; :set royotaLastBatchId "${batchId}" } on-error={} }\n`;
   }
 
   res.setHeader('Content-Type', 'text/plain');
-  if (!rscCommands.trim()) {
+  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '')).trim();
+  if (!fullRsc) {
     return res.send('# Royota Cloud: No pending vouchers\n');
   }
 
-  res.send(rscCommands);
+  res.send(`# ROYOTA-RSC-V1\n${fullRsc}\n`);
+});
+
+// GET /api/mikrotik/admin-audit-log — Historial de operaciones administrativas
+router.get('/admin-audit-log', authRequired, superadminRequired, (req, res) => {
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+  const rows = getDb().prepare(
+    'SELECT id, admin_user, action, target, details, created_at FROM admin_audit_log ORDER BY id DESC LIMIT ?'
+  ).all(limit);
+  res.json({ ok: true, items: rows });
+});
+
+// GET /api/mikrotik/inventory-reconciliation — Conciliación de inventario SQLite / MikroTik
+router.get('/inventory-reconciliation', authRequired, superadminRequired, (_req, res) => {
+  const db = getDb();
+  const byStatus = db.prepare(
+    'SELECT status, COUNT(*) AS total, SUM(CASE WHEN mikrotik_synced = 1 THEN 1 ELSE 0 END) AS synced FROM vouchers GROUP BY status'
+  ).all();
+  const diag = diagnosticState();
+  let safeReport = null;
+  try {
+    if (diag.status === 'done' && diag.report) safeReport = JSON.parse(diag.report);
+  } catch (_) {}
+  const telemetry = getTelemetrySnapshot();
+  res.json({
+    ok: true,
+    sqlite: byStatus,
+    mikrotikDiagnostic: safeReport ? {
+      total: safeReport.FICHAS_TOTAL,
+      conUso: safeReport.FICHAS_CON_USO,
+      sinUso: safeReport.FICHAS_SIN_USO,
+      waSinUso: safeReport.WA_SIN_USO,
+      paypoolSinUso: safeReport.PAYPOOL_SIN_USO,
+    } : null,
+    sync: {
+      lastSeen: telemetry.lastSeen || null,
+      authViaHeader: Boolean(telemetry.authViaHeader),
+    },
+  });
 });
 
 module.exports = router;

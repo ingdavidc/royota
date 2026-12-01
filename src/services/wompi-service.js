@@ -451,11 +451,14 @@ function verifyWebhookChecksum(body, customEventsSecret = null, headerChecksum =
   }
   if (!tsCandidates.length) tsCandidates.push('');
 
-  // Secretos a evaluar (custom, Producción y Sandbox)
+  // Secretos a evaluar (custom estricto, o Producción/Sandbox si no se especificó)
   const secretsToTry = [];
-  if (customEventsSecret) secretsToTry.push(customEventsSecret);
-  secretsToTry.push(config.wompi.production.eventsSecret);
-  secretsToTry.push(config.wompi.sandbox.eventsSecret);
+  if (customEventsSecret) {
+    secretsToTry.push(customEventsSecret);
+  } else {
+    secretsToTry.push(config.wompi.production.eventsSecret);
+    secretsToTry.push(config.wompi.sandbox.eventsSecret);
+  }
 
   for (const ts of tsCandidates) {
     for (const secret of secretsToTry) {

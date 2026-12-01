@@ -6,6 +6,8 @@ const { CHECKOUT_CODE, CHECKOUT_TTL_MS } = require('./mikrotik-payment-access');
 const {
   hasServiceAccount,
   firestoreFetch,
+  commitWrites,
+  getDocumentResourceName,
   toFirestoreFields,
   decodeFirestoreValue,
   isFirestoreQuotaBackoffActive,
@@ -29,8 +31,19 @@ const MAX_PENDING_OPS_PER_BATCH = 12;
 const QUEUE_STALE_POLL_MS = 10 * 60 * 1000;
 const POOL_RESTOCK_POLL_MS = 6 * 60 * 60 * 1000;
 const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
-const PAYMENT_ACCESS_ATTEMPTS = 1;
+const PAYMENT_ACCESS_ATTEMPTS = 2;
+const TRIAL_DEFAULT_DURATION_MINUTES = 3;
 const PAY_PASS_END_OP = /^END_PAY_(P(?:[A-Z0-9]{5}|[A-Z0-9]{10}))$/;
+
+function getTrialPolicy(settings) {
+  const maxAttempts = Math.min(10, Math.max(1, parseInt(settings?.trial_max_attempts, 10) || PAYMENT_ACCESS_ATTEMPTS));
+  const durationMinutes = Math.min(30, Math.max(1, parseInt(settings?.trial_duration_minutes, 10) || TRIAL_DEFAULT_DURATION_MINUTES));
+  return {
+    maxAttempts,
+    durationMinutes,
+    ttlMs: durationMinutes * 60 * 1000,
+  };
+}
 
 const _cache = {
   settings: { value: null, ts: 0 },
@@ -183,15 +196,49 @@ async function getDoc(relPath) {
 
 async function setDoc(relPath, dataObj, options = {}) {
   const flat = sanitizeFlatFields(dataObj);
+  if (options.updateTime) {
+    const cleanRel = normalizeRelPath(relPath).replace(/^\/+/, '');
+    const write = {
+      update: {
+        name: getDocumentResourceName(cleanRel),
+        fields: toFirestoreFields(flat),
+      },
+      currentDocument: { updateTime: options.updateTime },
+    };
+    if (options.merge !== false) {
+      write.updateMask = { fieldPaths: Object.keys(flat) };
+    }
+    const commitRes = await commitWrites([write]);
+    if (!commitRes.ok) {
+      const bodyStr = JSON.stringify(commitRes.data || {});
+      if (
+        commitRes.status === 409
+        || commitRes.status === 412
+        || (commitRes.status === 400 && /FAILED_PRECONDITION|ALREADY_EXISTS|does not match/i.test(bodyStr))
+      ) {
+        const err = new Error('FIRESTORE_PRECONDITION_FAILED');
+        err.code = 'PRECONDITION_FAILED';
+        err.status = commitRes.status;
+        throw err;
+      }
+      throw makeFirestoreHttpError(`Firestore COMMIT ${relPath}`, { status: commitRes.status }, bodyStr);
+    }
+    const newUpdateTime = commitRes.data?.writeResults?.[0]?.updateTime || null;
+    const docId = decodeURIComponent(cleanRel.split('/').pop() || '');
+    return {
+      _id: docId,
+      _updateTime: newUpdateTime,
+      ...flat,
+    };
+  }
+
   const params = [];
   if (options.merge !== false) {
     for (const key of Object.keys(flat)) {
       params.push(`updateMask.fieldPaths=${encodeURIComponent(key)}`);
     }
   }
-  if (options.updateTime) {
-    params.push(`currentDocument.updateTime=${encodeURIComponent(options.updateTime)}`);
-  } else if (options.exists === true) {
+  if (options.exists === true) {
     params.push('currentDocument.exists=true');
   } else if (options.exists === false) {
     params.push('currentDocument.exists=false');
@@ -212,6 +259,12 @@ async function setDoc(relPath, dataObj, options = {}) {
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
+    if (res.status === 400 && /FAILED_PRECONDITION|ALREADY_EXISTS|does not match/i.test(body)) {
+      const err = new Error('FIRESTORE_PRECONDITION_FAILED');
+      err.code = 'PRECONDITION_FAILED';
+      err.status = res.status;
+      throw err;
+    }
     throw makeFirestoreHttpError(`Firestore PATCH ${relPath}`, res, body);
   }
 
@@ -581,7 +634,7 @@ async function getPendingMikrotikOps({ forceFirestore = false, db = null } = {})
     .slice(0, MAX_PENDING_OPS_PER_BATCH);
 }
 
-async function ackMikrotikOps({ opIds = [], voucherCodes = [], payPassCodes = [], db = null } = {}) {
+async function ackMikrotikOps({ opIds = [], voucherCodes = [], payPassCodes = [], activePayCodes = [], db = null } = {}) {
   const nowIso = new Date().toISOString();
 
   if (hasServiceAccount()) {
@@ -611,7 +664,7 @@ async function ackMikrotikOps({ opIds = [], voucherCodes = [], payPassCodes = []
 
   if (!hasServiceAccount()) return;
 
-  await Promise.allSettled([
+  const results = await Promise.allSettled([
     ...opIds.map((opId) => deleteDoc(`/mikrotik_queue/${encodeURIComponent(opId)}`)),
     ...voucherCodes.map((code) =>
       setDoc(`/vouchers/${encodeURIComponent(code)}`, { mikrotik_synced: true, synced_at: nowIso })
@@ -619,7 +672,39 @@ async function ackMikrotikOps({ opIds = [], voucherCodes = [], payPassCodes = []
     ...payPassCodes.map((code) =>
       setDoc(`/payment_pass_pool/${encodeURIComponent(code)}`, { mikrotik_synced: true, synced_at: nowIso })
     ),
+    ...activePayCodes.map(async (entry) => {
+      const code = typeof entry === 'string' ? entry : entry?.code;
+      const uptimeSec = typeof entry === 'object' && entry !== null ? Math.max(0, Number(entry.uptimeSec || 0)) : 0;
+      if (!code) return;
+      const p = await getDoc(`/payment_pass_pool/${encodeURIComponent(code)}`);
+      if (p && !p.active_confirmed_at) {
+        const firstConnMs = Date.now() - (uptimeSec * 1000);
+        const firstConnIso = new Date(firstConnMs).toISOString();
+        const ttlMs = Number(p.ttl_ms || TRIAL_DEFAULT_DURATION_MINUTES * 60 * 1000);
+        const capMs = p.expires_at ? Date.parse(p.expires_at) : Infinity;
+        const effectiveExpMs = Math.min(firstConnMs + ttlMs, Number.isFinite(capMs) ? capMs : Infinity);
+        const effectiveExpIso = new Date(effectiveExpMs).toISOString();
+        await setDoc(`/payment_pass_pool/${encodeURIComponent(code)}`, {
+          active_confirmed_at: firstConnIso,
+          effective_expires_at: effectiveExpIso,
+        }, { merge: true });
+        if (p.mac_address) {
+          const trialPath = `/wa_trials/${encodeURIComponent(p.mac_address)}`;
+          const trial = await getDoc(trialPath).catch(() => null);
+          if (trial && trial.temp_code === code && !trial.login_confirmed_at) {
+            await setDoc(trialPath, {
+              login_confirmed_at: firstConnIso,
+              temp_expires_at: effectiveExpIso,
+            }, { merge: true });
+          }
+        }
+      }
+    }),
   ]);
+  const failed = results.filter((r) => r.status === 'rejected');
+  if (failed.length > 0) {
+    throw new Error(`Fallo persistiendo ${failed.length} confirmación(es) ACK en Firestore`);
+  }
 }
 
 async function enqueuePlanPoolRefill(plan, countNeeded) {
@@ -724,16 +809,184 @@ async function ensurePoolsStocked({ force = false, db = null } = {}) {
  * Claims a pre-provisioned WSP- voucher from Firestore bot_pool (0s router latency when synced).
  * Falls back to queueing a fresh WSP- voucher immediately if pool temporarily empty.
  */
+async function findClaimedVoucherForPayment({ reference = null, transactionId = null } = {}) {
+  if (!hasServiceAccount()) return null;
+  if (transactionId) {
+    const byTx = await runQuery({
+      from: [{ collectionId: 'vouchers' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'payment_id' },
+          op: 'EQUAL',
+          value: { stringValue: String(transactionId) },
+        },
+      },
+      limit: 1,
+    });
+    if (byTx.length) return { code: byTx[0].code, instantReady: Boolean(byTx[0].mikrotik_synced), voucher: byTx[0] };
+  }
+  if (reference) {
+    const byRef = await runQuery({
+      from: [{ collectionId: 'vouchers' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'payment_ref' },
+          op: 'EQUAL',
+          value: { stringValue: String(reference) },
+        },
+      },
+      limit: 1,
+    });
+    if (byRef.length) return { code: byRef[0].code, instantReady: Boolean(byRef[0].mikrotik_synced), voucher: byRef[0] };
+  }
+  return null;
+}
+
+async function ensurePostClaimSideEffects({
+  voucher,
+  plan,
+  senderPhone,
+  paymentId,
+  paymentMethod = 'whatsapp_bot',
+} = {}) {
+  if (!hasServiceAccount() || !voucher?.code) return;
+  const nowIso = new Date().toISOString();
+  const todayBogota = getBogotaDateStr();
+  const profileName = resolveEffectiveProfileName(plan);
+
+  await createDoc('sales', {
+    voucher_id: voucher.code,
+    voucher_code: voucher.code,
+    plan_id: String(plan.id),
+    plan_name: String(plan.name),
+    amount: Number(plan.price || 0),
+    payment_method: paymentMethod,
+    customer_phone: String(senderPhone || ''),
+    date: todayBogota,
+    notes: `Venta automática (${senderPhone || ''})`,
+    created_at: nowIso,
+  }, paymentId ? `SALE_${String(paymentId).replace(/[^A-Za-z0-9_-]/g, '_')}` : null).catch((e) => {
+    if (e.code !== 'PRECONDITION_FAILED') throw e;
+  });
+
+  if (!voucher.mikrotik_synced) {
+    await enqueueMikrotikOp({
+      op_id: `CREATE_WSP_${voucher.code}`,
+      action: 'create_user',
+      code: voucher.code,
+      profile_name: profileName,
+      speed_limit: String(plan.speed_limit || '2M/3M'),
+      duration: String(plan.duration || '1h'),
+      shared_users: 1,
+      comment: `WSP-SOLD ${senderPhone || ''}`,
+      pool_type: 'bot_pool',
+      plan_id: String(plan.id),
+      plan_name: String(plan.name),
+      created_at: nowIso,
+    }).catch((e) => {
+      if (e.code !== 'PRECONDITION_FAILED') throw e;
+    });
+  }
+}
+
 async function claimBotPoolVoucherSSOT({
   plan,
   senderPhone,
   paymentId = null,
+  paymentRef = null,
   paymentMethod = 'whatsapp_bot',
   db = null,
+  deliveryFence = null,
 } = {}) {
   const nowIso = new Date().toISOString();
   const todayBogota = getBogotaDateStr();
   const profileName = resolveEffectiveProfileName(plan);
+  const safeTxId = paymentId ? String(paymentId).replace(/[^A-Za-z0-9_-]/g, '_') : null;
+  const deterministicSaleId = safeTxId
+    ? `SALE_${safeTxId}`
+    : `SALE_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+  async function executeAtomicClaimCommit({
+    code,
+    voucherFields,
+    voucherPrecondition,
+    saleFields,
+    queueOp = null,
+  }) {
+    const writes = [];
+    const hasFence = Boolean(deliveryFence && deliveryFence.deliveryPath && deliveryFence.updateTime);
+    if (hasFence) {
+      writes.push({
+        update: {
+          name: getDocumentResourceName(deliveryFence.deliveryPath),
+          fields: toFirestoreFields({
+            claim_stage: 'CLAIMED',
+            claim_fence: String(deliveryFence.expectedWorkerId || ''),
+            claimed_voucher_code: code,
+          }),
+        },
+        updateMask: { fieldPaths: ['claim_stage', 'claim_fence', 'claimed_voucher_code'] },
+        currentDocument: { updateTime: deliveryFence.updateTime },
+      });
+    }
+
+    const voucherWrite = {
+      update: {
+        name: getDocumentResourceName(`vouchers/${encodeURIComponent(code)}`),
+        fields: toFirestoreFields(voucherFields),
+      },
+      currentDocument: voucherPrecondition,
+    };
+    if (voucherPrecondition.updateTime) {
+      voucherWrite.updateMask = { fieldPaths: Object.keys(voucherFields) };
+    }
+    writes.push(voucherWrite);
+
+    writes.push({
+      update: {
+        name: getDocumentResourceName(`sales/${encodeURIComponent(deterministicSaleId)}`),
+        fields: toFirestoreFields(saleFields),
+      },
+    });
+
+    if (queueOp) {
+      writes.push({
+        update: {
+          name: getDocumentResourceName(`mikrotik_queue/${encodeURIComponent(queueOp.op_id)}`),
+          fields: toFirestoreFields(queueOp),
+        },
+      });
+    }
+
+    const res = await commitWrites(writes);
+    if (!res.ok) {
+      if (res.status === 409 || res.status === 400 || res.status === 412) {
+        if (hasFence) {
+          const curDelivery = await getDoc(deliveryFence.deliveryPath).catch(() => null);
+          const fenceStillValid = Boolean(
+            curDelivery
+            && curDelivery.lease_owner === deliveryFence.expectedWorkerId
+            && curDelivery.status !== 'APPROVED'
+            && curDelivery._updateTime === deliveryFence.updateTime
+          );
+          if (!fenceStillValid) {
+            const fenceErr = new Error('DELIVERY_FENCE_LOST');
+            fenceErr.code = 'PRECONDITION_FAILED';
+            throw fenceErr;
+          }
+        }
+        const conflictErr = new Error('Firestore commit precondition failed');
+        conflictErr.code = 'PRECONDITION_FAILED';
+        conflictErr.isCandidateConflict = true;
+        throw conflictErr;
+      }
+      throw new Error(`Firestore commit error (${res.status}): ${JSON.stringify(res.data)}`);
+    }
+
+    const writeResults = Array.isArray(res.data?.writeResults) ? res.data.writeResults : [];
+    const deliveryUpdateTime = hasFence ? (writeResults[0]?.updateTime || null) : null;
+    return { deliveryUpdateTime };
+  }
 
   if (hasServiceAccount()) {
     try {
@@ -754,38 +1007,32 @@ async function claimBotPoolVoucherSSOT({
         .sort((a, b) => Number(Boolean(b.mikrotik_synced)) - Number(Boolean(a.mikrotik_synced)));
 
       for (const candidate of candidates) {
-        try {
-          const claimed = await setDoc(
-            `/vouchers/${encodeURIComponent(candidate.code)}`,
-            {
-              status: 'sold',
-              is_sold: true,
-              sold_at: nowIso,
-              payment_method: paymentMethod,
-              customer_phone: String(senderPhone || ''),
-              payment_id: paymentId ? String(paymentId) : null,
-            },
-            { merge: true, updateTime: candidate._updateTime }
-          );
-
-          await createDoc('sales', {
-            voucher_id: claimed.code,
-            voucher_code: claimed.code,
-            plan_id: String(plan.id),
-            plan_name: String(plan.name),
-            amount: Number(plan.price || 0),
-            payment_method: paymentMethod,
-            customer_phone: String(senderPhone || ''),
-            date: todayBogota,
-            notes: `Venta automática Bot WhatsApp (${senderPhone || ''})`,
-            created_at: nowIso,
-          });
-
-          if (!candidate.mikrotik_synced) {
-            await enqueueMikrotikOp({
-              op_id: `CREATE_WSP_${claimed.code}`,
+        const voucherPatch = {
+          status: 'sold',
+          is_sold: true,
+          sold_at: nowIso,
+          payment_method: paymentMethod,
+          customer_phone: String(senderPhone || ''),
+          payment_id: paymentId ? String(paymentId) : null,
+          payment_ref: paymentRef ? String(paymentRef) : null,
+        };
+        const saleFields = {
+          voucher_id: candidate.code,
+          voucher_code: candidate.code,
+          plan_id: String(plan.id),
+          plan_name: String(plan.name),
+          amount: Number(plan.price || 0),
+          payment_method: paymentMethod,
+          customer_phone: String(senderPhone || ''),
+          date: todayBogota,
+          notes: `Venta automática Bot WhatsApp (${senderPhone || ''})`,
+          created_at: nowIso,
+        };
+        const queueOp = !candidate.mikrotik_synced
+          ? {
+              op_id: `CREATE_WSP_${candidate.code}`,
               action: 'create_user',
-              code: claimed.code,
+              code: candidate.code,
               profile_name: profileName,
               speed_limit: String(plan.speed_limit || '2M/3M'),
               duration: String(plan.duration),
@@ -794,27 +1041,38 @@ async function claimBotPoolVoucherSSOT({
               pool_type: 'bot_pool',
               plan_id: String(plan.id),
               plan_name: String(plan.name),
+              status: 'pending',
+              attempts: 0,
               created_at: nowIso,
-            });
-          }
+            }
+          : null;
 
-          // Asynchronously replenish back to target
+        try {
+          const { deliveryUpdateTime } = await executeAtomicClaimCommit({
+            code: candidate.code,
+            voucherFields: voucherPatch,
+            voucherPrecondition: { updateTime: candidate._updateTime },
+            saleFields,
+            queueOp,
+          });
+
           enqueuePlanPoolRefill(plan, 1).catch(() => {});
 
           return {
-            code: claimed.code,
+            code: candidate.code,
             instantReady: Boolean(candidate.mikrotik_synced),
-            voucher: claimed,
+            voucher: { ...candidate, ...voucherPatch },
+            deliveryUpdateTime,
           };
         } catch (err) {
-          if (err.code === 'PRECONDITION_FAILED') continue;
+          if (err.code === 'PRECONDITION_FAILED' && err.isCandidateConflict) continue;
           throw err;
         }
       }
 
-      // Pool empty: create on demand and trigger pool backfill
+      // Pool empty: create on demand atomically and trigger pool backfill
       const code = generateRandomCode('WSP-', 5);
-      const created = await createDoc('vouchers', {
+      const createdFields = {
         code,
         plan_id: String(plan.id),
         plan_name: String(plan.name),
@@ -831,11 +1089,23 @@ async function claimBotPoolVoucherSSOT({
         payment_method: paymentMethod,
         customer_phone: String(senderPhone || ''),
         payment_id: paymentId ? String(paymentId) : null,
+        payment_ref: paymentRef ? String(paymentRef) : null,
         mikrotik_synced: false,
         created_at: nowIso,
-      }, code);
-
-      await enqueueMikrotikOp({
+      };
+      const saleFields = {
+        voucher_id: code,
+        voucher_code: code,
+        plan_id: String(plan.id),
+        plan_name: String(plan.name),
+        amount: Number(plan.price || 0),
+        payment_method: paymentMethod,
+        customer_phone: String(senderPhone || ''),
+        date: todayBogota,
+        notes: `Venta automática Bot WhatsApp (${senderPhone || ''})`,
+        created_at: nowIso,
+      };
+      const queueOp = {
         op_id: `CREATE_WSP_${code}`,
         action: 'create_user',
         code,
@@ -847,26 +1117,26 @@ async function claimBotPoolVoucherSSOT({
         pool_type: 'bot_pool',
         plan_id: String(plan.id),
         plan_name: String(plan.name),
+        status: 'pending',
+        attempts: 0,
         created_at: nowIso,
-      });
+      };
 
-      await createDoc('sales', {
-        voucher_id: code,
-        voucher_code: code,
-        plan_id: String(plan.id),
-        plan_name: String(plan.name),
-        amount: Number(plan.price || 0),
-        payment_method: paymentMethod,
-        customer_phone: String(senderPhone || ''),
-        date: todayBogota,
-        notes: `Venta automática Bot WhatsApp (${senderPhone || ''})`,
-        created_at: nowIso,
+      const { deliveryUpdateTime } = await executeAtomicClaimCommit({
+        code,
+        voucherFields: createdFields,
+        voucherPrecondition: { exists: false },
+        saleFields,
+        queueOp,
       });
 
       enqueuePlanPoolRefill(plan, BOT_POOL_TARGET_PER_PLAN).catch(() => {});
 
-      return { code, instantReady: false, voucher: created };
+      return { code, instantReady: false, voucher: createdFields, deliveryUpdateTime };
     } catch (err) {
+      if (err.code === 'PRECONDITION_FAILED' || err.message === 'DELIVERY_FENCE_LOST') {
+        throw err;
+      }
       console.error('[FirestoreStore] claimBotPoolVoucherSSOT err:', err.message);
     }
   }
@@ -1019,6 +1289,14 @@ async function activateVoucherSSOT({ code, mac = null, db = null } = {}) {
             expire_reason: 'medianoche_estricta',
           }).catch(() => {});
           return { ok: false, status: 400, error: 'Esta ficha ya ha expirado.' };
+        }
+
+        const boundMac = v.mac_address ? normalizeMac(v.mac_address) : '';
+        if (boundMac && cleanMac && boundMac !== cleanMac) {
+          return { ok: false, status: 403, error: 'Esta ficha ya está vinculada a otro dispositivo.' };
+        }
+        if (!boundMac && cleanMac) {
+          await setDoc(`/vouchers/${encodeURIComponent(cleanCode)}`, { mac_address: cleanMac }).catch(() => {});
         }
 
         // Valid active session -> ensure user exists on MikroTik if never ACKed, and allow re-login
@@ -1334,7 +1612,16 @@ async function expireStaleVouchersSSOT(db = null, { skipFirestore = false } = {}
 
 async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference = null } = {}) {
   const cleanMac = normalizeMac(mac);
-  const unused = { attempts: 0, remaining: PAYMENT_ACCESS_ATTEMPTS, blocked: false, inProgress: false };
+  const settings = await getSettingsLive({ db }).catch(() => ({}));
+  const policy = getTrialPolicy(settings);
+  const unused = {
+    attempts: 0,
+    remaining: policy.maxAttempts,
+    maxAttempts: policy.maxAttempts,
+    durationMinutes: policy.durationMinutes,
+    blocked: false,
+    inProgress: false,
+  };
   if (!cleanMac) return unused;
   const now = new Date();
   const today = getBogotaDateStr(now);
@@ -1344,22 +1631,29 @@ async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference 
       const doc = await getDoc('/wa_trials/' + encodeURIComponent(cleanMac));
       if (doc?.last_date !== today) return unused;
       const attempts = Number(doc.attempts || 0);
-      const blocked = attempts >= PAYMENT_ACCESS_ATTEMPTS;
+      const blocked = attempts >= policy.maxAttempts;
       let inProgress = false;
       let checkoutReady = false;
-      if (blocked && CHECKOUT_CODE.test(doc.temp_code || '') && Date.parse(doc.temp_expires_at) > now.getTime()) {
+      const hasEffectiveExpiry = Boolean(doc.temp_expires_at && Date.parse(doc.temp_expires_at) > now.getTime());
+      const hasPendingWindow = Boolean(!doc.temp_expires_at && doc.pending_deadline_at && Date.parse(doc.pending_deadline_at) > now.getTime());
+      if (attempts > 0 && CHECKOUT_CODE.test(doc.temp_code || '') && (hasEffectiveExpiry || hasPendingWindow)) {
         const pass = await getDoc('/payment_pass_pool/' + doc.temp_code);
         inProgress = !pass?.ended_at;
         checkoutReady = Boolean(inProgress && reference && doc.payment_reference === reference &&
           pass?.mikrotik_synced && pass.payment_reference === reference && pass.mac_address === cleanMac);
       }
+      const expiresAt = hasEffectiveExpiry ? doc.temp_expires_at : null;
+      const remainingSeconds = expiresAt ? Math.max(0, Math.floor((Date.parse(expiresAt) - now.getTime()) / 1000)) : null;
       return {
         attempts,
-        remaining: Math.max(0, PAYMENT_ACCESS_ATTEMPTS - attempts),
+        remaining: Math.max(0, policy.maxAttempts - attempts),
+        maxAttempts: policy.maxAttempts,
+        durationMinutes: policy.durationMinutes,
         blocked,
         inProgress,
         checkoutReady,
-        ...(inProgress ? { expiresAt: doc.temp_expires_at } : {}),
+        loginConfirmed: Boolean(doc.login_confirmed_at),
+        ...(inProgress && expiresAt ? { expiresAt, remainingSeconds } : {}),
       };
     } catch (err) {
       if (strict) throw err;
@@ -1372,8 +1666,10 @@ async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference 
   const attempts = Number(row.attempts || 0);
   return {
     attempts,
-    remaining: Math.max(0, PAYMENT_ACCESS_ATTEMPTS - attempts),
-    blocked: attempts >= PAYMENT_ACCESS_ATTEMPTS,
+    remaining: Math.max(0, policy.maxAttempts - attempts),
+    maxAttempts: policy.maxAttempts,
+    durationMinutes: policy.durationMinutes,
+    blocked: attempts >= policy.maxAttempts,
     inProgress: false,
   };
 }
@@ -1415,6 +1711,7 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
     return { allowed: false, status: 503, error: 'El acceso temporal de pago no está disponible.' };
   }
 
+  const policy = getTrialPolicy(settings);
   const now = new Date();
   const today = getBogotaDateStr(now);
   const trialPath = '/wa_trials/' + encodeURIComponent(mac);
@@ -1425,7 +1722,9 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
   if (!sameDay && trial?.payment_reference === reference) {
     return { allowed: false, status: 410, reason: 'CHECKOUT_LINK_EXPIRED', error: 'El enlace corresponde al día anterior. Elige un plan para usar tu intento de hoy.' };
   }
-  const hasActivePass = attempts > 0 && Date.parse(trial.temp_expires_at) > now.getTime() &&
+  const hasEffectivePass = Boolean(trial?.temp_expires_at && Date.parse(trial.temp_expires_at) > now.getTime());
+  const hasPendingPass = Boolean(!trial?.temp_expires_at && trial?.pending_deadline_at && Date.parse(trial.pending_deadline_at) > now.getTime());
+  const hasActivePass = attempts > 0 && (hasEffectivePass || hasPendingPass) &&
     CHECKOUT_CODE.test(trial.temp_code || '');
   let pass = hasActivePass ? await getDoc('/payment_pass_pool/' + trial.temp_code) : null;
 
@@ -1434,24 +1733,31 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
       return { allowed: false, status: 409, reason: 'PAYMENT_IN_PROGRESS', error: 'Ya hay un pago en curso para este equipo. Usa «Consultar mi pago».' };
     }
   } else {
-    if (attempts >= PAYMENT_ACCESS_ATTEMPTS) {
-      return { allowed: false, status: 403, reason: 'PAY_AT_KIOSK', error: 'Tu intento de hoy terminó. Compra tu ficha en una de las casetas disponibles.' };
+    if (attempts >= policy.maxAttempts) {
+      return { allowed: false, status: 403, reason: 'PAY_AT_KIOSK', error: 'Tus intentos de hoy terminaron. Compra tu ficha en una de las casetas disponibles.' };
     }
     if (Number.isFinite(linkDeadline) && linkDeadline <= now.getTime()) {
       return { allowed: false, status: 410, reason: 'CHECKOUT_LINK_EXPIRED', error: 'El enlace venció antes de iniciar el pago. Vuelve a elegir tu plan.' };
     }
 
+    const pendingDeadline = new Date(Math.min(
+      now.getTime() + policy.ttlMs + 120_000,
+      getBogotaMidnightMs(now) + 1,
+      Number.isFinite(linkDeadline) ? linkDeadline : Infinity
+    )).toISOString();
+
     trial = await setDoc(trialPath, {
       attempts: attempts + 1,
-      blocked: true,
+      blocked: (attempts + 1) >= policy.maxAttempts,
       unblocked: false,
       last_date: today,
       last_attempt_at: now.toISOString(),
       payment_reference: reference,
       temp_code: generateRandomCode('P', 10),
-      temp_expires_at: new Date(Math.min(
-        now.getTime() + CHECKOUT_TTL_MS, getBogotaMidnightMs(now) + 1, Number.isFinite(linkDeadline) ? linkDeadline : Infinity
-      )).toISOString(),
+      temp_ttl_ms: policy.ttlMs,
+      login_confirmed_at: null,
+      temp_expires_at: null,
+      pending_deadline_at: pendingDeadline,
     }, trial?._updateTime ? { updateTime: trial._updateTime } : { exists: false });
     pass = null;
   }
@@ -1483,11 +1789,78 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
       action: 'prepare_checkout_user',
       code,
       mac,
-      expires_at: trial.temp_expires_at,
+      expires_at: trial.temp_expires_at || trial.pending_deadline_at,
     });
   }
 
-  return { allowed: true, tempCode: code, ready: Boolean(pass.mikrotik_synced), expiresAt: trial.temp_expires_at };
+  return {
+    allowed: true,
+    tempCode: code,
+    ready: Boolean(pass.mikrotik_synced),
+    expiresAt: trial.temp_expires_at || null,
+    loginConfirmed: Boolean(trial.login_confirmed_at),
+  };
+}
+
+/**
+ * Inicia el contador efectivo de cortesía únicamente cuando:
+ * 1) El pase existe, pertenece a la MAC solicitante y no ha sido cerrado.
+ * 2) El MikroTik confirmó el aprovisionamiento del pase (mikrotik_synced === true).
+ * 3) La reserva temporal no ha vencido (pending_deadline_at > ahora).
+ * Idempotente y con precondición de escritura en Firestore.
+ */
+async function confirmTrialLoginSSOT({ mac, reference = null, db = null } = {}) {
+  const cleanMac = normalizeMac(mac);
+  if (!cleanMac || !hasServiceAccount()) return { ok: false, status: 400 };
+  const trialPath = '/wa_trials/' + encodeURIComponent(cleanMac);
+  const trial = await getDoc(trialPath);
+  if (!trial || !CHECKOUT_CODE.test(trial.temp_code || '')) return { ok: false, status: 404 };
+  if (reference && trial.payment_reference && trial.payment_reference !== reference) return { ok: false, status: 409 };
+
+  const pass = await getDoc('/payment_pass_pool/' + trial.temp_code);
+  if (!pass || pass.mac_address !== cleanMac || pass.ended_at) {
+    return { ok: false, status: 409, error: 'El pase no pertenece a este dispositivo o ya finalizó.' };
+  }
+  if (!pass.mikrotik_synced) {
+    return { ok: false, status: 409, pending: true, error: 'El MikroTik aún no confirma el aprovisionamiento del pase.' };
+  }
+  if (!pass.active_confirmed_at) {
+    return { ok: false, status: 409, pending: true, error: 'Esperando confirmación de primera conexión desde el MikroTik.' };
+  }
+
+  if (trial.login_confirmed_at && trial.temp_expires_at) {
+    return {
+      ok: true,
+      alreadyConfirmed: true,
+      expiresAt: trial.temp_expires_at,
+      remainingSeconds: Math.max(0, Math.floor((Date.parse(trial.temp_expires_at) - Date.now()) / 1000)),
+    };
+  }
+
+  const now = new Date();
+  const pendingDeadline = Date.parse(trial.pending_deadline_at);
+  if (Number.isFinite(pendingDeadline) && pendingDeadline <= now.getTime()) {
+    return { ok: false, status: 410, error: 'La reserva temporal expiró antes de confirmar acceso.' };
+  }
+
+  const settings = await getSettingsLive({ db }).catch(() => ({}));
+  const policy = getTrialPolicy(settings);
+  const ttlMs = Number(trial.temp_ttl_ms) > 0 ? Number(trial.temp_ttl_ms) : policy.ttlMs;
+  const routerActiveMs = Date.parse(pass.active_confirmed_at);
+  const maxAllowedMs = Number.isFinite(pendingDeadline) ? pendingDeadline : (routerActiveMs + ttlMs);
+  const expiresAt = new Date(Math.min(routerActiveMs + ttlMs, maxAllowedMs, getBogotaMidnightMs(now) + 1)).toISOString();
+
+  await setDoc(trialPath, {
+    login_confirmed_at: now.toISOString(),
+    temp_expires_at: expiresAt,
+  }, trial._updateTime ? { updateTime: trial._updateTime } : undefined);
+
+  return {
+    ok: true,
+    alreadyConfirmed: false,
+    expiresAt,
+    remainingSeconds: Math.max(0, Math.floor((Date.parse(expiresAt) - now.getTime()) / 1000)),
+  };
 }
 
 // -------------------- WhatsApp Payments, Strikes & Complaints SSOT --------------------
@@ -1692,12 +2065,16 @@ module.exports = {
   getPendingMikrotikOps,
   ackMikrotikOps,
   ensurePoolsStocked,
+  findClaimedVoucherForPayment,
+  ensurePostClaimSideEffects,
   claimBotPoolVoucherSSOT,
   getVoucherSSOT,
   activateVoucherSSOT,
   expireStaleVouchersSSOT,
   getWaTrialStatusSSOT,
   requestTempPaymentPassSSOT,
+  confirmTrialLoginSSOT,
+  getTrialPolicy,
   endPaymentPassSSOT,
   hasDuplicateTransactionRefSSOT,
   recordWhatsappPaymentSSOT,
