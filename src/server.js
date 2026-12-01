@@ -209,8 +209,14 @@ app.use((err, req, res, _next) => {
 // ── Arrancar servidor ─────────────────────────────────────────
 function start() {
   try {
-    getDb();
+    const db = getDb();
     console.log('[DB] ✅ Base de datos lista');
+    const { rebuildSqliteCacheFromFirestore } = require('./services/firestore-store');
+    rebuildSqliteCacheFromFirestore(db).then((res) => {
+      if (res?.rebuilt) {
+        console.log('[DB] 🔄 Caché SQLite reconstruido desde Firestore:', JSON.stringify(res.restored));
+      }
+    }).catch(() => {});
   } catch (err) {
     console.error('[DB] ❌ Error al inicializar:', err.message);
     process.exit(1);

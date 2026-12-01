@@ -9,18 +9,40 @@ const jwt        = require('jsonwebtoken');
 const config     = require('../config');
 const { getDb }  = require('../database');
 const { authRequired } = require('../middleware/auth');
+const { hasServiceAccount } = require('../services/firestore-client');
+const { getDoc, setDoc } = require('../services/firestore-store');
 
 const router = Router();
 
 // POST /api/auth/login
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) {
     return res.status(400).json({ error: 'Usuario y contraseña requeridos' });
   }
 
   const db = getDb();
-  const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(String(username).trim());
+  const cleanUser = String(username).trim();
+  let admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(cleanUser);
+
+  if (!admin && hasServiceAccount()) {
+    try {
+      const remoteAdmin = await getDoc(`/admins/${encodeURIComponent(cleanUser)}`);
+      if (remoteAdmin && remoteAdmin.password) {
+        db.prepare(`
+          INSERT OR IGNORE INTO admins (username, password, full_name, role, is_active)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(
+          cleanUser,
+          remoteAdmin.password,
+          remoteAdmin.full_name || cleanUser,
+          remoteAdmin.role || 'admin',
+          remoteAdmin.is_active ? 1 : 0
+        );
+        admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(cleanUser);
+      }
+    } catch (_) {}
+  }
 
   if (!admin || !bcrypt.compareSync(String(password), admin.password)) {
     return res.status(401).json({ error: 'Credenciales inválidas' });
@@ -55,7 +77,7 @@ router.get('/me', authRequired, (req, res) => {
 });
 
 // POST /api/auth/change-password
-router.post('/change-password', authRequired, (req, res) => {
+router.post('/change-password', authRequired, async (req, res) => {
   if (req.admin.authType === 'firebase' || !req.admin.id) {
     return res.status(400).json({
       error: 'Las cuentas autenticadas con Firebase deben cambiar su contraseña desde Firebase Auth.',
@@ -80,6 +102,17 @@ router.post('/change-password', authRequired, (req, res) => {
 
   const hash = bcrypt.hashSync(String(newPassword), 10);
   db.prepare('UPDATE admins SET password = ? WHERE id = ?').run(hash, req.admin.id);
+
+  if (hasServiceAccount()) {
+    await setDoc(`/admins/${encodeURIComponent(admin.username)}`, {
+      username: admin.username,
+      password: hash,
+      full_name: admin.full_name || admin.username,
+      role: admin.role || 'admin',
+      is_active: admin.is_active ? 1 : 0,
+      updated_at: new Date().toISOString(),
+    }, { merge: true }).catch(() => {});
+  }
 
   res.json({ message: 'Contraseña actualizada exitosamente' });
 });

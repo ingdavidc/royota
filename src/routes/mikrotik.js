@@ -37,6 +37,8 @@ const {
   getDoc,
   createDoc,
   setDoc,
+  deleteDoc,
+  listCollection,
 } = require('../services/firestore-store');
 
 const router = Router();
@@ -284,7 +286,20 @@ router.post('/payment-access/arm', authRequired, superadminRequired, (_req, res)
 // ── IP BINDINGS (Dispositivos Exentos: Smart TVs, Cámaras, etc.) ──
 router.get('/bindings', authRequired, async (req, res) => {
   try {
-    const local = getDb().prepare('SELECT * FROM ip_bindings ORDER BY created_at DESC').all();
+    const db = getDb();
+    let local = db.prepare('SELECT * FROM ip_bindings ORDER BY created_at DESC').all();
+    if (local.length === 0 && hasServiceAccount()) {
+      const remote = await listCollection('ip_bindings', 200).catch(() => []);
+      const ins = db.prepare(`
+        INSERT OR IGNORE INTO ip_bindings (mac_address, comment, type, address, server, is_active, mikrotik_synced, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const b of remote) {
+        if (!b.mac_address) continue;
+        ins.run(b.mac_address, b.comment || '', b.type || 'bypassed', b.address || '', b.server || 'all', b.is_active ? 1 : 0, b.mikrotik_synced ? 1 : 0, b.created_at || new Date().toISOString());
+      }
+      local = db.prepare('SELECT * FROM ip_bindings ORDER BY created_at DESC').all();
+    }
     res.json(local);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -328,6 +343,20 @@ router.post('/bindings', authRequired, async (req, res) => {
       } catch (_) {}
     }
 
+    if (hasServiceAccount()) {
+      const syncedRow = db.prepare('SELECT mikrotik_synced FROM ip_bindings WHERE mac_address = ?').get(cleanMac);
+      await setDoc(`/ip_bindings/${encodeURIComponent(cleanMac)}`, {
+        mac_address: cleanMac,
+        comment: cleanComment,
+        type: cleanType,
+        address: cleanAddress,
+        server: 'all',
+        is_active: 1,
+        mikrotik_synced: Boolean(syncedRow?.mikrotik_synced),
+        created_at: new Date().toISOString(),
+      }, { merge: true }).catch(() => {});
+    }
+
     res.json({ ok: true, mac: cleanMac, comment: cleanComment, type: cleanType, address: cleanAddress });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -343,6 +372,15 @@ router.delete('/bindings/:mac', authRequired, async (req, res) => {
   try {
     db.prepare('DELETE FROM ip_bindings WHERE mac_address = ? COLLATE NOCASE').run(cleanMac);
     db.prepare('INSERT INTO pending_removals (mac_address) VALUES (?)').run(cleanMac);
+    if (hasServiceAccount()) {
+      await Promise.allSettled([
+        deleteDoc(`/ip_bindings/${encodeURIComponent(cleanMac)}`),
+        setDoc(`/pending_removals/${encodeURIComponent(cleanMac)}`, {
+          mac_address: cleanMac,
+          created_at: new Date().toISOString(),
+        }, { merge: true }),
+      ]);
+    }
     if (!config.mikrotik.cloudSyncOnly) {
       try { await mikrotik.removeIpBinding(cleanMac); } catch (_) {}
     }
@@ -747,16 +785,28 @@ router.get('/sync/ack', async (req, res) => {
       const ids = bRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.binding_ids, n));
       if (ids.length) {
         const ph = ids.map(() => '?').join(',');
+        const macRows = db.prepare(`SELECT mac_address FROM ip_bindings WHERE id IN (${ph})`).all(...ids);
         db.prepare(`UPDATE ip_bindings SET mikrotik_synced = 1 WHERE id IN (${ph})`).run(...ids);
         ids.forEach((id) => _inFlightSync.bindings.delete(id));
+        if (hasServiceAccount()) {
+          await Promise.allSettled(macRows.map((r) =>
+            setDoc(`/ip_bindings/${encodeURIComponent(r.mac_address)}`, { mikrotik_synced: true }, { merge: true })
+          ));
+        }
       }
     }
     if (REGEX_NUM_LIST.test(rRaw)) {
       const ids = rRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.removal_ids, n));
       if (ids.length) {
         const ph = ids.map(() => '?').join(',');
+        const remRows = db.prepare(`SELECT mac_address FROM pending_removals WHERE id IN (${ph})`).all(...ids);
         db.prepare(`DELETE FROM pending_removals WHERE id IN (${ph})`).run(...ids);
         ids.forEach((id) => _inFlightSync.removals.delete(id));
+        if (hasServiceAccount()) {
+          await Promise.allSettled(remRows.map((r) =>
+            deleteDoc(`/pending_removals/${encodeURIComponent(r.mac_address)}`)
+          ));
+        }
       }
     }
 
@@ -1166,11 +1216,25 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
 });
 
 // GET /api/mikrotik/admin-audit-log — Historial de operaciones administrativas
-router.get('/admin-audit-log', authRequired, superadminRequired, (req, res) => {
+router.get('/admin-audit-log', authRequired, superadminRequired, async (req, res) => {
   const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
-  const rows = getDb().prepare(
+  const db = getDb();
+  let rows = db.prepare(
     'SELECT id, admin_user, action, target, details, created_at FROM admin_audit_log ORDER BY id DESC LIMIT ?'
   ).all(limit);
+  if (rows.length === 0 && hasServiceAccount()) {
+    const remote = await listCollection('admin_audit_log', limit).catch(() => []);
+    const ins = db.prepare(
+      'INSERT OR IGNORE INTO admin_audit_log (admin_user, action, target, details, created_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const a of remote) {
+      if (!a.action) continue;
+      ins.run(a.admin_user || 'admin', a.action, a.target || '', a.details || '', a.created_at || new Date().toISOString());
+    }
+    rows = db.prepare(
+      'SELECT id, admin_user, action, target, details, created_at FROM admin_audit_log ORDER BY id DESC LIMIT ?'
+    ).all(limit);
+  }
   res.json({ ok: true, items: rows });
 });
 

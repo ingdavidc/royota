@@ -28,6 +28,8 @@ const {
   ackMikrotikOps,
   setDoc,
   enqueueMikrotikOp,
+  persistManualBatchToFirestore,
+  persistManualSaleToFirestore,
 } = require('../services/firestore-store');
 const { hasServiceAccount } = require('../services/firestore-client');
 
@@ -68,6 +70,16 @@ router.post('/generate', authRequired, async (req, res) => {
       getDb().prepare(
         'UPDATE voucher_batches SET created_by = ? WHERE id = ?'
       ).run(req.admin.id, result.batchId);
+    }
+
+    if (hasServiceAccount()) {
+      await persistManualBatchToFirestore({
+        batchId: result.batchId,
+        plan: result.plan,
+        codes: result.codes,
+        createdBy: req.admin.username || req.admin.id,
+        note,
+      });
     }
 
     res.status(201).json({
@@ -252,7 +264,7 @@ router.get('/charsets', authRequired, (req, res) => {
 });
 
 // ── VENDER FICHA (registro de venta manual atómico) ───────────
-router.post('/sell', authRequired, (req, res) => {
+router.post('/sell', authRequired, async (req, res) => {
   const {
     voucher_id,
     payment_method = 'efectivo',
@@ -296,6 +308,16 @@ router.post('/sell', authRequired, (req, res) => {
   const sold = transaction();
   if (!sold) {
     return res.status(404).json({ error: 'Ficha no encontrada o no disponible' });
+  }
+
+  if (hasServiceAccount()) {
+    await persistManualSaleToFirestore({
+      voucher: sold,
+      amount: sold.price,
+      paymentMethod: payment_method,
+      sellerId,
+      notes,
+    });
   }
 
   res.json({ message: 'Venta registrada', code: sold.code, amount: sold.price });

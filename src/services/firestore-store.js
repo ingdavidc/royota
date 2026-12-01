@@ -586,6 +586,27 @@ async function enqueueMikrotikOp(opInput) {
   return op;
 }
 
+async function cleanupOldSyncBatches() {
+  if (!hasServiceAccount() || isFirestoreQuotaBackoffActive()) return 0;
+  try {
+    const docs = await listCollection('sync_batches', 20);
+    const nowMs = Date.now();
+    const toDelete = docs.filter((b) => {
+      if (b.acked_at) return true;
+      const expStr = String(b.expires_at || '');
+      if (!expStr) return false;
+      const expIso = (expStr.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(expStr)) ? expStr : `${expStr}Z`;
+      const expMs = Date.parse(expIso);
+      return Number.isFinite(expMs) && expMs < (nowMs - 24 * 60 * 60 * 1000);
+    }).slice(0, 10);
+    if (!toDelete.length) return 0;
+    await Promise.allSettled(toDelete.map((b) => deleteDoc(`/sync_batches/${encodeURIComponent(b._id || b.batch_id)}`)));
+    return toDelete.length;
+  } catch (_) {
+    return 0;
+  }
+}
+
 async function pullPendingQueueFromFirestore() {
   if (!hasServiceAccount() || isFirestoreQuotaBackoffActive()) return;
   const docs = await runQuery({
@@ -604,6 +625,7 @@ async function pullPendingQueueFromFirestore() {
     if (op) _queueState.ops.set(op.op_id, op);
   }
   _queueState.lastFirestorePullMs = Date.now();
+  cleanupOldSyncBatches().catch(() => {});
 }
 
 async function getPendingMikrotikOps({ forceFirestore = false, db = null } = {}) {
@@ -2029,6 +2051,222 @@ async function clearStrikesSSOT(phone, db = null) {
   }
 }
 
+async function persistManualBatchToFirestore({ batchId, plan, codes = [], createdBy = null, note = '' } = {}) {
+  if (!hasServiceAccount() || !batchId || !Array.isArray(codes) || codes.length === 0) return false;
+  const nowIso = new Date().toISOString();
+  const profileName = resolveEffectiveProfileName(plan);
+  const writes = [
+    {
+      update: {
+        name: getDocumentResourceName(`voucher_batches/${encodeURIComponent(String(batchId))}`),
+        fields: toFirestoreFields({
+          batch_id: String(batchId),
+          plan_id: String(plan.id),
+          plan_name: String(plan.name),
+          quantity: codes.length,
+          note: String(note || ''),
+          created_by: createdBy ? String(createdBy) : null,
+          created_at: nowIso,
+        }),
+      },
+    },
+    ...codes.map((code) => ({
+      update: {
+        name: getDocumentResourceName(`vouchers/${encodeURIComponent(String(code))}`),
+        fields: toFirestoreFields({
+          code: String(code),
+          password: String(code),
+          plan_id: String(plan.id),
+          plan_name: String(plan.name),
+          duration: String(plan.duration),
+          speed_limit: String(plan.speed_limit || '2M/3M'),
+          price: Number(plan.price || 0),
+          shared_users: Number(plan.shared_users || 1),
+          profile_name: profileName,
+          batch_id: String(batchId),
+          pool_type: 'manual_batch',
+          status: 'available',
+          is_sold: false,
+          mikrotik_synced: false,
+          created_at: nowIso,
+        }),
+      },
+      currentDocument: { exists: false },
+    })),
+  ];
+
+  for (let i = 0; i < writes.length; i += 450) {
+    const chunk = writes.slice(i, i + 450);
+    const res = await commitWrites(chunk);
+    if (!res.ok) {
+      throw new Error(`persistManualBatchToFirestore commit failed (${res.status})`);
+    }
+  }
+  return true;
+}
+
+async function persistManualSaleToFirestore({ voucher, amount, paymentMethod = 'cash', sellerId = null, notes = '' } = {}) {
+  if (!hasServiceAccount() || !voucher?.code) return false;
+  const nowIso = new Date().toISOString();
+  const todayBogota = getBogotaDateStr();
+  const saleId = `SALE_MANUAL_${voucher.code}`;
+  const writes = [
+    {
+      update: {
+        name: getDocumentResourceName(`vouchers/${encodeURIComponent(voucher.code)}`),
+        fields: toFirestoreFields({
+          status: 'sold',
+          is_sold: true,
+          sold_at: nowIso,
+          payment_method: String(paymentMethod || 'cash'),
+          sold_by: sellerId ? String(sellerId) : null,
+        }),
+      },
+      updateMask: { fieldPaths: ['status', 'is_sold', 'sold_at', 'payment_method', 'sold_by'] },
+    },
+    {
+      update: {
+        name: getDocumentResourceName(`sales/${encodeURIComponent(saleId)}`),
+        fields: toFirestoreFields({
+          voucher_id: voucher.code,
+          voucher_code: voucher.code,
+          plan_id: String(voucher.plan_id),
+          amount: Number(amount ?? voucher.price ?? 0),
+          payment_method: String(paymentMethod || 'cash'),
+          seller_id: sellerId ? String(sellerId) : null,
+          notes: String(notes || ''),
+          date: todayBogota,
+          created_at: nowIso,
+        }),
+      },
+    },
+  ];
+  const res = await commitWrites(writes);
+  if (!res.ok) {
+    throw new Error(`persistManualSaleToFirestore commit failed (${res.status})`);
+  }
+  return true;
+}
+
+async function rebuildSqliteCacheFromFirestore(db) {
+  if (!db || !hasServiceAccount() || isFirestoreQuotaBackoffActive()) return { rebuilt: false };
+  const voucherCount = db.prepare('SELECT COUNT(*) AS c FROM vouchers').get()?.c || 0;
+  const bindingCount = db.prepare('SELECT COUNT(*) AS c FROM ip_bindings').get()?.c || 0;
+  if (voucherCount > 0 && bindingCount > 0) {
+    return { rebuilt: false };
+  }
+
+  let restored = { admins: 0, batches: 0, vouchers: 0, sales: 0, bindings: 0, removals: 0, audits: 0 };
+  try {
+    if (voucherCount === 0) {
+      const [admins, batches, vouchers, sales] = await Promise.all([
+        listCollection('admins', 50).catch(() => []),
+        listCollection('voucher_batches', 200).catch(() => []),
+        listCollection('vouchers', 500).catch(() => []),
+        listCollection('sales', 500).catch(() => []),
+      ]);
+
+      const insAdmin = db.prepare(`
+        INSERT INTO admins (username, password, full_name, role, is_active)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(username) DO UPDATE SET
+          password = excluded.password,
+          full_name = excluded.full_name,
+          role = excluded.role,
+          is_active = excluded.is_active
+      `);
+      for (const a of admins) {
+        if (!a.username || !a.password) continue;
+        const r = insAdmin.run(a.username, a.password, a.full_name || a.username, a.role || 'admin', a.is_active ? 1 : 0);
+        if (r.changes > 0) restored.admins += 1;
+      }
+
+      const insBatch = db.prepare(`
+        INSERT OR IGNORE INTO voucher_batches (id, plan_id, quantity, prefix, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const b of batches) {
+        const numId = parseInt(b.batch_id || b._id, 10);
+        if (!Number.isInteger(numId)) continue;
+        const r = insBatch.run(numId, parseInt(b.plan_id, 10) || 1, Number(b.quantity || 1), b.prefix || '', b.note || '', b.created_at || new Date().toISOString());
+        if (r.changes > 0) restored.batches += 1;
+      }
+
+      const insVoucher = db.prepare(`
+        INSERT OR IGNORE INTO vouchers (code, plan_id, batch_id, status, sold_at, activated_at, expires_at, payment_method, mikrotik_synced, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const v of vouchers) {
+        if (!v.code) continue;
+        const batchNum = /^\d+$/.test(String(v.batch_id || '')) ? parseInt(v.batch_id, 10) : null;
+        const r = insVoucher.run(
+          v.code,
+          parseInt(v.plan_id, 10) || 1,
+          batchNum,
+          v.status || 'available',
+          v.sold_at || null,
+          v.activated_at || null,
+          v.expires_at || null,
+          v.payment_method || 'efectivo',
+          v.mikrotik_synced ? 1 : 0,
+          v.created_at || new Date().toISOString()
+        );
+        if (r.changes > 0) restored.vouchers += 1;
+      }
+
+      const insSale = db.prepare(`
+        INSERT OR IGNORE INTO sales (voucher_id, plan_id, amount, payment_method, notes, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      const findVid = db.prepare('SELECT id FROM vouchers WHERE code = ?');
+      const existingSale = db.prepare('SELECT id FROM sales WHERE voucher_id = ?');
+      for (const s of sales) {
+        const vRow = s.voucher_code ? findVid.get(s.voucher_code) : null;
+        if (!vRow) continue;
+        if (existingSale.get(vRow.id)) continue;
+        const r = insSale.run(vRow.id, parseInt(s.plan_id, 10) || 1, Number(s.amount || 0), s.payment_method || 'cash', s.notes || '', s.created_at || new Date().toISOString());
+        if (r.changes > 0) restored.sales += 1;
+      }
+    }
+
+    if (bindingCount === 0) {
+      const [bindings, removals, audits] = await Promise.all([
+        listCollection('ip_bindings', 200).catch(() => []),
+        listCollection('pending_removals', 100).catch(() => []),
+        listCollection('admin_audit_log', 200).catch(() => []),
+      ]);
+      const insBind = db.prepare(`
+        INSERT OR IGNORE INTO ip_bindings (mac_address, comment, type, address, server, is_active, mikrotik_synced, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const b of bindings) {
+        if (!b.mac_address) continue;
+        const r = insBind.run(b.mac_address, b.comment || '', b.type || 'bypassed', b.address || '', b.server || 'all', b.is_active ? 1 : 0, b.mikrotik_synced ? 1 : 0, b.created_at || new Date().toISOString());
+        if (r.changes > 0) restored.bindings += 1;
+      }
+      const insRem = db.prepare('INSERT OR IGNORE INTO pending_removals (mac_address, created_at) VALUES (?, ?)');
+      for (const rem of removals) {
+        if (!rem.mac_address) continue;
+        const r = insRem.run(rem.mac_address, rem.created_at || new Date().toISOString());
+        if (r.changes > 0) restored.removals += 1;
+      }
+      const insAudit = db.prepare(`
+        INSERT OR IGNORE INTO admin_audit_log (admin_user, action, target, details, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+      for (const a of audits) {
+        if (!a.action) continue;
+        const r = insAudit.run(a.admin_user || 'admin', a.action, a.target || '', a.details || '', a.created_at || new Date().toISOString());
+        if (r.changes > 0) restored.audits += 1;
+      }
+    }
+    return { rebuilt: true, restored };
+  } catch (err) {
+    console.warn('[FirestoreStore] rebuildSqliteCacheFromFirestore warn:', err.message);
+    return { rebuilt: false, error: err.message };
+  }
+}
+
 module.exports = {
   REGEX_CODE,
   REGEX_MAC,
@@ -2081,4 +2319,8 @@ module.exports = {
   getStrikesSSOT,
   recordStrikeSSOT,
   clearStrikesSSOT,
+  cleanupOldSyncBatches,
+  persistManualBatchToFirestore,
+  persistManualSaleToFirestore,
+  rebuildSqliteCacheFromFirestore,
 };
