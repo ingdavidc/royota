@@ -345,16 +345,21 @@ router.post('/bindings', authRequired, async (req, res) => {
 
     if (hasServiceAccount()) {
       const syncedRow = db.prepare('SELECT mikrotik_synced FROM ip_bindings WHERE mac_address = ?').get(cleanMac);
-      await setDoc(`/ip_bindings/${encodeURIComponent(cleanMac)}`, {
-        mac_address: cleanMac,
-        comment: cleanComment,
-        type: cleanType,
-        address: cleanAddress,
-        server: 'all',
-        is_active: 1,
-        mikrotik_synced: Boolean(syncedRow?.mikrotik_synced),
-        created_at: new Date().toISOString(),
-      }, { merge: true }).catch(() => {});
+      try {
+        await setDoc(`/ip_bindings/${encodeURIComponent(cleanMac)}`, {
+          mac_address: cleanMac,
+          comment: cleanComment,
+          type: cleanType,
+          address: cleanAddress,
+          server: 'all',
+          is_active: 1,
+          mikrotik_synced: Boolean(syncedRow?.mikrotik_synced),
+          created_at: new Date().toISOString(),
+        }, { merge: true });
+      } catch (fsErr) {
+        db.prepare('DELETE FROM ip_bindings WHERE mac_address = ?').run(cleanMac);
+        return res.status(503).json({ error: 'No se pudo persistir el binding en Firestore' });
+      }
     }
 
     res.json({ ok: true, mac: cleanMac, comment: cleanComment, type: cleanType, address: cleanAddress });
@@ -370,16 +375,28 @@ router.delete('/bindings/:mac', authRequired, async (req, res) => {
   }
   const db = getDb();
   try {
+    const prevBinding = db.prepare('SELECT * FROM ip_bindings WHERE mac_address = ? COLLATE NOCASE').get(cleanMac);
     db.prepare('DELETE FROM ip_bindings WHERE mac_address = ? COLLATE NOCASE').run(cleanMac);
     db.prepare('INSERT INTO pending_removals (mac_address) VALUES (?)').run(cleanMac);
     if (hasServiceAccount()) {
-      await Promise.allSettled([
-        deleteDoc(`/ip_bindings/${encodeURIComponent(cleanMac)}`),
-        setDoc(`/pending_removals/${encodeURIComponent(cleanMac)}`, {
-          mac_address: cleanMac,
-          created_at: new Date().toISOString(),
-        }, { merge: true }),
-      ]);
+      try {
+        await Promise.all([
+          deleteDoc(`/ip_bindings/${encodeURIComponent(cleanMac)}`),
+          setDoc(`/pending_removals/${encodeURIComponent(cleanMac)}`, {
+            mac_address: cleanMac,
+            created_at: new Date().toISOString(),
+          }, { merge: true }),
+        ]);
+      } catch (fsErr) {
+        db.prepare('DELETE FROM pending_removals WHERE mac_address = ? COLLATE NOCASE').run(cleanMac);
+        if (prevBinding) {
+          db.prepare(`
+            INSERT OR IGNORE INTO ip_bindings (mac_address, comment, type, address, server, is_active, mikrotik_synced, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(prevBinding.mac_address, prevBinding.comment, prevBinding.type, prevBinding.address, prevBinding.server, prevBinding.is_active, prevBinding.mikrotik_synced, prevBinding.created_at);
+        }
+        return res.status(503).json({ error: 'No se pudo persistir la eliminación en Firestore' });
+      }
     }
     if (!config.mikrotik.cloudSyncOnly) {
       try { await mikrotik.removeIpBinding(cleanMac); } catch (_) {}
@@ -420,6 +437,19 @@ router.post('/sync/push-binding', authRequired, async (req, res) => {
         mikrotik_synced = 0
     `).run(cleanMac, cleanComment, cleanType, cleanAddress);
 
+    if (hasServiceAccount()) {
+      await setDoc(`/ip_bindings/${encodeURIComponent(cleanMac)}`, {
+        mac_address: cleanMac,
+        comment: cleanComment,
+        type: cleanType,
+        address: cleanAddress,
+        server: 'all',
+        is_active: 1,
+        mikrotik_synced: false,
+        created_at: new Date().toISOString(),
+      }, { merge: true });
+    }
+
     await enqueueMikrotikOp({
       op_id: `BIND_${cleanMac.replace(/:/g, '')}`,
       action: 'set_binding',
@@ -427,7 +457,7 @@ router.post('/sync/push-binding', authRequired, async (req, res) => {
       address: cleanAddress,
       bind_type: cleanType,
       comment: cleanComment,
-    }).catch(() => {});
+    });
 
     console.log(`[Cloud-Sync] 📺 IP Binding ${cleanMac} (${cleanComment}) encolado.`);
     res.json({ ok: true, mac: cleanMac });
@@ -784,29 +814,67 @@ router.get('/sync/ack', async (req, res) => {
     if (REGEX_NUM_LIST.test(bRaw)) {
       const ids = bRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.binding_ids, n));
       if (ids.length) {
-        const ph = ids.map(() => '?').join(',');
-        const macRows = db.prepare(`SELECT mac_address FROM ip_bindings WHERE id IN (${ph})`).all(...ids);
-        db.prepare(`UPDATE ip_bindings SET mikrotik_synced = 1 WHERE id IN (${ph})`).run(...ids);
-        ids.forEach((id) => _inFlightSync.bindings.delete(id));
-        if (hasServiceAccount()) {
-          await Promise.allSettled(macRows.map((r) =>
-            setDoc(`/ip_bindings/${encodeURIComponent(r.mac_address)}`, { mikrotik_synced: true }, { merge: true })
+        const batchMacMap = new Map(
+          String(batchRecord?.binding_macs || '')
+            .split(',')
+            .filter(Boolean)
+            .map((pair) => {
+              const idx = pair.indexOf(':');
+              return idx > 0 ? [parseInt(pair.slice(0, idx), 10), pair.slice(idx + 1)] : [NaN, ''];
+            })
+        );
+        const macsFromBatch = ids.map((id) => batchMacMap.get(id)).filter((m) => REGEX_MAC.test(m || ''));
+        const targetMacs = macsFromBatch.length
+          ? macsFromBatch
+          : db.prepare(`SELECT mac_address FROM ip_bindings WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.mac_address);
+
+        if (hasServiceAccount() && targetMacs.length) {
+          const fsRes = await Promise.allSettled(targetMacs.map((mac) =>
+            setDoc(`/ip_bindings/${encodeURIComponent(mac)}`, { mikrotik_synced: true }, { merge: true })
           ));
+          const failed = fsRes.filter((r) => r.status === 'rejected');
+          if (failed.length > 0) {
+            throw new Error(`Fallo confirmando ${failed.length} ip_bindings en Firestore`);
+          }
         }
+        if (targetMacs.length) {
+          const macPh = targetMacs.map(() => '?').join(',');
+          db.prepare(`UPDATE ip_bindings SET mikrotik_synced = 1 WHERE mac_address IN (${macPh})`).run(...targetMacs);
+        }
+        ids.forEach((id) => _inFlightSync.bindings.delete(id));
       }
     }
     if (REGEX_NUM_LIST.test(rRaw)) {
       const ids = rRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.removal_ids, n));
       if (ids.length) {
-        const ph = ids.map(() => '?').join(',');
-        const remRows = db.prepare(`SELECT mac_address FROM pending_removals WHERE id IN (${ph})`).all(...ids);
-        db.prepare(`DELETE FROM pending_removals WHERE id IN (${ph})`).run(...ids);
-        ids.forEach((id) => _inFlightSync.removals.delete(id));
-        if (hasServiceAccount()) {
-          await Promise.allSettled(remRows.map((r) =>
-            deleteDoc(`/pending_removals/${encodeURIComponent(r.mac_address)}`)
+        const batchRemMap = new Map(
+          String(batchRecord?.removal_macs || '')
+            .split(',')
+            .filter(Boolean)
+            .map((pair) => {
+              const idx = pair.indexOf(':');
+              return idx > 0 ? [parseInt(pair.slice(0, idx), 10), pair.slice(idx + 1)] : [NaN, ''];
+            })
+        );
+        const macsFromBatch = ids.map((id) => batchRemMap.get(id)).filter((m) => REGEX_MAC.test(m || ''));
+        const targetMacs = macsFromBatch.length
+          ? macsFromBatch
+          : db.prepare(`SELECT mac_address FROM pending_removals WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.mac_address);
+
+        if (hasServiceAccount() && targetMacs.length) {
+          const fsRes = await Promise.allSettled(targetMacs.map((mac) =>
+            deleteDoc(`/pending_removals/${encodeURIComponent(mac)}`)
           ));
+          const failed = fsRes.filter((r) => r.status === 'rejected');
+          if (failed.length > 0) {
+            throw new Error(`Fallo eliminando ${failed.length} pending_removals en Firestore`);
+          }
         }
+        if (targetMacs.length) {
+          const macPh = targetMacs.map(() => '?').join(',');
+          db.prepare(`DELETE FROM pending_removals WHERE mac_address IN (${macPh})`).run(...targetMacs);
+        }
+        ids.forEach((id) => _inFlightSync.removals.delete(id));
       }
     }
 
@@ -1112,6 +1180,8 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   }
 
   // 6. IP Bindings SQLite pendientes
+  const ackBindingMacs = [];
+  const ackRemovalMacs = [];
   try {
     const unsyncedBindings = db.prepare(`
       SELECT id, mac_address, comment, type, address
@@ -1132,6 +1202,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
 
         lines.push(`:do { :do { add mac-address="${cleanMac}" type=${cleanType}${addrClause} comment="${commClean}" server=all } on-error={ set [find mac-address="${cleanMac}"] type=${cleanType}${addrClause} comment="${commClean}" }; :if ([:len [/ip hotspot ip-binding find where mac-address="${cleanMac}"]] > 0) do={ :set royAckB ($royAckB . "${b.id},") } } on-error={}`);
         ackBindings.push(b.id);
+        ackBindingMacs.push(`${b.id}:${cleanMac}`);
         markInFlight(_inFlightSync.bindings, b.id);
       });
       if (lines.length) {
@@ -1155,6 +1226,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         if (!REGEX_MAC.test(cleanMac)) return;
         lines.push(`:do { remove [find mac-address="${cleanMac}"]; :if ([:len [/ip hotspot ip-binding find where mac-address="${cleanMac}"]] = 0) do={ :set royAckR ($royAckR . "${r.id},") } } on-error={}`);
         ackRemovals.push(r.id);
+        ackRemovalMacs.push(`${r.id}:${cleanMac}`);
         markInFlight(_inFlightSync.removals, r.id);
       });
       if (lines.length) {
@@ -1177,7 +1249,9 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
           batch_id: batchId,
           voucher_ids: ackVouchers.join(','),
           binding_ids: ackBindings.join(','),
+          binding_macs: ackBindingMacs.join(','),
           removal_ids: ackRemovals.join(','),
+          removal_macs: ackRemovalMacs.join(','),
           queue_ids: ackQueueIds.join(','),
           voucher_codes: ackVoucherCodes.join(','),
           pay_pass_codes: ackPayCodes.join(','),

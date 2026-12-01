@@ -172,7 +172,20 @@ app.use('/api/mikrotik/sync/push-batch',   apiWriteLimiter);
 app.use('/api/mikrotik/sync/push-binding', apiWriteLimiter);
 app.use('/api/payments/wompi/create-order', voucherLimiter);
 
-// ── Rutas API ─────────────────────────────────────────────────
+// ── Rutas API (asegurar reconstrucción SQLite antes de operar) ──
+const { ensureSqliteRebuilt } = require('./services/firestore-store');
+const { hasServiceAccount } = require('./services/firestore-client');
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') return next();
+  if (hasServiceAccount()) {
+    const rb = await ensureSqliteRebuilt(getDb());
+    if (rb && rb.rebuilt === false && rb.error) {
+      return res.status(503).json({ error: 'Sincronizando respaldo inicial desde Firestore; reintenta en un momento.' });
+    }
+  }
+  next();
+});
+
 app.use('/api/auth',       require('./routes/auth'));
 app.use('/api/plans',      require('./routes/plans'));
 app.use('/api/vouchers',   require('./routes/vouchers'));

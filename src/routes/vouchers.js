@@ -53,11 +53,17 @@ router.post('/generate', authRequired, async (req, res) => {
   if (!plan_id) {
     return res.status(400).json({ error: 'plan_id es requerido' });
   }
+  const qty = parseInt(quantity, 10);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 400) {
+    return res.status(400).json({ error: 'quantity debe estar entre 1 y 400' });
+  }
 
+  const db = getDb();
+  let result = null;
   try {
-    const result = await generateBatch({
+    result = await generateBatch({
       planId:     plan_id,
-      quantity:   parseInt(quantity, 10),
+      quantity:   qty,
       codeLength: parseInt(code_length, 10),
       charset,
       groupSize:  parseInt(group_size, 10),
@@ -67,19 +73,25 @@ router.post('/generate', authRequired, async (req, res) => {
     });
 
     if (req.admin.id) {
-      getDb().prepare(
+      db.prepare(
         'UPDATE voucher_batches SET created_by = ? WHERE id = ?'
       ).run(req.admin.id, result.batchId);
     }
 
     if (hasServiceAccount()) {
-      await persistManualBatchToFirestore({
-        batchId: result.batchId,
-        plan: result.plan,
-        codes: result.codes,
-        createdBy: req.admin.username || req.admin.id,
-        note,
-      });
+      try {
+        await persistManualBatchToFirestore({
+          batchId: result.batchId,
+          plan: result.plan,
+          codes: result.codes,
+          createdBy: req.admin.username || req.admin.id,
+          note,
+        });
+      } catch (fsErr) {
+        db.prepare('DELETE FROM vouchers WHERE batch_id = ?').run(result.batchId);
+        db.prepare('DELETE FROM voucher_batches WHERE id = ?').run(result.batchId);
+        return res.status(503).json({ error: 'No se pudo persistir el lote en Firestore; operación revertida' });
+      }
     }
 
     res.status(201).json({
@@ -311,13 +323,24 @@ router.post('/sell', authRequired, async (req, res) => {
   }
 
   if (hasServiceAccount()) {
-    await persistManualSaleToFirestore({
-      voucher: sold,
-      amount: sold.price,
-      paymentMethod: payment_method,
-      sellerId,
-      notes,
-    });
+    try {
+      await persistManualSaleToFirestore({
+        voucher: sold,
+        amount: sold.price,
+        paymentMethod: payment_method,
+        sellerId,
+        notes,
+      });
+    } catch (fsErr) {
+      db.prepare(`
+        UPDATE vouchers
+        SET status = 'available', sold_at = NULL, sold_by = NULL, payment_method = 'efectivo', buyer_note = ''
+        WHERE id = ?
+      `).run(voucher_id);
+      db.prepare('DELETE FROM sales WHERE voucher_id = ?').run(voucher_id);
+      const status = fsErr.code === 'PRECONDITION_FAILED' ? 409 : 503;
+      return res.status(status).json({ error: fsErr.message });
+    }
   }
 
   res.json({ message: 'Venta registrada', code: sold.code, amount: sold.price });

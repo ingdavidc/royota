@@ -589,19 +589,29 @@ async function enqueueMikrotikOp(opInput) {
 async function cleanupOldSyncBatches() {
   if (!hasServiceAccount() || isFirestoreQuotaBackoffActive()) return 0;
   try {
-    const docs = await listCollection('sync_batches', 20);
-    const nowMs = Date.now();
+    // Consulta filtrada y acotada: solo lotes ya confirmados (acked_at > ''), nunca lotes pendientes
+    const docs = await runQuery({
+      from: [{ collectionId: 'sync_batches' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'acked_at' },
+          op: 'GREATER_THAN',
+          value: { stringValue: '' },
+        },
+      },
+      limit: 10,
+    });
+    const cutoffMs = Date.now() - (24 * 60 * 60 * 1000);
     const toDelete = docs.filter((b) => {
-      if (b.acked_at) return true;
-      const expStr = String(b.expires_at || '');
-      if (!expStr) return false;
-      const expIso = (expStr.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(expStr)) ? expStr : `${expStr}Z`;
-      const expMs = Date.parse(expIso);
-      return Number.isFinite(expMs) && expMs < (nowMs - 24 * 60 * 60 * 1000);
-    }).slice(0, 10);
+      if (!b.acked_at) return false;
+      const ackMs = Date.parse(String(b.acked_at));
+      return Number.isFinite(ackMs) && ackMs < cutoffMs;
+    });
     if (!toDelete.length) return 0;
-    await Promise.allSettled(toDelete.map((b) => deleteDoc(`/sync_batches/${encodeURIComponent(b._id || b.batch_id)}`)));
-    return toDelete.length;
+    const results = await Promise.allSettled(
+      toDelete.map((b) => deleteDoc(`/sync_batches/${encodeURIComponent(b._id || b.batch_id)}`))
+    );
+    return results.filter((r) => r.status === 'fulfilled').length;
   } catch (_) {
     return 0;
   }
@@ -2053,6 +2063,9 @@ async function clearStrikesSSOT(phone, db = null) {
 
 async function persistManualBatchToFirestore({ batchId, plan, codes = [], createdBy = null, note = '' } = {}) {
   if (!hasServiceAccount() || !batchId || !Array.isArray(codes) || codes.length === 0) return false;
+  if (codes.length > 400) {
+    throw new Error('Lote excede el máximo atómico de 400 fichas por operación');
+  }
   const nowIso = new Date().toISOString();
   const profileName = resolveEffectiveProfileName(plan);
   const writes = [
@@ -2069,6 +2082,7 @@ async function persistManualBatchToFirestore({ batchId, plan, codes = [], create
           created_at: nowIso,
         }),
       },
+      currentDocument: { exists: false },
     },
     ...codes.map((code) => ({
       update: {
@@ -2095,12 +2109,9 @@ async function persistManualBatchToFirestore({ batchId, plan, codes = [], create
     })),
   ];
 
-  for (let i = 0; i < writes.length; i += 450) {
-    const chunk = writes.slice(i, i + 450);
-    const res = await commitWrites(chunk);
-    if (!res.ok) {
-      throw new Error(`persistManualBatchToFirestore commit failed (${res.status})`);
-    }
+  const res = await commitWrites(writes);
+  if (!res.ok) {
+    throw new Error(`persistManualBatchToFirestore commit failed (${res.status})`);
   }
   return true;
 }
@@ -2110,20 +2121,49 @@ async function persistManualSaleToFirestore({ voucher, amount, paymentMethod = '
   const nowIso = new Date().toISOString();
   const todayBogota = getBogotaDateStr();
   const saleId = `SALE_MANUAL_${voucher.code}`;
-  const writes = [
-    {
-      update: {
-        name: getDocumentResourceName(`vouchers/${encodeURIComponent(voucher.code)}`),
-        fields: toFirestoreFields({
-          status: 'sold',
-          is_sold: true,
-          sold_at: nowIso,
-          payment_method: String(paymentMethod || 'cash'),
-          sold_by: sellerId ? String(sellerId) : null,
-        }),
-      },
-      updateMask: { fieldPaths: ['status', 'is_sold', 'sold_at', 'payment_method', 'sold_by'] },
+  const voucherPath = `/vouchers/${encodeURIComponent(voucher.code)}`;
+  const remoteVoucher = await getDoc(voucherPath);
+
+  if (remoteVoucher && remoteVoucher.status !== 'available') {
+    const err = new Error(`La ficha ${voucher.code} ya no está disponible en Firestore (estado: ${remoteVoucher.status})`);
+    err.code = 'PRECONDITION_FAILED';
+    throw err;
+  }
+
+  const voucherFields = remoteVoucher
+    ? {
+        status: 'sold',
+        is_sold: true,
+        sold_at: nowIso,
+        payment_method: String(paymentMethod || 'cash'),
+        sold_by: sellerId ? String(sellerId) : null,
+      }
+    : {
+        code: voucher.code,
+        password: voucher.code,
+        plan_id: String(voucher.plan_id),
+        status: 'sold',
+        is_sold: true,
+        sold_at: nowIso,
+        payment_method: String(paymentMethod || 'cash'),
+        sold_by: sellerId ? String(sellerId) : null,
+        mikrotik_synced: Boolean(voucher.mikrotik_synced),
+        created_at: voucher.created_at || nowIso,
+      };
+
+  const voucherWrite = {
+    update: {
+      name: getDocumentResourceName(`vouchers/${encodeURIComponent(voucher.code)}`),
+      fields: toFirestoreFields(voucherFields),
     },
+    currentDocument: remoteVoucher ? { updateTime: remoteVoucher._updateTime } : { exists: false },
+  };
+  if (remoteVoucher) {
+    voucherWrite.updateMask = { fieldPaths: Object.keys(voucherFields) };
+  }
+
+  const writes = [
+    voucherWrite,
     {
       update: {
         name: getDocumentResourceName(`sales/${encodeURIComponent(saleId)}`),
@@ -2139,33 +2179,50 @@ async function persistManualSaleToFirestore({ voucher, amount, paymentMethod = '
           created_at: nowIso,
         }),
       },
+      currentDocument: { exists: false },
     },
   ];
   const res = await commitWrites(writes);
   if (!res.ok) {
+    if (res.status === 409 || res.status === 400 || res.status === 412) {
+      const err = new Error('PRECONDITION_FAILED: venta o ficha modificada concurrentemente');
+      err.code = 'PRECONDITION_FAILED';
+      throw err;
+    }
     throw new Error(`persistManualSaleToFirestore commit failed (${res.status})`);
   }
   return true;
 }
 
+let _sqliteRebuildDone = false;
+let _sqliteRebuildPromise = null;
+
 async function rebuildSqliteCacheFromFirestore(db) {
   if (!db || !hasServiceAccount() || isFirestoreQuotaBackoffActive()) return { rebuilt: false };
-  const voucherCount = db.prepare('SELECT COUNT(*) AS c FROM vouchers').get()?.c || 0;
-  const bindingCount = db.prepare('SELECT COUNT(*) AS c FROM ip_bindings').get()?.c || 0;
-  if (voucherCount > 0 && bindingCount > 0) {
-    return { rebuilt: false };
-  }
+
+  const counts = {
+    admins: db.prepare('SELECT COUNT(*) AS c FROM admins').get()?.c || 0,
+    batches: db.prepare('SELECT COUNT(*) AS c FROM voucher_batches').get()?.c || 0,
+    vouchers: db.prepare('SELECT COUNT(*) AS c FROM vouchers').get()?.c || 0,
+    sales: db.prepare('SELECT COUNT(*) AS c FROM sales').get()?.c || 0,
+    bindings: db.prepare('SELECT COUNT(*) AS c FROM ip_bindings').get()?.c || 0,
+    removals: db.prepare('SELECT COUNT(*) AS c FROM pending_removals').get()?.c || 0,
+    audits: db.prepare('SELECT COUNT(*) AS c FROM admin_audit_log').get()?.c || 0,
+  };
 
   let restored = { admins: 0, batches: 0, vouchers: 0, sales: 0, bindings: 0, removals: 0, audits: 0 };
   try {
-    if (voucherCount === 0) {
-      const [admins, batches, vouchers, sales] = await Promise.all([
-        listCollection('admins', 50).catch(() => []),
-        listCollection('voucher_batches', 200).catch(() => []),
-        listCollection('vouchers', 500).catch(() => []),
-        listCollection('sales', 500).catch(() => []),
-      ]);
+    const [admins, batches, vouchers, sales, bindings, removals, audits] = await Promise.all([
+      counts.admins <= 1 ? listCollection('admins', 50) : Promise.resolve([]),
+      counts.batches === 0 ? listCollection('voucher_batches', 200) : Promise.resolve([]),
+      counts.vouchers === 0 ? listCollection('vouchers', 500) : Promise.resolve([]),
+      counts.sales === 0 ? listCollection('sales', 500) : Promise.resolve([]),
+      counts.bindings === 0 ? listCollection('ip_bindings', 200) : Promise.resolve([]),
+      counts.removals === 0 ? listCollection('pending_removals', 100) : Promise.resolve([]),
+      counts.audits === 0 ? listCollection('admin_audit_log', 200) : Promise.resolve([]),
+    ]);
 
+    if (admins.length) {
       const insAdmin = db.prepare(`
         INSERT INTO admins (username, password, full_name, role, is_active)
         VALUES (?, ?, ?, ?, ?)
@@ -2180,7 +2237,9 @@ async function rebuildSqliteCacheFromFirestore(db) {
         const r = insAdmin.run(a.username, a.password, a.full_name || a.username, a.role || 'admin', a.is_active ? 1 : 0);
         if (r.changes > 0) restored.admins += 1;
       }
+    }
 
+    if (batches.length) {
       const insBatch = db.prepare(`
         INSERT OR IGNORE INTO voucher_batches (id, plan_id, quantity, prefix, note, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -2191,7 +2250,9 @@ async function rebuildSqliteCacheFromFirestore(db) {
         const r = insBatch.run(numId, parseInt(b.plan_id, 10) || 1, Number(b.quantity || 1), b.prefix || '', b.note || '', b.created_at || new Date().toISOString());
         if (r.changes > 0) restored.batches += 1;
       }
+    }
 
+    if (vouchers.length) {
       const insVoucher = db.prepare(`
         INSERT OR IGNORE INTO vouchers (code, plan_id, batch_id, status, sold_at, activated_at, expires_at, payment_method, mikrotik_synced, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2213,7 +2274,9 @@ async function rebuildSqliteCacheFromFirestore(db) {
         );
         if (r.changes > 0) restored.vouchers += 1;
       }
+    }
 
+    if (sales.length) {
       const insSale = db.prepare(`
         INSERT OR IGNORE INTO sales (voucher_id, plan_id, amount, payment_method, notes, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -2229,12 +2292,7 @@ async function rebuildSqliteCacheFromFirestore(db) {
       }
     }
 
-    if (bindingCount === 0) {
-      const [bindings, removals, audits] = await Promise.all([
-        listCollection('ip_bindings', 200).catch(() => []),
-        listCollection('pending_removals', 100).catch(() => []),
-        listCollection('admin_audit_log', 200).catch(() => []),
-      ]);
+    if (bindings.length) {
       const insBind = db.prepare(`
         INSERT OR IGNORE INTO ip_bindings (mac_address, comment, type, address, server, is_active, mikrotik_synced, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -2244,12 +2302,18 @@ async function rebuildSqliteCacheFromFirestore(db) {
         const r = insBind.run(b.mac_address, b.comment || '', b.type || 'bypassed', b.address || '', b.server || 'all', b.is_active ? 1 : 0, b.mikrotik_synced ? 1 : 0, b.created_at || new Date().toISOString());
         if (r.changes > 0) restored.bindings += 1;
       }
+    }
+
+    if (removals.length) {
       const insRem = db.prepare('INSERT OR IGNORE INTO pending_removals (mac_address, created_at) VALUES (?, ?)');
       for (const rem of removals) {
         if (!rem.mac_address) continue;
         const r = insRem.run(rem.mac_address, rem.created_at || new Date().toISOString());
         if (r.changes > 0) restored.removals += 1;
       }
+    }
+
+    if (audits.length) {
       const insAudit = db.prepare(`
         INSERT OR IGNORE INTO admin_audit_log (admin_user, action, target, details, created_at)
         VALUES (?, ?, ?, ?, ?)
@@ -2260,11 +2324,24 @@ async function rebuildSqliteCacheFromFirestore(db) {
         if (r.changes > 0) restored.audits += 1;
       }
     }
+
+    _sqliteRebuildDone = true;
     return { rebuilt: true, restored };
   } catch (err) {
-    console.warn('[FirestoreStore] rebuildSqliteCacheFromFirestore warn:', err.message);
+    _sqliteRebuildDone = false;
+    console.warn('[FirestoreStore] rebuildSqliteCacheFromFirestore error:', err.message);
     return { rebuilt: false, error: err.message };
   }
+}
+
+async function ensureSqliteRebuilt(db) {
+  if (_sqliteRebuildDone || !hasServiceAccount()) return { rebuilt: true };
+  if (!_sqliteRebuildPromise) {
+    _sqliteRebuildPromise = rebuildSqliteCacheFromFirestore(db).finally(() => {
+      _sqliteRebuildPromise = null;
+    });
+  }
+  return _sqliteRebuildPromise;
 }
 
 module.exports = {
@@ -2323,4 +2400,5 @@ module.exports = {
   persistManualBatchToFirestore,
   persistManualSaleToFirestore,
   rebuildSqliteCacheFromFirestore,
+  ensureSqliteRebuilt,
 };

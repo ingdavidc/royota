@@ -101,17 +101,23 @@ router.post('/change-password', authRequired, async (req, res) => {
   }
 
   const hash = bcrypt.hashSync(String(newPassword), 10);
+  const prevHash = admin.password;
   db.prepare('UPDATE admins SET password = ? WHERE id = ?').run(hash, req.admin.id);
 
   if (hasServiceAccount()) {
-    await setDoc(`/admins/${encodeURIComponent(admin.username)}`, {
-      username: admin.username,
-      password: hash,
-      full_name: admin.full_name || admin.username,
-      role: admin.role || 'admin',
-      is_active: admin.is_active ? 1 : 0,
-      updated_at: new Date().toISOString(),
-    }, { merge: true }).catch(() => {});
+    try {
+      await setDoc(`/admins/${encodeURIComponent(admin.username)}`, {
+        username: admin.username,
+        password: hash,
+        full_name: admin.full_name || admin.username,
+        role: admin.role || 'admin',
+        is_active: admin.is_active ? 1 : 0,
+        updated_at: new Date().toISOString(),
+      }, { merge: true });
+    } catch (err) {
+      db.prepare('UPDATE admins SET password = ? WHERE id = ?').run(prevHash, req.admin.id);
+      return res.status(503).json({ error: 'No se pudo persistir el cambio de contraseña en Firestore' });
+    }
   }
 
   res.json({ message: 'Contraseña actualizada exitosamente' });
