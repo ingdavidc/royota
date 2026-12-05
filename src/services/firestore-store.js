@@ -2269,7 +2269,8 @@ async function rebuildSqliteCacheFromFirestore(db) {
           v.activated_at || null,
           v.expires_at || null,
           v.payment_method || 'efectivo',
-          v.mikrotik_synced ? 1 : 0,
+          // Fichas históricas sin el campo no se reaprovisionan en masa; solo `false` explícito queda pendiente.
+          v.mikrotik_synced === false ? 0 : 1,
           v.created_at || new Date().toISOString()
         );
         if (r.changes > 0) restored.vouchers += 1;
