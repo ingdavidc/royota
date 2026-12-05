@@ -806,8 +806,35 @@ router.get('/sync/ack', async (req, res) => {
     if (REGEX_NUM_LIST.test(vRaw)) {
       const ids = vRaw.split(',').map((n) => parseInt(n, 10)).filter((n) => n > 0 && allowVal(batchRecord?.voucher_ids, n));
       if (ids.length) {
-        const ph = ids.map(() => '?').join(',');
-        db.prepare(`UPDATE vouchers SET mikrotik_synced = 1 WHERE id IN (${ph})`).run(...ids);
+        const batchVoucherMap = new Map(
+          String(batchRecord?.voucher_id_codes || '')
+            .split(',')
+            .filter(Boolean)
+            .map((pair) => {
+              const idx = pair.indexOf(':');
+              return idx > 0 ? [parseInt(pair.slice(0, idx), 10), pair.slice(idx + 1)] : [NaN, ''];
+            })
+        );
+        const codesFromBatch = ids.map((id) => batchVoucherMap.get(id)).filter((c) => REGEX_CODE.test(c || ''));
+        const targetCodes = codesFromBatch.length
+          ? codesFromBatch
+          : db.prepare(`SELECT code FROM vouchers WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids)
+            .map((r) => String(r.code || '').trim().toUpperCase()).filter((c) => REGEX_CODE.test(c));
+
+        // Firestore primero: si falla, SQLite sigue pendiente. exists:true evita recrear fichas borradas.
+        if (hasServiceAccount() && targetCodes.length) {
+          const fsRes = await Promise.allSettled(targetCodes.map((c) =>
+            setDoc(`/vouchers/${encodeURIComponent(c)}`, { mikrotik_synced: true, synced_at: new Date().toISOString() }, { merge: true, exists: true })
+          ));
+          const failed = fsRes.filter((r) => r.status === 'rejected' && r.reason?.status !== 404);
+          if (failed.length > 0) {
+            throw new Error(`Fallo confirmando ${failed.length} vouchers en Firestore`);
+          }
+        }
+        if (targetCodes.length) {
+          const codePh = targetCodes.map(() => '?').join(',');
+          db.prepare(`UPDATE vouchers SET mikrotik_synced = 1 WHERE code IN (${codePh})`).run(...targetCodes);
+        }
         ids.forEach((id) => _inFlightSync.vouchers.delete(id));
       }
     }
@@ -1148,6 +1175,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   }
 
   // 5. Fallback fichas SQLite locales (para lotes locales aún no cubiertos por la cola)
+  const ackVoucherIdCodes = [];
   try {
     const unsynced = db.prepare(`
       SELECT v.id, v.code, p.name AS plan_name, p.profile_name, p.duration
@@ -1168,6 +1196,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
           if (!REGEX_PROFILE.test(prof) || prof === 'default' || !/^[1-9]\d{0,5}[mhd]$/.test(dur)) return;
           lines.push(`:do { ${buildVerifiedCreate({ code: clean, profile: prof, duration: dur, comment: 'Royota Cloud' })}; :set royAckV ($royAckV . "${v.id},") } on-error={}`);
           ackVouchers.push(v.id);
+          ackVoucherIdCodes.push(`${v.id}:${clean}`);
           markInFlight(_inFlightSync.vouchers, v.id);
         }
       });
@@ -1248,6 +1277,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         await createDoc('sync_batches', {
           batch_id: batchId,
           voucher_ids: ackVouchers.join(','),
+          voucher_id_codes: ackVoucherIdCodes.join(','),
           binding_ids: ackBindings.join(','),
           binding_macs: ackBindingMacs.join(','),
           removal_ids: ackRemovals.join(','),

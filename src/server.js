@@ -179,7 +179,7 @@ app.use('/api', async (req, res, next) => {
   if (req.path === '/health') return next();
   if (hasServiceAccount()) {
     const rb = await ensureSqliteRebuilt(getDb());
-    if (rb && rb.rebuilt === false && rb.error) {
+    if (!rb || rb.rebuilt === false) {
       return res.status(503).json({ error: 'Sincronizando respaldo inicial desde Firestore; reintenta en un momento.' });
     }
   }

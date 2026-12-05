@@ -296,7 +296,7 @@ async function startWhatsAppBot(forceClean = false) {
       }
     });
   } catch (err) {
-    console.error('[WhatsApp Bot] Error al inicializar:', err);
+    console.error('[WhatsApp Bot] Error al inicializar:', err?.message || err?.code || 'error desconocido');
     _state.status = 'disconnected';
     _state.lastError = err.message;
     setTimeout(() => startWhatsAppBot(), 10_000);

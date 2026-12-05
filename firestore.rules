@@ -52,8 +52,16 @@ service cloud.firestore {
       );
     }
 
-    // Credenciales WhatsApp (Baileys): CERRADAS por completo a clientes (solo servidor vía Service Account)
-    match /baileys_auth/{doc} {
+    // Credenciales WhatsApp (Baileys): CERRADAS por completo a clientes (incluyendo subcolecciones)
+    match /baileys_auth/{doc=**} {
+      allow read, write: if false;
+    }
+    match /baileys_auth_bundle/{doc=**} {
+      allow read, write: if false;
+    }
+
+    // Administradores locales (hashes bcrypt): CERRADOS por completo a clientes (incluyendo subcolecciones)
+    match /admins/{doc=**} {
       allow read, write: if false;
     }
 
@@ -122,9 +130,18 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
-    // Cualquier otra colección denegada salvo administrador
+    // Colecciones operativas accesibles solo por administrador autenticado
+    match /audit_snapshots/{doc=**} { allow read, write: if isAdmin(); }
+    match /mikrotik_queue/{doc=**} { allow read, write: if isAdmin(); }
+    match /sync_batches/{doc=**} { allow read, write: if isAdmin(); }
+    match /payment_deliveries/{doc=**} { allow read, write: if isAdmin(); }
+    match /payment_tx_locks/{doc=**} { allow read, write: if isAdmin(); }
+    match /payment_pass_pool/{doc=**} { allow read, write: if isAdmin(); }
+    match /admin_audit_log/{doc=**} { allow read, write: if isAdmin(); }
+
+    // Denegación por defecto estricta (evita que reglas recursivas expongan admins/ o baileys_auth/)
     match /{document=**} {
-      allow read, write: if isAdmin();
+      allow read, write: if false;
     }
   }
 }
