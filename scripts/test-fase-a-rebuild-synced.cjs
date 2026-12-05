@@ -30,7 +30,11 @@ const express = require('express');
   await store.setDoc('/vouchers/PENDING01', { code: 'PENDING01', plan_id: '1', status: 'available', mikrotik_synced: false });
   await store.setDoc('/vouchers/DONE00001', { code: 'DONE00001', plan_id: '1', status: 'available', mikrotik_synced: true });
 
+  await store.setDoc('/ip_bindings/AA:BB:CC:00:00:01', { mac_address: 'AA:BB:CC:00:00:01', type: 'bypassed', is_active: 1 });
+  await store.setDoc('/ip_bindings/AA:BB:CC:00:00:02', { mac_address: 'AA:BB:CC:00:00:02', type: 'bypassed', is_active: 1, mikrotik_synced: false });
+
   assert.equal((await store.ensureSqliteRebuilt(db)).rebuilt, true);
+  assert.deepEqual(db.prepare('SELECT mikrotik_synced s FROM ip_bindings ORDER BY mac_address').all().map((r) => r.s), [1, 0]);
   const flags = Object.fromEntries(db.prepare('SELECT code, mikrotik_synced s FROM vouchers').all().map((r) => [r.code, r.s]));
   assert.deepEqual(flags, { LEGACY001: 1, LEGACY002: 1, PENDING01: 0, DONE00001: 1 });
 
@@ -41,6 +45,7 @@ const express = require('express');
   const rsc = await (await fetch(`http://127.0.0.1:${srv.address().port}/api/mikrotik/sync/vouchers.rsc?token=${process.env.MIKROTIK_SYNC_TOKEN}`)).text();
   assert.ok(rsc.includes('PENDING01'), 'la ficha pendiente explícita se envía');
   assert.ok(!/LEGACY00|DONE00001/.test(rsc), 'las fichas históricas no se reenvían al router');
+  assert.ok(rsc.includes('AA:BB:CC:00:00:02') && !rsc.includes('AA:BB:CC:00:00:01'), 'el binding histórico no se reenvía');
 
   console.log('OK reconstrucción: sin reaprovisionamiento masivo de fichas históricas');
   srv.close();

@@ -324,8 +324,22 @@ router.post('/wompi-webhook', async (req, res) => {
     console.log(`[WompiWebhook] Transacción ${transaction.id} (ref=${transaction.reference}, link=${transaction.payment_link_id}) estado=${transaction.status}`);
 
     // 2. Buscar orden por reference o payment_link_id
-    const existingOrder = await wompiService.findOrderForTransaction(transaction);
+    // Estricto: un fallo de lectura responde 500 (Wompi reintenta) en lugar de descartar el aviso.
+    const existingOrder = await wompiService.findOrderForTransaction(transaction, { strict: true });
     if (!existingOrder) {
+      const prod = await wompiService.getEffectiveWompiConfig('production');
+      if (transaction.status === 'APPROVED' && transaction.id && prod.eventsSecret
+          && wompiService.verifyWebhookChecksum(body, prod.eventsSecret, headerChecksum)) {
+        // Pago real sin orden: queda registrado para conciliación manual.
+        const reviewId = `TX_${String(transaction.id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80)}`;
+        await createDoc('wompi_payment_reviews', {
+          reference: String(transaction.reference || ''),
+          transaction_id: String(transaction.id),
+          amount_in_cents: Number(transaction.amount_in_cents || 0),
+          status: 'ORDER_NOT_FOUND',
+          created_at: new Date().toISOString(),
+        }, reviewId).catch((e) => { if (e.code !== 'PRECONDITION_FAILED') throw e; });
+      }
       console.warn(`[WompiWebhook] Orden no registrada (ref=${transaction.reference}, link=${transaction.payment_link_id}).`);
       return res.json({ received: true, warning: 'Orden no registrada' });
     }

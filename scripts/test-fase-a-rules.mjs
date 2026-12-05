@@ -52,4 +52,41 @@ for (const p of ['/plans/p1', '/settings/general', '/vouchers/VCHTEST1']) {
 }
 assert.equal(await req('GET', '/vouchers', null), 403, 'sin listado anónimo de fichas');
 
-console.log('OK firestore.rules Fase A en Emulator');
+// Escrituras del panel (administrador) y denegación a anónimos.
+for (const p of ['/settings/general', '/plans/p1', '/kiosks/k1', '/sales/s1', '/ip_bindings/b1', '/voucher_batches/l1', '/vouchers/VCHTEST1']) {
+  assert.equal(await req('PATCH', p, admin, { note: str('x') }), 200, `admin escribe ${p}`);
+}
+assert.equal(await req('PATCH', '/settings/general', null, { online_purchase_active: { booleanValue: true } }), 403, 'anónimo no reactiva la compra');
+for (const p of ['/whatsapp_payments/w1', '/whatsapp_strikes/w1']) assert.equal(await req('PATCH', p, admin, { a: str('x') }), 403, `solo servidor ${p}`);
+for (const p of ['/payment_orders/o1', '/wompi_payment_reviews/r1']) {
+  for (const t of [null, stranger]) assert.equal(await req('GET', p, t), 403, `pagos cerrados ${p}`);
+}
+
+// Portal heredado: activación anónima (ficha + venta en un mismo commit).
+const num = (v) => ({ integerValue: String(v) });
+const bool = (v) => ({ booleanValue: v });
+const docName = (p) => `projects/${PROJECT}/databases/(default)/documents${p}`;
+const write = (p, fields) => ({ update: { name: docName(p), fields }, updateMask: { fieldPaths: Object.keys(fields) } });
+async function commit(writes) {
+  return (await fetch(`${BASE}:commit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ writes }) })).status;
+}
+for (const [c, status] of [['ACT1', 'available'], ['ACT2', 'sold'], ['OLD1', 'expired']]) {
+  assert.equal(await req('PATCH', `/vouchers/${c}`, 'owner', { status: str(status), price: num(2000) }), 200);
+}
+const activation = { status: str('active'), is_sold: bool(true), activated_at: str('2026-12-05T10:00:00Z') };
+const sale = (c, amount) => write(`/sales/AUTO_${c}`, { payment_method: str('activacion_portal'), voucher_id: str(c), voucher_code: str(c), amount: num(amount), created_at: str('2026-12-05T10:00:00Z') });
+assert.equal(await commit([write('/vouchers/ACT1', activation), sale('ACT1', 1)]), 403, 'precio falsificado');
+assert.equal(await commit([write('/vouchers/ACT1', activation), sale('ACT1', 2000)]), 200, 'activación con venta exacta');
+assert.equal(await req('PATCH', '/vouchers/ACT2', null, activation), 200, 'activación de ficha vendida');
+assert.equal(await req('PATCH', '/vouchers/OLD1', null, activation), 403, 'una expirada no se reactiva');
+assert.equal(await req('PATCH', '/vouchers/ACT2', null, { price: num(1) }), 403, 'sin alterar precio');
+
+// Cortesía heredada: máximo 2 intentos diarios sin autodesbloqueo.
+const trial = '/wa_trials/11:22:33:44:55:66';
+const t = (attempts, unblocked = false) => ({ date: str('2026-12-05'), attempts: num(attempts), unblocked: bool(unblocked) });
+assert.equal(await req('PATCH', trial, null, t(1)), 200);
+assert.equal(await req('PATCH', trial, null, t(2)), 200);
+assert.equal(await req('PATCH', trial, null, t(3)), 403);
+assert.equal(await req('PATCH', trial, null, t(1, true)), 403);
+
+console.log('OK firestore.rules Fase A en Emulator (lecturas, panel y portal heredado)');

@@ -336,7 +336,7 @@ function _seedAdmin(db) {
       'INSERT INTO admins (username, password, role, full_name) VALUES (?, ?, ?, ?)'
     ).run(config.admin.user, hash, 'superadmin', 'Administrador');
     if (config.admin.generatedBootstrapPass) {
-      console.log(`[DB] ✅ Admin inicial "${config.admin.user}" creado con clave bootstrap aleatoria: ${config.admin.pass} (configura ADMIN_PASS y cámbiala de inmediato).`);
+      console.warn(`[DB] ⚠️ ADMIN_PASS no configurada: "${config.admin.user}" creado con clave aleatoria que no se muestra. Configura ADMIN_PASS.`);
     } else {
       console.log(`[DB] ✅ Admin "${config.admin.user}" creado. Cambia la contraseña al primer login.`);
     }

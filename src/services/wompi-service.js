@@ -229,7 +229,7 @@ async function createPaymentOrder({
 /**
  * Obtiene el estado actual de una orden de pago por su referencia.
  */
-async function getPaymentOrder(reference) {
+async function getPaymentOrder(reference, { strict = false } = {}) {
   if (!reference) return null;
 
   if (hasServiceAccount()) {
@@ -239,8 +239,9 @@ async function getPaymentOrder(reference) {
         cacheOrder(doc);
         return doc;
       }
-    } catch (_e) {
-      // fallback a memoria
+    } catch (err) {
+      // fallback a memoria; en modo estricto no se confunde "error de lectura" con "no existe"
+      if (strict && !_ordersMemory.has(reference)) throw err;
     }
   }
 
@@ -250,13 +251,13 @@ async function getPaymentOrder(reference) {
 /**
  * Busca una orden usando el `link_id` generado por Wompi (ej. `abc123` o `test_7SyVDv`).
  */
-async function getPaymentOrderByLinkId(linkId) {
+async function getPaymentOrderByLinkId(linkId, { strict = false } = {}) {
   if (!linkId) return null;
   const cleanLinkId = String(linkId).trim();
 
   const cachedRef = _ordersByLinkIdMemory.get(cleanLinkId);
   if (cachedRef) {
-    const order = await getPaymentOrder(cachedRef);
+    const order = await getPaymentOrder(cachedRef, { strict });
     if (order) return order;
   }
 
@@ -279,6 +280,7 @@ async function getPaymentOrderByLinkId(linkId) {
         return order;
       }
     } catch (err) {
+      if (strict) throw err;
       console.warn('[WompiService] getPaymentOrderByLinkId Firestore warn:', err.message);
     }
   }
@@ -296,16 +298,16 @@ async function getPaymentOrderByLinkId(linkId) {
  * Encuentra la orden asociada a una transacción de Wompi por `reference` o `payment_link_id`.
  * (Nota: Los Payment Links de Wompi generan referencias propias `<linkId>_<ts>_<rand>`).
  */
-async function findOrderForTransaction(transaction) {
+async function findOrderForTransaction(transaction, opts = {}) {
   if (!transaction) return null;
 
   if (transaction.reference) {
-    const direct = await getPaymentOrder(transaction.reference);
+    const direct = await getPaymentOrder(transaction.reference, opts);
     if (direct) return direct;
   }
 
   if (transaction.payment_link_id) {
-    const byLink = await getPaymentOrderByLinkId(transaction.payment_link_id);
+    const byLink = await getPaymentOrderByLinkId(transaction.payment_link_id, opts);
     if (byLink) return byLink;
   }
 
@@ -314,7 +316,7 @@ async function findOrderForTransaction(transaction) {
     const candidates = [parts[0]];
     if (parts.length >= 2) candidates.push(`${parts[0]}_${parts[1]}`);
     for (const candidate of candidates) {
-      const byPrefix = await getPaymentOrderByLinkId(candidate);
+      const byPrefix = await getPaymentOrderByLinkId(candidate, opts);
       if (byPrefix) return byPrefix;
     }
   }

@@ -2300,7 +2300,7 @@ async function rebuildSqliteCacheFromFirestore(db) {
       `);
       for (const b of bindings) {
         if (!b.mac_address) continue;
-        const r = insBind.run(b.mac_address, b.comment || '', b.type || 'bypassed', b.address || '', b.server || 'all', b.is_active ? 1 : 0, b.mikrotik_synced ? 1 : 0, b.created_at || new Date().toISOString());
+        const r = insBind.run(b.mac_address, b.comment || '', b.type || 'bypassed', b.address || '', b.server || 'all', b.is_active ? 1 : 0, b.mikrotik_synced === false ? 0 : 1, b.created_at || new Date().toISOString());
         if (r.changes > 0) restored.bindings += 1;
       }
     }
