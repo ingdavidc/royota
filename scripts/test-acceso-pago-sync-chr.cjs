@@ -36,7 +36,7 @@ async function boot() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'royota-pa-'));
   const e = { ...process.env, NODE_ENV: 'production', PORT: String(PORT), DB_PATH: path.join(dir, 'f.db'), RENDER_EXTERNAL_URL: 'https://10.0.2.2:18600', MIKROTIK_CLOUD_SYNC_ONLY: 'true', MIKROTIK_MOCK: 'false',
     JWT_SECRET: 'chrlab-jwt-secret-min-32-characters-long', ADMIN_USER: 'admin', ADMIN_PASS: 'ChrLab!2026', MIKROTIK_SYNC_TOKEN: TOKEN, FIREBASE_SERVICE_ACCOUNT: '', FIREBASE_PROJECT_ID: 'demo-royota-lab',
-    WHATSAPP_ENABLED: 'false', ALERT_ENABLED: 'false', GEMINI_API_KEY: '', ENABLE_LIVE_WOMPI_PAYMENTS: 'false', ENABLE_PAYMENT_ACCESS_INSTALL: 'true', ENABLE_PAYMENT_ACCESS_PROBE: 'true' };
+    WHATSAPP_ENABLED: 'false', ALERT_ENABLED: 'false', GEMINI_API_KEY: '', ENABLE_LIVE_WOMPI_PAYMENTS: 'false', ENABLE_PAYMENT_ACCESS_INSTALL: 'true', ENABLE_PAYMENT_ACCESS_PROBE: 'true', ENABLE_ETAPA5_INSTALL: 'true' };
   proc = spawn('node', ['src/server.js'], { cwd: ROOT, env: e });
   proc.stdout.on('data', (d) => { log += d; }); proc.stderr.on('data', (d) => { log += d; });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(B + '/api/payments/wompi/config')).ok) return; } catch { /* arrancando */ } await sleep(1000); }
@@ -117,6 +117,16 @@ const ruleCounts = async () => ({
   await waitFor(async () => (await access()).state === 'removed', 150, 'removed');
   assert.deepEqual(await ruleCounts(), { filter: 0, mangle: 0 }); assert.equal((await access()).ready, false);
   ok('7. Reversión por SYNC: sin reglas ROYOTA y ready:false (removed)');
+
+  // 8) Etapa 5 por el mismo canal: armar → el router aplica y confirma "ok" tras verificar; reversión → "undone".
+  const e5 = async () => (await (await fetch(B + '/api/mikrotik/etapa5/status', { headers: H })).json());
+  assert.equal((await post('/etapa5/arm')).status, 200);
+  await waitFor(async () => (await e5()).state === 'ok', 150, 'etapa5 ok').catch(async (e) => { throw new Error(e.message.slice(0, 200) + ' E5=' + JSON.stringify(await e5())); });
+  assert.equal((await rest('GET', '/system/script?name=royota-etapa5-undo')).length, 1);
+  assert.equal((await post('/etapa5/undo')).status, 200);
+  await waitFor(async () => (await e5()).state === 'undone', 150, 'etapa5 undone');
+  assert.equal((await rest('GET', '/system/script?name=royota-etapa5-undo')).length, 0);
+  ok('8. Etapa 5 por SYNC: aplicada y confirmada por el router (ok); reversión confirmada (undone)');
 
   await sync(false); proc.kill(); proxy.close(); console.log('OK test-acceso-pago-sync-chr'); setTimeout(() => process.exit(0), 500);
 })().catch((e) => { console.error('FALLO:', e.message); if (proc) proc.kill(); process.exit(1); });

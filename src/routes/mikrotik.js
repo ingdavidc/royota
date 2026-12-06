@@ -24,6 +24,7 @@ const { getDb, getSettings, setSettings } = require('../database');
 const { recordTelemetry, getLatestTelemetry, getTelemetrySnapshot } = require('../services/mikrotik-telemetry');
 const hardening = require('../services/mikrotik-hardening');
 const paymentAccess = require('../services/mikrotik-payment-access');
+const etapa5 = require('../services/mikrotik-etapa5');
 const { timingSafeEqualStr } = require('../utils/helpers');
 const { hasServiceAccount, isFirestoreQuotaBackoffActive } = require('../services/firestore-client');
 const {
@@ -291,6 +292,16 @@ router.post('/payment-access/arm', authRequired, superadminRequired, (_req, res)
 });
 
 // POST /api/mikrotik/payment-access/rollback — Reversión específica (solo objetos ROYOTA del acceso de pago)
+// Etapa 5 (hotspot, perfiles, reloj, vencimientos, Walled Garden): armado y reversión explícitos, solo superadmin.
+for (const [path, fn, msg] of [['/etapa5/arm', () => etapa5.armEtapa5(), 'Etapa 5 armada: se enviará en los próximos ciclos de SYNC.'], ['/etapa5/undo', () => etapa5.armEtapa5Undo(), 'Reversión de la Etapa 5 armada.']]) {
+  router.post(path, authRequired, superadminRequired, (_req, res) => {
+    if (!etapa5.etapa5Enabled()) return res.status(403).json({ error: 'ENABLE_ETAPA5_INSTALL != true' });
+    fn();
+    res.json({ ok: true, message: msg });
+  });
+}
+router.get('/etapa5/status', authRequired, superadminRequired, (_req, res) => res.json({ ok: true, ...etapa5.etapa5Status() }));
+
 router.post('/payment-access/rollback', authRequired, superadminRequired, (_req, res) => {
   if (!paymentAccess.paymentAccessInstallEnabled()) {
     return res.status(403).json({ error: 'Instalación del acceso de pago deshabilitada (ENABLE_PAYMENT_ACCESS_INSTALL != true).' });
@@ -818,6 +829,7 @@ router.get('/sync/ack', async (req, res) => {
   const pcRaw = String(req.query.pc || '').trim();
   const apRaw = String(req.query.ap || '').trim();
   paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''));
+  if (req.query.etapa5) etapa5.acknowledgeEtapa5(String(req.query.etapa5));
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();
     if (req.query.mig === st.sync_mig_id && req.query.probe === st.sync_mig_probe && Number(st.sync_mig_expires || 0) > Date.now()) {
@@ -1002,6 +1014,14 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     }
   }
   const checkoutAckUrl = (process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com') + '/api/mikrotik/sync/ack';
+  if (etapa5.etapa5UndoDue()) {
+    rscCommands += etapa5.buildEtapa5Undo(checkoutAckUrl, activeSyncToken) + '\n';
+  } else if (etapa5.etapa5ApplyDue()) {
+    try {
+      const plans5 = await getPlansLive({ db });
+      rscCommands += etapa5.buildEtapa5Apply(checkoutAckUrl, activeSyncToken, plans5.map((p) => ({ name: resolveEffectiveProfileName(p), duration: p.duration || '1h' }))) + '\n';
+    } catch (e5) { console.error('[Etapa5] no se pudo preparar:', e5.message); }
+  }
   if (paymentAccess.paymentAccessRollbackDue()) {
     rscCommands += paymentAccess.buildPaymentAccessRollback(checkoutAckUrl, activeSyncToken) + '\n';
   } else if (paymentAccess.paymentAccessInstallDue()) {
