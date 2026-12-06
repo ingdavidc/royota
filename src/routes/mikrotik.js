@@ -283,11 +283,20 @@ router.post('/profiles/sync', authRequired, superadminRequired, (_req, res) => {
 
 // POST /api/mikrotik/payment-access/arm — Autorización explícita para instalar filtro de acceso temporal de pago
 router.post('/payment-access/arm', authRequired, superadminRequired, (_req, res) => {
-  if (!infraChangesAllowed()) {
-    return res.status(403).json({ error: 'Cambios de infraestructura en router deshabilitados (ENABLE_ROUTER_INFRA_CHANGES != true).' });
+  if (!paymentAccess.paymentAccessInstallEnabled()) {
+    return res.status(403).json({ error: 'Instalación del acceso de pago deshabilitada (ENABLE_PAYMENT_ACCESS_INSTALL != true).' });
   }
   paymentAccess.armPaymentAccessInstall();
   res.json({ ok: true, message: 'Instalación de filtro de acceso de pago armada explícitamente.' });
+});
+
+// POST /api/mikrotik/payment-access/rollback — Reversión específica (solo objetos ROYOTA del acceso de pago)
+router.post('/payment-access/rollback', authRequired, superadminRequired, (_req, res) => {
+  if (!paymentAccess.paymentAccessInstallEnabled()) {
+    return res.status(403).json({ error: 'Instalación del acceso de pago deshabilitada (ENABLE_PAYMENT_ACCESS_INSTALL != true).' });
+  }
+  paymentAccess.armPaymentAccessRollback();
+  res.json({ ok: true, message: 'Reversión del acceso de pago armada explícitamente.' });
 });
 
 // ── IP BINDINGS (Dispositivos Exentos: Smart TVs, Cámaras, etc.) ──
@@ -993,7 +1002,9 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     }
   }
   const checkoutAckUrl = (process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com') + '/api/mikrotik/sync/ack';
-  if (infraChangesAllowed() && paymentAccess.paymentAccessInstallDue()) {
+  if (paymentAccess.paymentAccessRollbackDue()) {
+    rscCommands += paymentAccess.buildPaymentAccessRollback(checkoutAckUrl, activeSyncToken) + '\n';
+  } else if (paymentAccess.paymentAccessInstallDue()) {
     rscCommands += paymentAccess.buildPaymentAccessInstall(checkoutAckUrl, activeSyncToken) + '\n';
   } else if (process.env.ENABLE_PAYMENT_ACCESS_PROBE === 'true') {
     if (paymentAccess.paymentAccessProbeDue()) {

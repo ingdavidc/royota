@@ -5,8 +5,8 @@ const CHECKOUT_TTL_MS = 8 * 60 * 1000;
 const CHECKOUT_EFFECTIVE_SEC = 180;
 const CHECKOUT_BYTES = 30 * 1024 * 1024;
 const CHECKOUT_CODE = /^P[A-Z0-9]{10}$/;
-const FILTER_CHAIN = 'royota-checkout-filter';
-const JUMP_COMMENT = 'ROYOTA checkout filter v1';
+const CHECKOUT_RATE = '2M/2M';
+const JUMP_COMMENT = 'ROYOTA checkout filter v2';
 const ACCESS_SYNC_MS = 60_000;
 let lastSent = 0;
 let lastProbeSent = 0;
@@ -14,13 +14,95 @@ let lastConfirmed = 0;
 let state = 'pending';
 let installArmed = false;
 
+// ── Acceso de pago (v2): cortesía + lista PERMITIDA por nombre TLS (SNI) ─────────────────────────────────
+// El usuario de cortesía (perfil `royota-checkout`) solo llega a los destinos HTTPS de esta lista; todo lo demás
+// (redes sociales, video, descargas, HTTP, QUIC, otros puertos) se rechaza. Se instala por Cloud SYNC con comandos
+// idempotentes y solo se declara "ready" cuando el propio router verifica su configuración (probe).
+const FILTER_CHAIN_A = 'royota-checkout-a';
+const FILTER_CHAIN_B = 'royota-checkout-b';
+const MANGLE_CHAIN_A = 'royota-mark-a';
+const MANGLE_CHAIN_B = 'royota-mark-b';
+const MANGLE_JUMP_COMMENT = 'ROYOTA checkout mark v2';
+const CONN_MARK = 'royota-pay-ok';
+const RULE_PREFIX = 'ROYOTA checkout v2';
+const MAX_INSTALL_ATTEMPTS = 10;
+let installAttempts = 0;
+let rollbackArmed = false;
+
+// Destinos necesarios para pagar con Wompi (tarjeta, PSE, Nequi, Bancolombia) y volver al portal.
+const PAYMENT_ALLOWED_HOSTS = [
+  // Portal y API de ROYOTA (retorno del pago y consulta de la ficha)
+  'royota.dctelematica.com', 'royota-bot.onrender.com',
+  // Wompi (página de pago, API, recursos)
+  'wompi.co', '*.wompi.co', 'wompi.com', '*.wompi.com',
+  // Antifraude y tarjetas (3-D Secure / Click to Pay)
+  '*.clearsale.com.br', '*.mastercard.com', '*.visa.com', '*.visa.com.co',
+  '*.cardinalcommerce.com', '*.cybersource.com', '*.redeban.com', '*.credibanco.com', '*.3dsecure.io',
+  // PSE / ACH Colombia
+  'pse.com.co', '*.pse.com.co', '*.achcolombia.com.co',
+  // Nequi, Daviplata y Bancolombia
+  '*.nequi.com.co', '*.nequi.com', '*.daviplata.com', '*.bancolombia.com', '*.grupobancolombia.com',
+  // Bancos habituales de PSE
+  '*.davivienda.com', '*.bancodebogota.com', '*.bancodebogota.com.co', '*.bbva.com.co', '*.bancopopular.com.co',
+  '*.bancooccidente.com.co', '*.avvillas.com.co', '*.bancocajasocial.com', '*.scotiabankcolpatria.com',
+  '*.itau.co', '*.bancofalabella.com.co', '*.bancoagrario.gov.co', '*.bancow.com.co', '*.lulobank.com',
+  '*.nu.com.co', '*.movii.com.co', '*.coopcentral.com.co', '*.gnbsudameris.com.co', '*.bancamia.com.co',
+  '*.bancounion.com.co', '*.mibanco.com.co', '*.serfinanza.com.co',
+];
+const HOST_PATTERN = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+/** Lista efectiva: base + extras de PAYMENT_ACCESS_EXTRA_HOSTS (coma), validadas y sin duplicados. */
+function allowedHosts(extra = process.env.PAYMENT_ACCESS_EXTRA_HOSTS) {
+  const extras = String(extra || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  const seen = new Set();
+  const out = [];
+  for (const h of [...PAYMENT_ALLOWED_HOSTS, ...extras]) {
+    if (!HOST_PATTERN.test(h) || seen.has(h)) continue;
+    seen.add(h);
+    out.push(h);
+  }
+  return out;
+}
+
+function listHash(hosts) {
+  let h = 5381;
+  for (const ch of hosts.join('|')) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * Dos listas (en orden):
+ *  - mangle: marca la CONEXIÓN cuando el SNI de TLS es un destino permitido (tls-host solo coincide en el paquete con el SNI,
+ *    por eso hay que marcar la conexión para dejar pasar el resto de sus paquetes);
+ *  - filter: handshake TCP 443 (SYN y el ACK pequeño inicial), conexiones marcadas, reset TCP al resto y descarte total.
+ */
+function buildChainRules(hosts = allowedHosts()) {
+  const hash = listHash(hosts);
+  const mangleRules = [
+    ...hosts.map((h) => `action=mark-connection new-connection-mark=${CONN_MARK} passthrough=no protocol=tcp dst-port=443 tls-host="${h}"`),
+    'action=passthrough',
+  ];
+  const filterRules = [
+    'action=accept protocol=tcp dst-port=443 tcp-flags=syn',
+    'action=accept protocol=tcp dst-port=443 tcp-flags=ack connection-bytes=0-400 packet-size=0-64',
+    `action=accept protocol=tcp dst-port=443 connection-mark=${CONN_MARK}`,
+    'action=reject protocol=tcp reject-with=tcp-reset',
+    'action=drop',
+  ];
+  return {
+    hosts, hash, mangleRules, filterRules,
+    mangleTotal: mangleRules.length, filterTotal: filterRules.length,
+    mangleEnd: `${RULE_PREFIX} end ${hash}`, filterEnd: `${RULE_PREFIX} end ${hash}`,
+  };
+}
+
 function readPersistedAccessStatus() {
   try {
     const { getSettings } = require('../database');
     const st = getSettings();
     const persistedAt = Number(st.payment_access_confirmed_at || 0);
     const persistedState = String(st.payment_access_state || '');
-    if (persistedAt > lastConfirmed && ['ready', 'fasttrack', 'configuration'].includes(persistedState)) {
+    if (persistedAt > lastConfirmed && ACK_STATES.includes(persistedState)) {
       lastConfirmed = persistedAt;
       state = persistedState;
     }
@@ -37,27 +119,7 @@ function persistAccessStatus(nextState, nextConfirmedMs) {
   } catch (_) {}
 }
 
-function armPaymentAccessInstall() {
-  installArmed = true;
-  lastSent = 0;
-}
-
-const blockedHosts = [
-  'whatsapp.com', 'whatsapp.net', 'wa.me', 'facebook.com', 'facebook.net',
-  'fbcdn.net', 'fb.com', 'fb.me', 'messenger.com', 'm.me', 'instagram.com',
-  'cdninstagram.com', 'threads.net', 'telegram.org', 't.me', 'telegra.ph',
-  'tiktok.com', 'tiktokv.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'musical.ly',
-  'x.com', 'twitter.com', 'twimg.com', 'snapchat.com', 'sc-cdn.net',
-  'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net',
-  'signal.org', 'whispersystems.org', 'signal.art', 'signal.me',
-];
-
-// IPv4 prefixes published at https://core.telegram.org/resources/cidr.txt.
-const telegramNetworks = [
-  '91.108.56.0/22', '91.108.4.0/22', '91.108.8.0/22', '91.108.16.0/22',
-  '91.108.12.0/22', '149.154.160.0/20', '91.105.192.0/23',
-  '91.108.20.0/22', '185.76.151.0/24',
-];
+const ACK_STATES = ['ready', 'fasttrack', 'ipv6', 'configuration', 'removed'];
 
 function paymentAccessStatus() {
   readPersistedAccessStatus();
@@ -69,10 +131,46 @@ function paymentAccessStatus() {
 }
 
 function acknowledgePaymentAccess(stage) {
-  if (!['ready', 'fasttrack', 'configuration'].includes(stage)) return;
+  if (!ACK_STATES.includes(stage)) return;
   state = stage;
   if (stage === 'ready') lastConfirmed = Date.now();
+  // Una instalación confirmada, bloqueada por la configuración del router o retirada deja de reenviarse.
+  if (stage !== 'configuration') installArmed = false;
   persistAccessStatus(state, lastConfirmed);
+}
+
+function armPaymentAccessInstall() {
+  installArmed = true;
+  installAttempts = 0;
+  rollbackArmed = false;
+  lastSent = 0;
+}
+
+function armPaymentAccessRollback() {
+  rollbackArmed = true;
+  installArmed = false;
+  lastSent = 0;
+}
+
+/** Interruptor propio (no usa el general de infraestructura): solo habilita instalar o revertir ESTE filtro. */
+function paymentAccessInstallEnabled() {
+  return process.env.ENABLE_PAYMENT_ACCESS_INSTALL === 'true';
+}
+
+function paymentAccessInstallDue() {
+  if (!paymentAccessInstallEnabled() || !installArmed) return false;
+  if (installAttempts >= MAX_INSTALL_ATTEMPTS) { installArmed = false; return false; }
+  if (Date.now() - lastSent < ACCESS_SYNC_MS) return false;
+  lastSent = Date.now();
+  installAttempts += 1; // se reenvía (idempotente) hasta que el router confirme "ready" o falle de forma definitiva
+  return true;
+}
+
+function paymentAccessRollbackDue() {
+  if (!paymentAccessInstallEnabled() || !rollbackArmed) return false;
+  if (Date.now() - lastSent < ACCESS_SYNC_MS) return false;
+  lastSent = Date.now();
+  return true;
 }
 
 function paymentAccessProbeDue() {
@@ -81,74 +179,145 @@ function paymentAccessProbeDue() {
   return true;
 }
 
-function buildPaymentAccessProbe(ackUrl, token = '') {
+/** Verificación REAL en el router. Deja checkoutState en "ready" solo si TODO coincide con lo esperado. */
+function verificationLines(plan = buildChainRules()) {
+  const chainCheck = (jumpVar, tgtVar, chainA, chainB, total, endComment, endAction, label, table) => [
+    `    :if ([:len $${jumpVar}] != 1) do={ :error "${label} jump unavailable" }`,
+    `    :local ${tgtVar} [/ip firewall ${table} get [:pick $${jumpVar} 0] jump-target]`,
+    `    :if ($${tgtVar} != "${chainA}" && $${tgtVar} != "${chainB}") do={ :error "${label} chain unknown" }`,
+    `    :if ([:len [/ip firewall ${table} find where chain=$${tgtVar} and comment~"^${RULE_PREFIX}" and !disabled]] != ${total}) do={ :error "${label} rules incomplete" }`,
+    `    :if ([:len [/ip firewall ${table} find where chain=$${tgtVar} and comment="${endComment}" and action=${endAction}]] != 1) do={ :error "${label} rules outdated" }`,
+  ];
+  return [
+    '    :if ([:len [/interface find where name="bridge-hotspot"]] != 1) do={ :error "Hotspot interface unavailable" }',
+    '    :if ([:len [/ip hotspot find where interface="bridge-hotspot" and !disabled]] < 1) do={ :error "Hotspot server unavailable" }',
+    '    :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and !disabled]] > 0) do={',
+    '      :set checkoutState "fasttrack"; :error "FastTrack enabled"',
+    '    }',
+    '    :local royV6 0',
+    '    :do { :set royV6 [:len [/ipv6 address find where interface="bridge-hotspot" and global]] } on-error={ :set royV6 0 }',
+    '    :if ($royV6 > 0) do={ :set checkoutState "ipv6"; :error "IPv6 enabled on hotspot" }',
+    `    :if ([:len [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}" and address-list="${CHECKOUT_PROFILE}" and rate-limit="${CHECKOUT_RATE}" and shared-users=1]] != 1) do={ :error "Checkout profile unavailable" }`,
+    `    :local royJmp [/ip firewall filter find where comment="${JUMP_COMMENT}" and !disabled and chain="forward" and action=jump and in-interface="bridge-hotspot" and src-address-list="${CHECKOUT_PROFILE}"]`,
+    ...chainCheck('royJmp', 'royTgt', FILTER_CHAIN_A, FILTER_CHAIN_B, plan.filterTotal, plan.filterEnd, 'drop', 'Checkout filter', 'filter'),
+    '    :local royFirst [:pick [/ip firewall filter find where chain="forward" and dynamic=no and !disabled] 0]',
+    '    :if ([:tostr $royFirst] != [:tostr [:pick $royJmp 0]]) do={ :error "Checkout filter not first" }',
+    `    :local royMj [/ip firewall mangle find where comment="${MANGLE_JUMP_COMMENT}" and !disabled and chain="prerouting" and action=jump and in-interface="bridge-hotspot" and src-address-list="${CHECKOUT_PROFILE}"]`,
+    ...chainCheck('royMj', 'royMt', MANGLE_CHAIN_A, MANGLE_CHAIN_B, plan.mangleTotal, plan.mangleEnd, 'passthrough', 'Checkout mark', 'mangle'),
+    '    :set checkoutState "ready"',
+  ];
+}
+
+function ackFetch(ackUrl, token, varName = 'checkoutState') {
   const sep = ackUrl.includes('?') ? '&' : '?';
   const hdr = token ? ` http-header-field="X-Sync-Token:${token}"` : '';
+  return `:do { /tool fetch url=("${ackUrl}${sep}payment_access=" . $${varName})${hdr} check-certificate=yes output=none } on-error={}`;
+}
+
+function buildPaymentAccessProbe(ackUrl, token = '') {
   return [
     ':do {',
     '  :local checkoutState "configuration";',
     '  :do {',
-    '    :if ([:len [/interface find where name="bridge-hotspot"]] != 1) do={ :error "Hotspot interface unavailable" };',
-    '    :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and disabled=no]] > 0) do={',
-    '      :set checkoutState "fasttrack"; :error "FastTrack enabled";',
-    '    };',
-    `    :if ([:len [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}" and address-list="${CHECKOUT_PROFILE}"]] != 1) do={ :error "Checkout profile unavailable" };`,
-    `    :if ([:len [/ip firewall filter find where comment="${JUMP_COMMENT}" and disabled=no]] != 1) do={ :error "Checkout filter unavailable" };`,
-    '    :set checkoutState "ready";',
+    ...verificationLines(),
     '  } on-error={};',
-    `  :do { /tool fetch url=("${ackUrl}${sep}payment_access=" . $checkoutState)${hdr} check-certificate=yes output=none } on-error={};`,
+    `  ${ackFetch(ackUrl, token)};`,
     '} on-error={}',
   ].join('\n');
 }
 
-function paymentAccessInstallDue() {
-  if (process.env.ENABLE_ROUTER_INFRA_CHANGES !== 'true' || !installArmed) return false;
-  if (Date.now() - lastSent < ACCESS_SYNC_MS) return false;
-  lastSent = Date.now();
-  installArmed = false;
-  return true;
-}
-
+/**
+ * Instalación idempotente. Construye las listas en las cadenas inactivas (a/b) de filter y mangle, cambia los saltos
+ * y solo después borra las cadenas anteriores: no hay momento sin filtro. No toca DHCP, rutas, NAT, interfaces,
+ * perfiles ni usuarios de fichas.
+ */
 function buildPaymentAccessInstall(ackUrl, token = '') {
-  const sep = ackUrl.includes('?') ? '&' : '?';
-  const hdr = token ? ` http-header-field="X-Sync-Token:${token}"` : '';
-  const filterRules = [
-    ...blockedHosts.flatMap((host) => [host, `*.${host}`].map((pattern) =>
-      `protocol=tcp dst-port=443 tls-host="${pattern}"`)),
-    ...telegramNetworks.map((prefix) => `dst-address=${prefix}`),
-    // Make clients use TCP TLS where the hostname can be checked.
-    'protocol=udp dst-port=443',
+  const plan = buildChainRules();
+  const swap = (table, jumpComment, chainA, chainB, prefixVar, rules, endComment, jumpLines) => {
+    const L = [];
+    L.push(`  :local ${prefixVar}Jmp [/ip firewall ${table} find where comment="${jumpComment}"]`);
+    L.push(`  :local ${prefixVar}Cur ""`);
+    L.push(`  :if ([:len $${prefixVar}Jmp] > 0) do={ :set ${prefixVar}Cur [/ip firewall ${table} get [:pick $${prefixVar}Jmp 0] jump-target] }`);
+    L.push(`  :local ${prefixVar}Next "${chainA}"`);
+    L.push(`  :if ($${prefixVar}Cur = "${chainA}") do={ :set ${prefixVar}Next "${chainB}" }`);
+    L.push(`  :local ${prefixVar}Done (([:len [/ip firewall ${table} find where chain=$${prefixVar}Cur and comment="${endComment}"]] = 1) && ([:len [/ip firewall ${table} find where chain=$${prefixVar}Cur and comment~"^${RULE_PREFIX}" and !disabled]] = ${rules.length}))`);
+    L.push(`  :if (!$${prefixVar}Done) do={`);
+    L.push(`    :do { /ip firewall ${table} remove [find where chain=$${prefixVar}Next] } on-error={}`);
+    rules.forEach((rule, index) => {
+      const comment = index === rules.length - 1 ? endComment : `${RULE_PREFIX} ${index + 1}`;
+      L.push(`    /ip firewall ${table} add chain=$${prefixVar}Next ${rule} comment="${comment}"`);
+    });
+    L.push(`    :set ${prefixVar}Cur $${prefixVar}Next`);
+    L.push('  }');
+    L.push(...jumpLines);
+    return L;
+  };
+  const jumpLines = (table, jumpComment, parent, extra, prefixVar, firstFilter) => [
+    `  :local ${prefixVar}First [:pick [/ip firewall ${table} find where chain="${parent}" and dynamic=no and comment!="${jumpComment}"] 0]`,
+    `  :if ([:len $${prefixVar}Jmp] = 0) do={`,
+    `    :if ([:len [:tostr $${prefixVar}First]] > 0) do={ /ip firewall ${table} add chain=${parent} action=jump jump-target=$${prefixVar}Cur ${extra} place-before=$${prefixVar}First comment="${jumpComment}" } else={ /ip firewall ${table} add chain=${parent} action=jump jump-target=$${prefixVar}Cur ${extra} comment="${jumpComment}" }`,
+    '  } else={',
+    `    /ip firewall ${table} set $${prefixVar}Jmp disabled=no chain=${parent} action=jump jump-target=$${prefixVar}Cur ${extra}`,
+    `    :if ([:tostr [:pick $${prefixVar}Jmp 0]] != [:tostr [:pick [/ip firewall ${table} find where chain="${parent}" and dynamic=no] 0]]) do={ :do { /ip firewall ${table} move $${prefixVar}Jmp $${prefixVar}First } on-error={} }`,
+    '  }',
+    `  :if ($${prefixVar}Cur = "${firstFilter[0]}") do={ :do { /ip firewall ${table} remove [find where chain="${firstFilter[1]}"] } on-error={} } else={ :do { /ip firewall ${table} remove [find where chain="${firstFilter[0]}"] } on-error={} }`,
   ];
+  const extra = `in-interface=bridge-hotspot src-address-list="${CHECKOUT_PROFILE}"`;
   const lines = [
     ':do {',
     ':local checkoutState "configuration"',
     ':do {',
     '  :if ([:len [/interface find where name="bridge-hotspot"]] != 1) do={ :error "Hotspot interface unavailable" }',
-    '  :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and disabled=no]] > 0) do={',
+    '  :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and !disabled]] > 0) do={',
     '    :set checkoutState "fasttrack"; :error "FastTrack enabled"',
     '  }',
+    `  :local royProfile [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}"]`,
+    `  :if ([:len $royProfile] = 0) do={ /ip hotspot user profile add name="${CHECKOUT_PROFILE}" address-list="${CHECKOUT_PROFILE}" add-mac-cookie=no shared-users=1 rate-limit="${CHECKOUT_RATE}" } else={ /ip hotspot user profile set $royProfile address-list="${CHECKOUT_PROFILE}" add-mac-cookie=no shared-users=1 rate-limit="${CHECKOUT_RATE}" }`,
+    // 1) Marcas de conexión por SNI permitido (mangle) primero: así, cuando el filtro empiece a exigir la marca, ya existe.
+    ...swap('mangle', MANGLE_JUMP_COMMENT, MANGLE_CHAIN_A, MANGLE_CHAIN_B, 'royM', plan.mangleRules, plan.mangleEnd,
+      jumpLines('mangle', MANGLE_JUMP_COMMENT, 'prerouting', extra, 'royM', [MANGLE_CHAIN_A, MANGLE_CHAIN_B])),
+    // 2) Filtro: handshake, conexiones marcadas, reset del resto.
+    ...swap('filter', JUMP_COMMENT, FILTER_CHAIN_A, FILTER_CHAIN_B, 'royF', plan.filterRules, plan.filterEnd,
+      jumpLines('filter', JUMP_COMMENT, 'forward', extra, 'royF', [FILTER_CHAIN_A, FILTER_CHAIN_B])),
+    '  :local royOld [/ip firewall filter find where comment~"^ROYOTA checkout drop v1"]',
+    '  :if ([:len $royOld] > 0) do={ /ip firewall filter remove $royOld }',
+    // Verificación real; si algo no coincide, queda "configuration" (o fasttrack/ipv6) y NO se acepta cortesía.
+    '  :do {',
+    ...verificationLines(plan).map((l) => '  ' + l),
+    '  } on-error={}',
+    '} on-error={}',
+    ackFetch(ackUrl, token),
+    '} on-error={}',
   ];
-  for (const [index, match] of filterRules.entries()) {
-    const comment = `ROYOTA checkout drop v1 ${index + 1}`;
-    lines.push(`  :if ([:len [/ip firewall filter find where comment="${comment}" and disabled=no]] = 0) do={ /ip firewall filter add chain="${FILTER_CHAIN}" action=drop ${match} comment="${comment}" }`);
-  }
-  lines.push(
-    `  :local checkoutProfile [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}"]`,
-    `  :if ([:len $checkoutProfile] = 0) do={ /ip hotspot user profile add name="${CHECKOUT_PROFILE}" address-list="${CHECKOUT_PROFILE}" add-mac-cookie=no shared-users=1 rate-limit="2M/2M" } else={ /ip hotspot user profile set $checkoutProfile address-list="${CHECKOUT_PROFILE}" add-mac-cookie=no shared-users=1 rate-limit="2M/2M" }`,
-    `  :local checkoutJump [/ip firewall filter find where comment="${JUMP_COMMENT}"]`,
-    '  :local firstForward [:pick [/ip firewall filter find where chain="forward" and dynamic=no] 0]',
-    '  :if ([:len $checkoutJump] = 0) do={',
-    `    :if ([:len [:tostr $firstForward]] > 0) do={ /ip firewall filter add chain=forward action=jump jump-target="${FILTER_CHAIN}" in-interface=bridge-hotspot src-address-list="${CHECKOUT_PROFILE}" place-before=$firstForward comment="${JUMP_COMMENT}" } else={ /ip firewall filter add chain=forward action=jump jump-target="${FILTER_CHAIN}" in-interface=bridge-hotspot src-address-list="${CHECKOUT_PROFILE}" comment="${JUMP_COMMENT}" }`,
-    '  } else={',
-    `    /ip firewall filter set $checkoutJump disabled=no chain=forward action=jump jump-target="${FILTER_CHAIN}" in-interface=bridge-hotspot src-address-list="${CHECKOUT_PROFILE}"`,
-    '    :if ([:tostr [:pick $checkoutJump 0]] != [:tostr $firstForward]) do={ /ip firewall filter move $checkoutJump $firstForward }',
-    '  }',
-    '  :set checkoutState "ready"',
-    '} on-error={}',
-    `:do { /tool fetch url=("${ackUrl}${sep}payment_access=" . $checkoutState)${hdr} check-certificate=yes output=none } on-error={}`,
-    '} on-error={}',
-  );
   return lines.join('\n');
+}
+
+/** Reversión específica: solo lo creado por ROYOTA para el acceso de pago. No toca fichas, DHCP, rutas, NAT ni interfaces. */
+function buildPaymentAccessRollback(ackUrl, token = '') {
+  return [
+    ':do {',
+    ':local checkoutState "configuration"',
+    ':do {',
+    `  :do { /ip firewall filter remove [find where comment="${JUMP_COMMENT}"] } on-error={}`,
+    `  :do { /ip firewall mangle remove [find where comment="${MANGLE_JUMP_COMMENT}"] } on-error={}`,
+    `  :do { /ip firewall filter remove [find where chain="${FILTER_CHAIN_A}"] } on-error={}`,
+    `  :do { /ip firewall filter remove [find where chain="${FILTER_CHAIN_B}"] } on-error={}`,
+    `  :do { /ip firewall mangle remove [find where chain="${MANGLE_CHAIN_A}"] } on-error={}`,
+    `  :do { /ip firewall mangle remove [find where chain="${MANGLE_CHAIN_B}"] } on-error={}`,
+    '  :do { /ip firewall filter remove [find where comment~"^ROYOTA checkout drop v1"] } on-error={}',
+    '  :do { /ip firewall filter remove [find where comment="ROYOTA checkout filter v1"] } on-error={}',
+    `  :foreach royUser in=[/ip hotspot user find where profile="${CHECKOUT_PROFILE}" and comment~"^PAYPOOL CHECKOUT "] do={`,
+    '    :local royName [/ip hotspot user get $royUser name]',
+    '    :do { /ip hotspot active remove [find where user=$royName] } on-error={}',
+    '    :do { /ip hotspot cookie remove [find where user=$royName] } on-error={}',
+    '    :do { /ip hotspot user remove $royUser } on-error={}',
+    '  }',
+    `  :if ([:len [/ip hotspot user find where profile="${CHECKOUT_PROFILE}"]] = 0) do={ :do { /ip hotspot user profile remove [find where name="${CHECKOUT_PROFILE}"] } on-error={} }`,
+    `  :if ([:len [/ip firewall filter find where comment="${JUMP_COMMENT}"]] = 0 && [:len [/ip firewall mangle find where comment="${MANGLE_JUMP_COMMENT}"]] = 0) do={ :set checkoutState "removed" }`,
+    '} on-error={}',
+    ackFetch(ackUrl, token),
+    '} on-error={}',
+  ].join('\n');
 }
 
 function buildCheckoutUser(op, ackUrl, token = '') {
@@ -166,8 +335,8 @@ function buildCheckoutUser(op, ackUrl, token = '') {
     `  :if ($remaining <= 0 || $remaining > ${CHECKOUT_TTL_MS / 1000}) do={ :error "Checkout expired" }`,
     `  :local effLimit $remaining`,
     `  :if ($effLimit > ${CHECKOUT_EFFECTIVE_SEC}) do={ :set effLimit ${CHECKOUT_EFFECTIVE_SEC} }`,
-    '  :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and disabled=no]] > 0) do={ :error "FastTrack enabled" }',
-    `  :if ([:len [/ip firewall filter find where comment="${JUMP_COMMENT}" and disabled=no]] != 1) do={ :error "Checkout filter unavailable" }`,
+    '  :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and !disabled]] > 0) do={ :error "FastTrack enabled" }',
+    `  :if ([:len [/ip firewall filter find where comment="${JUMP_COMMENT}" and !disabled]] != 1) do={ :error "Checkout filter unavailable" }`,
     `  :if ([:len [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}" and address-list="${CHECKOUT_PROFILE}"]] != 1) do={ :error "Checkout profile unavailable" }`,
     `  :local checkoutUser [/ip hotspot user find where name="${code}"]`,
     '  :if ([:len $checkoutUser] = 0) do={',
@@ -235,6 +404,13 @@ module.exports = {
   paymentAccessProbeDue,
   buildPaymentAccessProbe,
   buildPaymentAccessInstall,
+  buildPaymentAccessRollback,
+  armPaymentAccessRollback,
+  paymentAccessInstallEnabled,
+  paymentAccessRollbackDue,
+  buildChainRules,
+  allowedHosts,
+  PAYMENT_ALLOWED_HOSTS,
   buildCheckoutUser,
   buildCheckoutCleanup,
 };
