@@ -27,6 +27,16 @@ const {
 const { CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
 const { getBogotaMidnightMs } = require('../utils/helpers');
 const { getDb } = require('../database');
+const { timingSafeEqual } = require('crypto');
+
+// Compra controlada de prueba: con las compras públicas apagadas (online_purchase_active=0) solo se crea una orden
+// real si la petición trae el encabezado X-Royota-Test igual a WOMPI_CONTROLLED_TEST_KEY (variable segura de Render).
+function isControlledTestRequest(req) {
+  const key = String(process.env.WOMPI_CONTROLLED_TEST_KEY || '');
+  const given = String(req.headers['x-royota-test'] || '');
+  if (key.length < 16 || given.length !== key.length) return false;
+  return timingSafeEqual(Buffer.from(given), Buffer.from(key));
+}
 
 const router = Router();
 
@@ -222,21 +232,35 @@ router.post('/wompi/create-order', async (req, res) => {
     if (!plan) {
       return res.status(404).json({ error: 'Plan no encontrado o no disponible' });
     }
-    if (!isPlanAvailableOnline(plan)) {
+    const liveEnabled = process.env.ENABLE_LIVE_WOMPI_PAYMENTS === 'true';
+    const liveSettings = liveEnabled ? await getSettingsLive({ db }) : {};
+    const publicOpen = liveEnabled && !['0', 0, 'false', false].includes(liveSettings.online_purchase_active);
+    const controlled = liveEnabled && !publicOpen && isControlledTestRequest(req);
+    if (!isPlanAvailableOnline(plan) && !controlled) {
       return res.status(422).json({
         reason: 'CASH_ONLY_PLAN',
         error: 'Este plan se compra en una caseta. Los pagos en línea están disponibles desde $5.000 COP.',
       });
     }
 
-    const mode = await wompiService.getEffectiveWompiConfig();
-    if (mode.mode !== 'sandbox') {
-      return res.status(403).json({ error: 'Pagos reales temporalmente pausados por seguridad. Compra en caseta.' });
+    let orderMode = 'sandbox';
+    if (liveEnabled && (publicOpen || controlled)) {
+      const prod = await wompiService.getEffectiveWompiConfig('production');
+      if (!prod.privateKey || !prod.eventsSecret || !prod.publicKey) {
+        return res.status(503).json({ error: 'Pagos en línea no disponibles por configuración incompleta. Compra en caseta.' });
+      }
+      orderMode = 'production';
+      if (controlled) console.log('[Wompi] Orden de prueba controlada solicitada.');
+    } else {
+      const mode = await wompiService.getEffectiveWompiConfig();
+      if (mode.mode !== 'sandbox') {
+        return res.status(403).json({ error: 'Pagos reales temporalmente pausados por seguridad. Compra en caseta.' });
+      }
     }
 
     const now = new Date();
     const order = await wompiService.createPaymentOrder({
-      overrideMode: 'sandbox',
+      overrideMode: orderMode,
       plan,
       clientPhone: String(client_phone).trim(),
       clientMac: String(client_mac).trim(),
