@@ -201,7 +201,9 @@ async function getDoc(relPath) {
 async function setDoc(relPath, dataObj, options = {}) {
   const flat = sanitizeFlatFields(dataObj);
   if (options.updateTime) {
-    const cleanRel = normalizeRelPath(relPath).replace(/^\/+/, '');
+    // El nombre del recurso va en el cuerpo JSON (no en la URL): los ids con caracteres codificados (p. ej. MAC) deben ir sin codificar.
+    const cleanRel = normalizeRelPath(relPath).replace(/^\/+/, '')
+      .split('/').map((seg) => { try { return decodeURIComponent(seg); } catch { return seg; } }).join('/');
     const write = {
       update: {
         name: getDocumentResourceName(cleanRel),
