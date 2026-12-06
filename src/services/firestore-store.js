@@ -2197,30 +2197,67 @@ async function persistManualSaleToFirestore({ voucher, amount, paymentMethod = '
 let _sqliteRebuildDone = false;
 let _sqliteRebuildPromise = null;
 
+/**
+ * Traduce el identificador de plan de Firestore (texto) al id numérico local, que exige la clave foránea.
+ * Reutiliza el plan local equivalente o lo crea. Una referencia desconocida va a un plan inactivo sin perfil,
+ * para que nunca se aprovisione en el router con un plan equivocado.
+ */
+function buildLocalPlanResolver(db, remotePlans) {
+  const byId = db.prepare('SELECT id FROM plans WHERE id = ?');
+  const byShape = db.prepare('SELECT id FROM plans WHERE name = ? COLLATE NOCASE AND duration = ? AND price = ?');
+  const insert = db.prepare(`
+    INSERT INTO plans (name, duration, speed_limit, price, shared_users, profile_name, is_active)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const refresh = db.prepare('UPDATE plans SET speed_limit = ?, profile_name = ? WHERE id = ?');
+  const map = new Map();
+  for (const p of remotePlans) {
+    const name = String(p.name || '').trim();
+    if (!name) continue;
+    const duration = String(p.duration || '1h');
+    const price = Math.max(0, Number(p.price || 0));
+    const speed = String(p.speed_limit || '2M/3M');
+    const profile = String(p.profile_name || 'default');
+    const numeric = /^\d+$/.test(String(p._id)) ? byId.get(Number(p._id)) : null;
+    let local = numeric || byShape.get(name, duration, price);
+    if (local) {
+      refresh.run(speed, profile, local.id);
+    } else {
+      local = { id: insert.run(name, duration, speed, price, Math.max(1, Number(p.shared_users || 1)), profile, Number(p.is_active ?? 1) ? 1 : 0).lastInsertRowid };
+    }
+    map.set(String(p._id), Number(local.id));
+  }
+  let unknownId = null;
+  return (ref) => {
+    const key = String(ref ?? '');
+    if (map.has(key)) return map.get(key);
+    if (/^\d+$/.test(key) && byId.get(Number(key))) return Number(key);
+    if (unknownId === null) {
+      const label = '(plan no identificado)';
+      const row = byShape.get(label, '1h', 0);
+      unknownId = Number(row ? row.id : insert.run(label, '1h', '', 0, 1, 'default', 0).lastInsertRowid);
+    }
+    return unknownId;
+  };
+}
+
 async function rebuildSqliteCacheFromFirestore(db) {
   if (!db || !hasServiceAccount() || isFirestoreQuotaBackoffActive()) return { rebuilt: false };
 
-  const counts = {
-    admins: db.prepare('SELECT COUNT(*) AS c FROM admins').get()?.c || 0,
-    batches: db.prepare('SELECT COUNT(*) AS c FROM voucher_batches').get()?.c || 0,
-    vouchers: db.prepare('SELECT COUNT(*) AS c FROM vouchers').get()?.c || 0,
-    sales: db.prepare('SELECT COUNT(*) AS c FROM sales').get()?.c || 0,
-    bindings: db.prepare('SELECT COUNT(*) AS c FROM ip_bindings').get()?.c || 0,
-    removals: db.prepare('SELECT COUNT(*) AS c FROM pending_removals').get()?.c || 0,
-    audits: db.prepare('SELECT COUNT(*) AS c FROM admin_audit_log').get()?.c || 0,
-  };
-
   let restored = { admins: 0, batches: 0, vouchers: 0, sales: 0, bindings: 0, removals: 0, audits: 0 };
   try {
-    const [admins, batches, vouchers, sales, bindings, removals, audits] = await Promise.all([
-      counts.admins <= 1 ? listCollection('admins', 50) : Promise.resolve([]),
-      counts.batches === 0 ? listCollection('voucher_batches', 200) : Promise.resolve([]),
-      counts.vouchers === 0 ? listCollection('vouchers', 500) : Promise.resolve([]),
-      counts.sales === 0 ? listCollection('sales', 500) : Promise.resolve([]),
-      counts.bindings === 0 ? listCollection('ip_bindings', 200) : Promise.resolve([]),
-      counts.removals === 0 ? listCollection('pending_removals', 100) : Promise.resolve([]),
-      counts.audits === 0 ? listCollection('admin_audit_log', 200) : Promise.resolve([]),
+    // Siempre se leen todas las colecciones: así se recuperan las filas que falten en tablas parcialmente pobladas.
+    const [plans, admins, batches, vouchers, sales, bindings, removals, audits] = await Promise.all([
+      listCollection('plans', 100),
+      listCollection('admins', 50),
+      listCollection('voucher_batches', 200),
+      listCollection('vouchers', 500),
+      listCollection('sales', 500),
+      listCollection('ip_bindings', 200),
+      listCollection('pending_removals', 100),
+      listCollection('admin_audit_log', 200),
     ]);
+    const localPlanId = buildLocalPlanResolver(db, plans);
 
     if (admins.length) {
       const insAdmin = db.prepare(`
@@ -2245,9 +2282,10 @@ async function rebuildSqliteCacheFromFirestore(db) {
         VALUES (?, ?, ?, ?, ?, ?)
       `);
       for (const b of batches) {
-        const numId = parseInt(b.batch_id || b._id, 10);
-        if (!Number.isInteger(numId)) continue;
-        const r = insBatch.run(numId, parseInt(b.plan_id, 10) || 1, Number(b.quantity || 1), b.prefix || '', b.note || '', b.created_at || new Date().toISOString());
+        const rawId = String(b.batch_id || b._id || '');
+        if (!/^\d+$/.test(rawId)) continue;
+        const numId = parseInt(rawId, 10);
+        const r = insBatch.run(numId, localPlanId(b.plan_id), Number(b.quantity || 1), b.prefix || '', b.note || '', b.created_at || new Date().toISOString());
         if (r.changes > 0) restored.batches += 1;
       }
     }
@@ -2257,12 +2295,14 @@ async function rebuildSqliteCacheFromFirestore(db) {
         INSERT OR IGNORE INTO vouchers (code, plan_id, batch_id, status, sold_at, activated_at, expires_at, payment_method, mikrotik_synced, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
+      const findBatch = db.prepare('SELECT id FROM voucher_batches WHERE id = ?');
       for (const v of vouchers) {
         if (!v.code) continue;
-        const batchNum = /^\d+$/.test(String(v.batch_id || '')) ? parseInt(v.batch_id, 10) : null;
+        const rawBatch = /^\d+$/.test(String(v.batch_id || '')) ? parseInt(v.batch_id, 10) : null;
+        const batchNum = rawBatch && findBatch.get(rawBatch) ? rawBatch : null;
         const r = insVoucher.run(
           v.code,
-          parseInt(v.plan_id, 10) || 1,
+          localPlanId(v.plan_id),
           batchNum,
           v.status || 'available',
           v.sold_at || null,
@@ -2288,7 +2328,7 @@ async function rebuildSqliteCacheFromFirestore(db) {
         const vRow = s.voucher_code ? findVid.get(s.voucher_code) : null;
         if (!vRow) continue;
         if (existingSale.get(vRow.id)) continue;
-        const r = insSale.run(vRow.id, parseInt(s.plan_id, 10) || 1, Number(s.amount || 0), s.payment_method || 'cash', s.notes || '', s.created_at || new Date().toISOString());
+        const r = insSale.run(vRow.id, localPlanId(s.plan_id), Number(s.amount || 0), s.payment_method || 'cash', s.notes || '', s.created_at || new Date().toISOString());
         if (r.changes > 0) restored.sales += 1;
       }
     }
@@ -2307,8 +2347,9 @@ async function rebuildSqliteCacheFromFirestore(db) {
 
     if (removals.length) {
       const insRem = db.prepare('INSERT OR IGNORE INTO pending_removals (mac_address, created_at) VALUES (?, ?)');
+      const hasRem = db.prepare('SELECT 1 FROM pending_removals WHERE mac_address = ?');
       for (const rem of removals) {
-        if (!rem.mac_address) continue;
+        if (!rem.mac_address || hasRem.get(rem.mac_address)) continue;
         const r = insRem.run(rem.mac_address, rem.created_at || new Date().toISOString());
         if (r.changes > 0) restored.removals += 1;
       }
@@ -2319,8 +2360,9 @@ async function rebuildSqliteCacheFromFirestore(db) {
         INSERT OR IGNORE INTO admin_audit_log (admin_user, action, target, details, created_at)
         VALUES (?, ?, ?, ?, ?)
       `);
+      const hasAudit = db.prepare('SELECT 1 FROM admin_audit_log WHERE admin_user = ? AND action = ? AND target = ? AND created_at = ?');
       for (const a of audits) {
-        if (!a.action) continue;
+        if (!a.action || (a.created_at && hasAudit.get(a.admin_user || 'admin', a.action, a.target || '', a.created_at))) continue;
         const r = insAudit.run(a.admin_user || 'admin', a.action, a.target || '', a.details || '', a.created_at || new Date().toISOString());
         if (r.changes > 0) restored.audits += 1;
       }

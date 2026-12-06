@@ -224,9 +224,9 @@ function start() {
   try {
     const db = getDb();
     console.log('[DB] ✅ Base de datos lista');
-    const { rebuildSqliteCacheFromFirestore } = require('./services/firestore-store');
-    rebuildSqliteCacheFromFirestore(db).then((res) => {
-      if (res?.rebuilt) {
+    // Misma promesa que usa la barrera /api: nunca dos reconstrucciones a la vez.
+    ensureSqliteRebuilt(db).then((res) => {
+      if (res?.restored) {
         console.log('[DB] 🔄 Caché SQLite reconstruido desde Firestore:', JSON.stringify(res.restored));
       }
     }).catch(() => {});

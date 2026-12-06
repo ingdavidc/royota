@@ -273,6 +273,9 @@ function _initSchema(db) {
       queue_ids      TEXT    DEFAULT '',
       voucher_codes  TEXT    DEFAULT '',
       pay_pass_codes TEXT    DEFAULT '',
+      voucher_id_codes TEXT  DEFAULT '',
+      binding_macs   TEXT    DEFAULT '',
+      removal_macs   TEXT    DEFAULT '',
       expires_at     TEXT    NOT NULL,
       created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
       acked_at       TEXT    DEFAULT NULL
@@ -325,6 +328,12 @@ function _initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_complaints_status  ON complaints(status);
     CREATE INDEX IF NOT EXISTS idx_wa_trials_mac_date ON wa_trials(mac, date_str);
   `);
+
+  // Bases creadas antes de guardar los identificadores persistentes del lote.
+  const batchCols = new Set(db.prepare('PRAGMA table_info(pending_sync_batches)').all().map((c) => c.name));
+  for (const col of ['voucher_id_codes', 'binding_macs', 'removal_macs']) {
+    if (!batchCols.has(col)) db.exec(`ALTER TABLE pending_sync_batches ADD COLUMN ${col} TEXT DEFAULT ''`);
+  }
 }
 
 // ── Seed del admin por defecto ────────────────────────────────

@@ -816,10 +816,7 @@ router.get('/sync/ack', async (req, res) => {
             })
         );
         const codesFromBatch = ids.map((id) => batchVoucherMap.get(id)).filter((c) => REGEX_CODE.test(c || ''));
-        const targetCodes = codesFromBatch.length
-          ? codesFromBatch
-          : db.prepare(`SELECT code FROM vouchers WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids)
-            .map((r) => String(r.code || '').trim().toUpperCase()).filter((c) => REGEX_CODE.test(c));
+        const targetCodes = codesFromBatch;
 
         // Firestore primero: si falla, SQLite sigue pendiente. exists:true evita recrear fichas borradas.
         if (hasServiceAccount() && targetCodes.length) {
@@ -851,9 +848,7 @@ router.get('/sync/ack', async (req, res) => {
             })
         );
         const macsFromBatch = ids.map((id) => batchMacMap.get(id)).filter((m) => REGEX_MAC.test(m || ''));
-        const targetMacs = macsFromBatch.length
-          ? macsFromBatch
-          : db.prepare(`SELECT mac_address FROM ip_bindings WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.mac_address);
+        const targetMacs = macsFromBatch;
 
         if (hasServiceAccount() && targetMacs.length) {
           const fsRes = await Promise.allSettled(targetMacs.map((mac) =>
@@ -884,9 +879,7 @@ router.get('/sync/ack', async (req, res) => {
             })
         );
         const macsFromBatch = ids.map((id) => batchRemMap.get(id)).filter((m) => REGEX_MAC.test(m || ''));
-        const targetMacs = macsFromBatch.length
-          ? macsFromBatch
-          : db.prepare(`SELECT mac_address FROM pending_removals WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.mac_address);
+        const targetMacs = macsFromBatch;
 
         if (hasServiceAccount() && targetMacs.length) {
           const fsRes = await Promise.allSettled(targetMacs.map((mac) =>
@@ -1292,9 +1285,9 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         }, batchId);
       }
       db.prepare(`
-        INSERT INTO pending_sync_batches (batch_id, voucher_ids, binding_ids, removal_ids, queue_ids, voucher_codes, pay_pass_codes, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+15 minutes'))
-      `).run(batchId, ackVouchers.join(','), ackBindings.join(','), ackRemovals.join(','), ackQueueIds.join(','), ackVoucherCodes.join(','), ackPayCodes.join(','));
+        INSERT INTO pending_sync_batches (batch_id, voucher_ids, binding_ids, removal_ids, queue_ids, voucher_codes, pay_pass_codes, voucher_id_codes, binding_macs, removal_macs, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+15 minutes'))
+      `).run(batchId, ackVouchers.join(','), ackBindings.join(','), ackRemovals.join(','), ackQueueIds.join(','), ackVoucherCodes.join(','), ackPayCodes.join(','), ackVoucherIdCodes.join(','), ackBindingMacs.join(','), ackRemovalMacs.join(','));
       batchPersisted = true;
     } catch (bInsErr) {
       console.error('[Cloud-Sync] Error persistiendo pending_sync_batches/sync_batches (lote omitido):', bInsErr.message);
