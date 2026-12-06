@@ -1,0 +1,49 @@
+OK   instalacion via import: script, scheduler y 4 auxiliares | tam script 5543 B
+OK   scheduler canal B queda DESHABILITADO por defecto | interval=10m policy=read,write,policy,test
+OK   instalacion no altera el canal A
+OK   respaldo sync = copia exacta del script A
+OK   orden valida informar: id guardado | 2157 ms
+OK   orden valida informar: log de ejecucion
+OK   latido enviado con estado | /latido?v=7.25.1&up=00:00:42&id=2000&schA_off=false&rc=6&scriptA=si&busyA=false
+OK   id repetido / menor: NO se ejecuta de nuevo
+OK   malo: firma alterada (1 caracter)
+OK   malo: secreto equivocado
+OK   malo: accion cambiada tras firmar
+OK   malo: id cambiado tras firmar
+OK   malo: firma en MAYUSCULAS
+OK   malo: id con cero a la izquierda
+OK   malo: id negativo
+OK   malo: id desbordado
+OK   malo: id con inyeccion
+OK   malo: sin firma
+OK   malo: archivo .rsc clasico con comandos
+OK   malo: HTML (pagina 200 de otro servicio)
+OK   malo: basura binaria
+OK   malo: vacio
+OK   malo: solo cabecera sin campos
+OK   malo: linea de 5000 bytes
+OK   malo: archivo >600 bytes con comandos
+OK   firma valida + lineas extra: solo corre la accion permitida
+OK   accion firmada no permitida "reboot": no ejecuta
+OK   accion firmada no permitida "borrar-todo": no ejecuta
+OK   accion firmada no permitida "/system/reset-configuration": no ejecuta
+OK   accion firmada no permitida "informar;reboot": no ejecuta
+OK   reparar-sync recrea script A identico | policy script=read,write,test (antes ftp,read,write,policy,test)
+OK   reparar-sync recrea scheduler A | ["5s","/system script run \"sync-cloud-vouchers\";","read,write,test","false","startup"] (antes ["5s","/system script run \"sync-cloud-vouchers\";","ftp,reboot,read,write,policy,test,password,sniff,sensitive,romon","false","startup"])
+OK   scheduler A recreado vuelve a ejecutar el script A | run-count 0 -> 2
+OK   reparar-sync rehabilita scheduler A e intervalo 5s
+OK   (precondicion) busyA colgado = true
+OK   reiniciar-script-sync: limpia busyA
+OK   reiniciar-script-sync: restaura script A desde respaldo
+OK   fallo HTTP 404: A intacto, id igual | 2105 ms
+OK   fallo HTTP 500: A intacto, id igual | 2095 ms
+OK   fallo redirect a http plano: A intacto, id igual | 2107 ms
+OK   certificado de CA desconocida: se rechaza, no ejecuta | 2124 ms
+OK   servidor caido (conexion rechazada): termina sin romper | 31197 ms
+OK   servidor que no responde: corta por idle-timeout y termina | 31198 ms
+OK   respuesta de 200 MB: no ejecuta nada, termina | 2114 ms; memoria libre 312 -> 312 MB
+OK   tras todos los fallos el canal B se recupera (busyB liberado)
+OK   no quedan archivos temporales del canal B
+OK   scheduler canal B ejecuta solo (interval 20s) | run-count=2
+OK   canal A sigue ejecutando durante todo el ensayo | run-count A=26
+RESUMEN: 48 OK, 0 FALLAS
