@@ -12,7 +12,7 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   normalizeMessageContent,
   Browsers,
 } = require('@whiskeysockets/baileys');
@@ -32,12 +32,17 @@ const {
   syncAllAuthFilesToFirestore,
   clearAllBaileysAuth,
 } = require('./firestore-baileys-auth');
+const { STABLE_CONNECTION_MS, resolveWaVersion, createRetryPolicy } = require('./whatsapp-connection');
 
 const AUTH_DIR = path.join(__dirname, '..', '..', 'data', 'baileys_auth');
 const logger = pino({ level: 'silent' });
 
 let _sock = null;
 let _reconnectTimer = null;
+let _starting = null;
+let _halted = false;
+let _stableTimer = null;
+const _retry = createRetryPolicy();
 let _conversationProbe = null;
 let _conversationAiStatus = config.whatsapp.geminiApiKey ? 'checking' : 'missing_key';
 let _state = {
@@ -127,7 +132,41 @@ async function resolveSenderPhone(sock, jid, remoteJidAlt = '') {
   return '';
 }
 
-async function startWhatsAppBot(forceClean = false) {
+function resetRetries() {
+  _halted = false;
+  _retry.reset();
+}
+
+function haltBot(reason) {
+  _halted = true;
+  _state.status = 'disconnected';
+  _state.lastError = reason;
+  console.error(`[WhatsApp Bot] Detenido: ${reason}. La sesión guardada se conserva.`);
+  syncWhatsAppStateToFirestore();
+}
+
+function scheduleReconnect(minimumDelay) {
+  if (_halted) return;
+  if (_reconnectTimer) clearTimeout(_reconnectTimer);
+  _reconnectTimer = null;
+  const delay = _retry.next();
+  if (delay === null) return haltBot('se agotaron los intentos de reconexión');
+  const wait = minimumDelay ?? delay;
+  _state.status = 'connecting';
+  console.log(`[WhatsApp Bot] Reintento ${_retry.attempts} en ${Math.round(wait / 1000)} s.`);
+  syncWhatsAppStateToFirestore();
+  _reconnectTimer = setTimeout(() => { _reconnectTimer = null; startWhatsAppBot(false); }, wait);
+}
+
+// Un solo arranque a la vez: la restauración de la sesión termina antes de abrir el socket.
+function startWhatsAppBot(forceClean = false) {
+  if (!_starting) {
+    _starting = openWhatsAppSocket(forceClean).finally(() => { _starting = null; });
+  }
+  return _starting;
+}
+
+async function openWhatsAppSocket(forceClean) {
   if (!config.whatsapp.enabled) {
     console.log('[WhatsApp Bot] Desactivado en configuración (WHATSAPP_ENABLED=false).');
     _state.status = 'disabled';
@@ -149,27 +188,25 @@ async function startWhatsAppBot(forceClean = false) {
     _sock = null;
   }
 
-  if (forceClean) {
-    console.log('[WhatsApp Bot] Limpiando credenciales locales y en Firestore para nuevo QR...');
-    await clearAllBaileysAuth(AUTH_DIR);
-  } else {
-    if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) {
-      console.log('[WhatsApp Bot] Verificando respaldo de sesión en Firestore...');
-      await restoreBaileysAuthFromFirestore(AUTH_DIR);
-    }
-  }
-
-  if (!fs.existsSync(AUTH_DIR)) {
-    fs.mkdirSync(AUTH_DIR, { recursive: true });
-  }
-
   _state.status = 'connecting';
   _state.lastError = null;
-  console.log('[WhatsApp Bot] Iniciando servicio de WhatsApp con Baileys...');
 
   try {
+    if (forceClean) {
+      console.log('[WhatsApp Bot] Limpiando credenciales locales y en Firestore para nuevo QR...');
+      await clearAllBaileysAuth(AUTH_DIR);
+    } else if (!fs.existsSync(path.join(AUTH_DIR, 'creds.json'))) {
+      console.log('[WhatsApp Bot] Verificando respaldo de sesión en Firestore...');
+      // Si la lectura falla, lanza error: nunca se arranca con una sesión vacía encima de una guardada.
+      await restoreBaileysAuthFromFirestore(AUTH_DIR);
+    }
+
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    console.log('[WhatsApp Bot] Iniciando servicio de WhatsApp con Baileys...');
+
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1043857760] }));
+    const { version, source } = await resolveWaVersion(fetchLatestWaWebVersion);
+    console.log(`[WhatsApp Bot] Protocolo WhatsApp Web ${version.join('.')} (${source}).`);
 
     const sock = makeWASocket({
       version,
@@ -220,28 +257,26 @@ async function startWhatsAppBot(forceClean = false) {
       }
 
       if (connection === 'close') {
+        if (_stableTimer) clearTimeout(_stableTimer);
+        _stableTimer = null;
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         const isLoggedOut = statusCode === DisconnectReason.loggedOut;
         const isRestartRequired = statusCode === 515;
-        const isRegistered = Boolean(state.creds?.registered);
+        const isLinked = Boolean(state.creds?.me?.id);
 
-        console.log(`[WhatsApp Bot] Conexión cerrada (Código: ${statusCode}). Registrado: ${isRegistered}`);
+        console.log(`[WhatsApp Bot] Conexión cerrada (Código: ${statusCode}). Sesión vinculada: ${isLinked}`);
 
+        _state.qr = null;
+        _state.qrCodeDataUrl = null;
+        _state.user = null;
         if (isLoggedOut) {
-          _state.status = 'disconnected';
-          _state.qr = null;
-          _state.qrCodeDataUrl = null;
-          _state.user = null;
-          syncWhatsAppStateToFirestore();
-          await clearAllBaileysAuth(AUTH_DIR);
-          _reconnectTimer = setTimeout(() => startWhatsAppBot(true), 2500);
+          // Nunca se borra la sesión automáticamente: solo "Cerrar sesión" en el panel.
+          haltBot('WhatsApp reportó la sesión como cerrada (401)');
         } else {
-          const delay = isRestartRequired ? 1000 : 2500;
-          _state.status = 'connecting';
-          if (!isRegistered) syncWhatsAppStateToFirestore();
-          _reconnectTimer = setTimeout(() => startWhatsAppBot(false), delay);
+          scheduleReconnect(isRestartRequired ? 1000 : undefined);
         }
       } else if (connection === 'open') {
+        _stableTimer = setTimeout(() => _retry.reset(), STABLE_CONNECTION_MS);
         _state.status = 'connected';
         _state.qr = null;
         _state.qrCodeDataUrl = null;
@@ -297,9 +332,8 @@ async function startWhatsAppBot(forceClean = false) {
     });
   } catch (err) {
     console.error('[WhatsApp Bot] Error al inicializar:', err?.message || err?.code || 'error desconocido');
-    _state.status = 'disconnected';
     _state.lastError = err.message;
-    setTimeout(() => startWhatsAppBot(), 10_000);
+    scheduleReconnect();
   }
 }
 
@@ -311,7 +345,7 @@ function getBotStatus() {
     botNumber = row ? row.value : '';
   } catch (_) {}
 
-  if (_state.status === 'disconnected' && !_sock && !_reconnectTimer) {
+  if (_state.status === 'disconnected' && !_halted && !_starting && !_sock && !_reconnectTimer) {
     startWhatsAppBot(false).catch(() => {});
   }
 
@@ -333,6 +367,7 @@ function getLinkedBotPhone() {
 }
 
 async function logoutBot() {
+  resetRetries();
   if (_reconnectTimer) {
     clearTimeout(_reconnectTimer);
     _reconnectTimer = null;
@@ -357,6 +392,7 @@ async function logoutBot() {
 }
 
 async function restartBot() {
+  resetRetries();
   return await startWhatsAppBot(false);
 }
 

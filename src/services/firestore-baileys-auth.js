@@ -87,14 +87,17 @@ async function restoreBaileysAuthFromFirestore(authDir) {
         Array.from({ length: chunkCount }, (_, i) => getBundleDoc(`chunk_${i}`))
       );
 
-      if (chunks.every((c) => c && typeof c.data === 'string')) {
+      if (!chunks.every((c) => c && typeof c.data === 'string')) throw new Error('faltan partes del bundle');
+      {
         const b64 = chunks.map((c) => c.data).join('');
         const jsonStr = zlib.gunzipSync(Buffer.from(b64, 'base64')).toString('utf8');
         const parsed = JSON.parse(jsonStr);
         const files = parsed && parsed.files ? parsed.files : {};
         let restored = 0;
+        // creds.json se escribe al final: su presencia indica una restauración completa.
+        const ordered = Object.entries(files).sort(([a], [b]) => (a === 'creds.json') - (b === 'creds.json'));
 
-        for (const [filename, content] of Object.entries(files)) {
+        for (const [filename, content] of ordered) {
           const full = safeResolveInDir(authDir, filename);
           if (!full || typeof content !== 'string') continue;
           fs.writeFileSync(full, content, 'utf8');
@@ -106,7 +109,9 @@ async function restoreBaileysAuthFromFirestore(authDir) {
       }
     }
   } catch (err) {
+    // No recurrir a la copia antigua: podría sobrescribir la sesión vigente.
     console.error('[BaileysAuth] Error leyendo bundle:', err.message);
+    throw new Error('no se pudo restaurar la sesión guardada');
   }
 
   // Fallback one-time migration from legacy individual docs
@@ -116,7 +121,7 @@ async function restoreBaileysAuthFromFirestore(authDir) {
     do {
       const qs = `?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
       const res = await firestoreFetch(`/${LEGACY_COLLECTION}${qs}`, { method: 'GET' });
-      if (!res.ok) break;
+      if (!res.ok) throw new Error(`copia antigua HTTP ${res.status}`);
       const data = await res.json();
       for (const doc of data.documents || []) {
         const filename = doc.name.split('/').pop();
@@ -136,7 +141,7 @@ async function restoreBaileysAuthFromFirestore(authDir) {
     return fs.existsSync(path.join(authDir, 'creds.json'));
   } catch (err) {
     console.error('[BaileysAuth] Error en migración legacy:', err.message);
-    return fs.existsSync(path.join(authDir, 'creds.json'));
+    throw new Error('no se pudo restaurar la sesión guardada');
   }
 }
 
@@ -160,7 +165,14 @@ async function performBundleSync(authDir) {
 
   if (fileCount === 0) return 0;
 
-  const prevMeta = await getBundleDoc('meta').catch(() => null);
+  let linked = false;
+  try { linked = Boolean(JSON.parse(filesMap['creds.json']).me?.id); } catch (_) {}
+  // Si no se puede leer la copia guardada, no se escribe nada.
+  const prevMeta = await getBundleDoc('meta');
+  if (!linked && prevMeta) {
+    console.warn('[BaileysAuth] Credenciales sin vincular: no se sobrescribe la sesión guardada.');
+    return 0;
+  }
   const prevChunks = Number(prevMeta?.chunk_count || 0);
 
   const payload = JSON.stringify({ v: 1, files: filesMap });
