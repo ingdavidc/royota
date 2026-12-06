@@ -11,6 +11,7 @@ const {
   toFirestoreFields,
   decodeFirestoreValue,
   isFirestoreQuotaBackoffActive,
+  isFirestoreBackgroundPaused,
 } = require('./firestore-client');
 const {
   parseDurationMs,
@@ -28,7 +29,10 @@ const REGEX_SPEED = /^(\d+[kKmMgG]?)\/(\d+[kKmMgG]?)$/;
 
 const BOT_POOL_TARGET_PER_PLAN = 5;
 const MAX_PENDING_OPS_PER_BATCH = 12;
-const QUEUE_STALE_POLL_MS = 10 * 60 * 1000;
+const QUEUE_STALE_POLL_MS = 30 * 60 * 1000;
+const SYNC_BATCH_CLEANUP_POLL_MS = 6 * 60 * 60 * 1000;
+const SYNC_BATCH_RETENTION_MS = 24 * 60 * 60 * 1000;
+let _lastSyncBatchCleanupMs = 0;
 const POOL_RESTOCK_POLL_MS = 6 * 60 * 60 * 1000;
 const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 const PAYMENT_ACCESS_ATTEMPTS = 2;
@@ -586,27 +590,27 @@ async function enqueueMikrotikOp(opInput) {
   return op;
 }
 
-async function cleanupOldSyncBatches() {
-  if (!hasServiceAccount() || isFirestoreQuotaBackoffActive()) return 0;
+async function cleanupOldSyncBatches({ force = false } = {}) {
+  if (!hasServiceAccount() || isFirestoreBackgroundPaused()) return 0;
+  const now = Date.now();
+  if (!force && (now - _lastSyncBatchCleanupMs) < SYNC_BATCH_CLEANUP_POLL_MS) return 0;
+  _lastSyncBatchCleanupMs = now;
   try {
-    // Consulta filtrada y acotada: solo lotes ya confirmados (acked_at > ''), nunca lotes pendientes
+    // Un solo filtro por vencimiento: borra lotes (confirmados o no) vencidos hace más de 24 h.
+    // Un lote vencido sin ACK ya no se entrega: las órdenes siguen en la cola y reciben un lote nuevo.
+    const cutoffIso = new Date(now - SYNC_BATCH_RETENTION_MS).toISOString();
     const docs = await runQuery({
       from: [{ collectionId: 'sync_batches' }],
       where: {
         fieldFilter: {
-          field: { fieldPath: 'acked_at' },
-          op: 'GREATER_THAN',
-          value: { stringValue: '' },
+          field: { fieldPath: 'expires_at' },
+          op: 'LESS_THAN',
+          value: { stringValue: cutoffIso },
         },
       },
-      limit: 10,
+      limit: 25,
     });
-    const cutoffMs = Date.now() - (24 * 60 * 60 * 1000);
-    const toDelete = docs.filter((b) => {
-      if (!b.acked_at) return false;
-      const ackMs = Date.parse(String(b.acked_at));
-      return Number.isFinite(ackMs) && ackMs < cutoffMs;
-    });
+    const toDelete = docs.filter((b) => b._id || b.batch_id);
     if (!toDelete.length) return 0;
     const results = await Promise.allSettled(
       toDelete.map((b) => deleteDoc(`/sync_batches/${encodeURIComponent(b._id || b.batch_id)}`))
@@ -638,10 +642,11 @@ async function pullPendingQueueFromFirestore() {
   cleanupOldSyncBatches().catch(() => {});
 }
 
-async function getPendingMikrotikOps({ forceFirestore = false, db = null } = {}) {
+async function getPendingMikrotikOps({ forceFirestore = false, db = null, exclude = null } = {}) {
   const now = Date.now();
   const stale = !_queueState.initialized || (now - _queueState.lastFirestorePullMs) >= QUEUE_STALE_POLL_MS;
-  if (hasServiceAccount() && !isFirestoreQuotaBackoffActive() && (forceFirestore || stale)) {
+  const pullAllowed = !isFirestoreQuotaBackoffActive() && (!_queueState.initialized || forceFirestore || !isFirestoreBackgroundPaused());
+  if (hasServiceAccount() && pullAllowed && (forceFirestore || stale)) {
     _queueState.initialized = true;
     _queueState.lastFirestorePullMs = now;
     try {
@@ -653,7 +658,7 @@ async function getPendingMikrotikOps({ forceFirestore = false, db = null } = {})
 
   // Verificar inventario pre-provisionado únicamente al arranque y cada 6h (los consumos ya reponen 1x1)
   const poolDue = _queueState.lastPoolCheckMs === 0 || (now - _queueState.lastPoolCheckMs) >= POOL_RESTOCK_POLL_MS;
-  if (hasServiceAccount() && !isFirestoreQuotaBackoffActive() && poolDue) {
+  if (hasServiceAccount() && !isFirestoreBackgroundPaused() && poolDue) {
     _queueState.lastPoolCheckMs = now;
     ensurePoolsStocked({ db }).catch((err) => {
       console.error('[FirestoreStore] background pool stock err:', err.message);
@@ -662,6 +667,7 @@ async function getPendingMikrotikOps({ forceFirestore = false, db = null } = {})
 
   return Array.from(_queueState.ops.values())
     .filter((o) => o.status === 'pending')
+    .filter((o) => !exclude || !exclude(o))
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
     .slice(0, MAX_PENDING_OPS_PER_BATCH);
 }
@@ -698,8 +704,10 @@ async function ackMikrotikOps({ opIds = [], voucherCodes = [], payPassCodes = []
 
   const results = await Promise.allSettled([
     ...opIds.map((opId) => deleteDoc(`/mikrotik_queue/${encodeURIComponent(opId)}`)),
+    // exists:true: una confirmación tardía nunca recrea una ficha eliminada
     ...voucherCodes.map((code) =>
-      setDoc(`/vouchers/${encodeURIComponent(code)}`, { mikrotik_synced: true, synced_at: nowIso })
+      setDoc(`/vouchers/${encodeURIComponent(code)}`, { mikrotik_synced: true, synced_at: nowIso }, { exists: true })
+        .catch((err) => { if (err.status !== 404 && err.code !== 'PRECONDITION_FAILED') throw err; })
     ),
     ...payPassCodes.map((code) =>
       setDoc(`/payment_pass_pool/${encodeURIComponent(code)}`, { mikrotik_synced: true, synced_at: nowIso })
@@ -1603,7 +1611,7 @@ async function expireStaleVouchersSSOT(db = null, { skipFirestore = false } = {}
     }
   }
 
-  if (hasServiceAccount() && !skipFirestore && !isFirestoreQuotaBackoffActive()) {
+  if (hasServiceAccount() && !skipFirestore && !isFirestoreBackgroundPaused()) {
     try {
       const activeDocs = await runQuery({
         from: [{ collectionId: 'vouchers' }],

@@ -25,7 +25,7 @@ const { recordTelemetry, getLatestTelemetry, getTelemetrySnapshot } = require('.
 const hardening = require('../services/mikrotik-hardening');
 const paymentAccess = require('../services/mikrotik-payment-access');
 const { timingSafeEqualStr } = require('../utils/helpers');
-const { hasServiceAccount } = require('../services/firestore-client');
+const { hasServiceAccount, isFirestoreQuotaBackoffActive } = require('../services/firestore-client');
 const {
   getPlansLive,
   invalidatePlansCache,
@@ -60,6 +60,9 @@ const _inFlightSync = {
   removals: new Map(),
   queue:    new Map(),
 };
+
+// Marca de tiempo SQLite ('YYYY-MM-DD HH:MM:SS', UTC) calculada con el reloj de Node, no con el de SQLite.
+function sqlTs(ms) { return new Date(ms).toISOString().slice(0, 19).replace('T', ' '); }
 
 function isInFlight(map, id) {
   const ts = map.get(id);
@@ -193,6 +196,10 @@ router.get('/active', authRequired, async (req, res) => {
 });
 
 // GET /api/mikrotik/sync-log?limit=100 — Log de sincronización (Admin autenticado)
+router.get('/firestore-usage', authRequired, superadminRequired, (_req, res) => {
+  res.json(require('../services/firestore-metrics').snapshot());
+});
+
 router.get('/sync-log', authRequired, (req, res) => {
   const limit = Math.min(parseInt(req.query.limit, 10) || 100, 500);
   const logs  = getDb().prepare(
@@ -754,9 +761,14 @@ router.get('/sync/ack', async (req, res) => {
   if (!verifySyncToken(req)) {
     return res.status(403).send('# unauthorized\n');
   }
+  if (isFirestoreQuotaBackoffActive()) {
+    // Sin cuota no se puede persistir la confirmación: el router reintentará con el mismo lote (idempotente).
+    res.setHeader('Retry-After', '300');
+    return res.status(503).send('# quota pause\n');
+  }
   const db = getDb();
   try {
-    db.prepare("DELETE FROM pending_sync_batches WHERE expires_at <= datetime('now') AND acked_at IS NULL").run();
+    db.prepare('DELETE FROM pending_sync_batches WHERE expires_at <= ?').run(sqlTs(Date.now() - 24 * 60 * 60 * 1000));
   } catch (_) {}
 
   const batchId = String(req.query.batch || '').trim();
@@ -772,11 +784,13 @@ router.get('/sync/ack', async (req, res) => {
     if (!batchRecord) {
       return res.status(409).send('# unknown batch\n');
     }
+    // Confirmación tardía: un lote vencido sigue siendo prueba válida de lo que se entregó (ACK idempotente).
+    // Solo se rechaza pasadas 24 h, cuando el lote ya no es confiable.
     if (batchRecord.expires_at) {
       const expStr = String(batchRecord.expires_at);
-      const expIso = (expStr.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(expStr)) ? expStr : `${expStr}Z`;
+      const expIso = (expStr.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(expStr)) ? expStr : `${expStr.replace(' ', 'T')}Z`;
       const expMs = Date.parse(expIso);
-      if (Number.isFinite(expMs) && expMs <= Date.now()) {
+      if (Number.isFinite(expMs) && expMs + 24 * 60 * 60 * 1000 <= Date.now()) {
         return res.status(410).send('# expired batch\n');
       }
     }
@@ -1076,7 +1090,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
 
   // 4. Cola persistente SSOT en Firestore (/mikrotik_queue: WSP- pool, PAYPOOL, lotes, revocaciones)
   try {
-    const ops = (await getPendingMikrotikOps({ db })).filter((op) => !isInFlight(_inFlightSync.queue, op.op_id));
+    const ops = await getPendingMikrotikOps({ db, exclude: (op) => isInFlight(_inFlightSync.queue, op.op_id) });
     const userAddLines = [];
     const userRemoveLines = [];
     const bindingLines = [];
@@ -1262,11 +1276,26 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   // 8. Enviar ACK combinado verificado individualmente (solo lo que pasó verificación en RouterOS)
   if (ackVouchers.length || ackBindings.length || ackRemovals.length || ackQueueIds.length) {
     const baseUrl = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
-    const batchId = randomBytes(8).toString('hex');
+    const sameSet = [ackVouchers, ackVoucherIdCodes, ackBindings, ackBindingMacs, ackRemovals, ackRemovalMacs, ackQueueIds, ackVoucherCodes, ackPayCodes].map((l) => l.join(','));
+    let reusedId = null;
+    try {
+      // Mismo contenido pendiente sin ACK y aún vigente: se reutiliza el lote (sin escrituras nuevas).
+      const row = db.prepare(`
+        SELECT batch_id FROM pending_sync_batches
+        WHERE acked_at IS NULL AND expires_at > ?
+          AND voucher_ids = ? AND voucher_id_codes = ? AND binding_ids = ? AND binding_macs = ?
+          AND removal_ids = ? AND removal_macs = ? AND queue_ids = ? AND voucher_codes = ? AND pay_pass_codes = ?
+        ORDER BY rowid DESC LIMIT 1`).get(sqlTs(Date.now()), ...sameSet);
+      if (row) reusedId = row.batch_id;
+    } catch (_) { /* sin reutilización */ }
+    const batchId = reusedId || randomBytes(8).toString('hex');
     const expiresAtIso = new Date(Date.now() + 15 * 60 * 1000).toISOString();
     let batchPersisted = false;
-    try {
-      if (hasServiceAccount()) {
+    if (reusedId) {
+      try { db.prepare('UPDATE pending_sync_batches SET expires_at = ? WHERE batch_id = ?').run(sqlTs(Date.now() + 15 * 60 * 1000), batchId); } catch (_) {}
+      batchPersisted = true;
+    } else try {
+      if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
         await createDoc('sync_batches', {
           batch_id: batchId,
           voucher_ids: ackVouchers.join(','),
@@ -1286,8 +1315,8 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
       }
       db.prepare(`
         INSERT INTO pending_sync_batches (batch_id, voucher_ids, binding_ids, removal_ids, queue_ids, voucher_codes, pay_pass_codes, voucher_id_codes, binding_macs, removal_macs, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+15 minutes'))
-      `).run(batchId, ackVouchers.join(','), ackBindings.join(','), ackRemovals.join(','), ackQueueIds.join(','), ackVoucherCodes.join(','), ackPayCodes.join(','), ackVoucherIdCodes.join(','), ackBindingMacs.join(','), ackRemovalMacs.join(','));
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(batchId, ackVouchers.join(','), ackBindings.join(','), ackRemovals.join(','), ackQueueIds.join(','), ackVoucherCodes.join(','), ackPayCodes.join(','), ackVoucherIdCodes.join(','), ackBindingMacs.join(','), ackRemovalMacs.join(','), sqlTs(Date.now() + 15 * 60 * 1000));
       batchPersisted = true;
     } catch (bInsErr) {
       console.error('[Cloud-Sync] Error persistiendo pending_sync_batches/sync_batches (lote omitido):', bInsErr.message);

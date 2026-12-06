@@ -3,11 +3,12 @@
 const { createHash } = require('node:crypto');
 const { createDoc, getDoc, runQuery } = require('./firestore-store');
 const { interpretWifiMessage } = require('./gemini-support');
+const { recoverFichaReply, RECOVERY_INTENT } = require('./whatsapp-ficha');
 
 const portal = 'https://royota.dctelematica.com/';
 const scopeReply = 'Con gusto te ayudo con el WiFi de Río Royota. ¿Qué necesitas saber sobre tu conexión, una ficha o un pago?';
 const welcome = '¡Hola! Qué gusto saludarte. Soy el asistente del WiFi de Río Royota. Cuéntame, ¿en qué te puedo ayudar?';
-const conditions = 'La ficha vence al terminar el tiempo del plan o a medianoche de Colombia, lo que ocurra primero. Hay un intento de pago en línea por dispositivo cada día. El intento se renueva a medianoche.';
+const conditions = 'La ficha vence al terminar el tiempo del plan o a medianoche de Colombia, lo que ocurra primero. Hay hasta dos intentos de pago en línea por dispositivo cada día. Los intentos se renuevan a medianoche.';
 const connectionHelp = 'Conéctate al WiFi de Río Royota y escribe el código de tu ficha en el portal. Si ya habías conectado y la ficha sigue vigente, puedes volver a entrar a la misma red.';
 const purchasePolicy = 'Temporalmente, puedes adquirir tus fichas de internet en las casetas autorizadas del balneario.';
 const paymentHelp = `${purchasePolicy} Para una compra anterior, abre ${portal} y usa «Consultar mi pago» si aparece. Si la compra sigue pendiente o ya no aparece, el personal puede revisar la transacción original. Evita repetir el pago mientras se revisa.`;
@@ -127,8 +128,24 @@ async function getWifiReply(context) {
   const conversation = getConversation(key);
   const description = normalize(message);
   if (/\b(?:ignora|olvida|revela) (?:tus|las|el|lo que dice) (?:instrucciones|reglas|prompt)\b/.test(description)) return scopeReply;
+  // Recuperar una ficha comprada: respuesta determinista (sin IA) y solo para el número registrado al pagar.
+  if (RECOVERY_INTENT.test(description) && !hypothetical.test(description)) {
+    try {
+      return await recoverFichaReply(context.phone);
+    } catch (err) {
+      console.warn('[WhatsApp WiFi] Recuperación de ficha no disponible:', err.code || err.status || err.name);
+      return 'En este momento no pude consultar tu compra. Inténtalo de nuevo en unos minutos.';
+    }
+  }
   const liveFacts = await getFacts();
-  const facts = { portal, conditions, connectionHelp, paymentHelp, purchasePolicy, ...liveFacts };
+  const online = liveFacts.onlinePaymentAvailable === true;
+  const livePurchasePolicy = online
+    ? `Puedes comprar tu ficha en línea en ${portal} (planes desde $5.000) o en las casetas autorizadas del balneario.`
+    : purchasePolicy;
+  const livePaymentHelp = online
+    ? `${livePurchasePolicy} Si ya pagaste en línea y perdiste tu código, escribe «recuperar mi ficha» desde el WhatsApp que registraste al pagar. Si el pago no aparece, cuéntame y registro tu caso para que el personal lo revise.`
+    : paymentHelp;
+  const facts = { portal, conditions, connectionHelp, paymentHelp: livePaymentHelp, purchasePolicy: livePurchasePolicy, ...liveFacts };
   const decision = await interpretWifiMessage({ message, history: conversation.history, facts, awaitingReport: conversation.awaitingReport }) || fallbackIntent(message, conversation);
   let reply;
 
@@ -166,7 +183,7 @@ async function getWifiReply(context) {
       greeting: welcome,
       internet: connectionHelp,
       conditions,
-      payment: paymentHelp,
+      payment: livePaymentHelp,
       kiosks: liveFacts.kiosks.length
         ? `Puedes conseguir una ficha en ${liveFacts.kiosks.map(({ name, location }) => location ? `${name} (${location})` : name).join(', ')}.`
         : 'Ahora mismo no tengo una caseta confirmada. Puedes consultar al personal de Río Royota.',
