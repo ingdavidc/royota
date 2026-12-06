@@ -27,6 +27,7 @@ const {
 const { CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
 const { getBogotaMidnightMs } = require('../utils/helpers');
 const { getDb } = require('../database');
+const { enqueueFichaMessage, FichaError } = require('../services/whatsapp-ficha');
 const { timingSafeEqual } = require('crypto');
 
 // Compra controlada de prueba: con las compras públicas apagadas (online_purchase_active=0) solo se crea una orden
@@ -274,6 +275,27 @@ router.post('/wompi/create-order', async (req, res) => {
   } catch (err) {
     console.error('[PaymentsRoute] Error en create-order:', err.message);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/payments/wompi/whatsapp-delivery — el comprador (con la referencia de su orden APPROVED) autoriza
+// recibir la ficha y las condiciones por WhatsApp. Una vez por orden; el pago ya lo confirmó Wompi.
+const _waDeliveryHits = new Map();
+router.post('/wompi/whatsapp-delivery', async (req, res) => {
+  const ip = String(req.ip || '');
+  const now = Date.now();
+  const hits = (_waDeliveryHits.get(ip) || []).filter((t) => now - t < 60_000);
+  if (hits.length >= Number(process.env.WA_DELIVERY_RATE_PER_MIN || 6)) return res.status(429).json({ error: 'Demasiados intentos. Espera un minuto.' });
+  _waDeliveryHits.set(ip, [...hits, now]);
+  try {
+    const { reference, phone, consent } = req.body || {};
+    const result = await enqueueFichaMessage({ reference, phone, consent });
+    try { require('../services/whatsapp-bot').kickOutbox(); } catch (_) { /* el sondeo periódico lo enviará */ }
+    return res.json({ success: true, queued: result.queued, duplicate: result.duplicate });
+  } catch (err) {
+    if (err instanceof FichaError) return res.status(err.status).json({ error: err.message });
+    console.error('[PaymentsRoute] whatsapp-delivery:', err.message);
+    return res.status(500).json({ error: 'No se pudo registrar el envío. Guarda tu código; está en esta pantalla.' });
   }
 });
 

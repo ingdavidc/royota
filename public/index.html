@@ -492,6 +492,16 @@
           <button type="button" id="btnWompiAutoLogin" class="btn-primary" style="width:100%; padding:13px; font-size:15px; font-weight:800;">
             Conectar a Internet
           </button>
+          <div id="waFichaBox" style="margin-top:14px; text-align:left; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,0.18);">
+            <p style="font-size:13px; color:#d7f7f4; margin:0 0 8px 0;">¿Quieres recibir también tu ficha y las condiciones por WhatsApp?</p>
+            <input type="tel" id="waFichaPhone" inputmode="numeric" autocomplete="tel" maxlength="14" placeholder="Celular (ej. 3001234567)" style="width:100%; box-sizing:border-box; padding:10px; border-radius:8px; border:1px solid rgba(255,255,255,0.25); background:rgba(0,0,0,0.25); color:#fff; font-size:14px; margin-bottom:8px;">
+            <label style="display:flex; gap:8px; align-items:flex-start; font-size:12px; color:#d7f7f4; margin-bottom:8px;">
+              <input type="checkbox" id="waFichaConsent" style="margin-top:2px;">
+              <span>Autorizo enviar mi ficha y las condiciones del servicio a este número de WhatsApp.</span>
+            </label>
+            <button type="button" id="btnWaFicha" style="width:100%; padding:10px; font-size:14px; font-weight:700; border-radius:8px; border:1px solid rgba(255,255,255,0.3); background:transparent; color:#80e5ff; cursor:pointer;">Enviar a mi WhatsApp</button>
+            <p id="waFichaStatus" role="status" style="font-size:12px; color:#d7f7f4; margin:8px 0 0 0;"></p>
+          </div>
         </div>
 
       </div>
@@ -1115,6 +1125,39 @@
         paidStatus.textContent = 'Guarda este código. Conéctate al WiFi de Río Royota e ingrésalo en el portal para activar tu ficha.';
       }
     }
+
+    /* ── Envío opcional de la ficha por WhatsApp (con autorización del comprador) ── */
+    (function () {
+      var btn = document.getElementById('btnWaFicha');
+      if (!btn) return;
+      btn.addEventListener('click', function () {
+        var phoneEl = document.getElementById('waFichaPhone');
+        var consentEl = document.getElementById('waFichaConsent');
+        var statusEl = document.getElementById('waFichaStatus');
+        var ref = _confirmedPayment && _confirmedPayment.reference;
+        if (!ref) { statusEl.textContent = 'No encontramos tu compra. Guarda tu código.'; return; }
+        if (!consentEl.checked) { statusEl.textContent = 'Marca la autorización para continuar.'; return; }
+        btn.disabled = true;
+        statusEl.textContent = 'Enviando…';
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', (window.API_BASE || 'https://royota-bot.onrender.com') + '/api/payments/wompi/whatsapp-delivery', true);
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        xhr.timeout = 20000;
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4) return;
+          var data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
+          if (xhr.status === 200 && data.success) {
+            statusEl.textContent = data.duplicate ? 'Ya habíamos registrado el envío para esta compra.' : 'Listo: te la enviaremos por WhatsApp en unos instantes. Tu código sigue aquí arriba.';
+          } else {
+            statusEl.textContent = data.error || 'No pudimos registrar el envío. Guarda tu código; está en esta pantalla.';
+            btn.disabled = false;
+          }
+        };
+        xhr.onerror = xhr.ontimeout = function () { statusEl.textContent = 'Sin conexión con el servidor. Guarda tu código.'; btn.disabled = false; };
+        xhr.send(JSON.stringify({ reference: ref, phone: phoneEl.value, consent: true }));
+      });
+    })();
 
     /* ── Helper AJAX con XMLHttpRequest para WebView cautivo ── */
     function ajaxGet(url, cb) {

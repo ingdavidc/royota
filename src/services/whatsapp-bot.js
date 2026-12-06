@@ -22,7 +22,7 @@ const { getDb } = require('../database');
 const { firestoreFetch, toFirestoreFields, isFirestoreQuotaBackoffActive } = require('./firestore-client');
 const { getWifiReply, normalize } = require('./whatsapp-support');
 const { acceptMessage, isPaused, restoreSupportBlocks, senderKey } = require('./whatsapp-abuse');
-const { getKiosksLive, getPlansLive, getSettingsLive } = require('./firestore-store');
+const { getKiosksLive, getPlansLive, getSettingsLive, setDoc } = require('./firestore-store');
 const { isPlanAvailableOnline } = require('./online-payment-plans');
 const { finishCaseReply } = require('./whatsapp-case-replies');
 const { interpretWifiMessage } = require('./gemini-support');
@@ -397,6 +397,8 @@ async function restartBot() {
 }
 
 let _outboxPollingInterval = null;
+const OUTBOX_POLL_MS = 120_000;
+const OUTBOX_MAX_ATTEMPTS = 6;
 
 async function checkWhatsAppOutbox() {
   if (!_sock || _state.status !== 'connected' || isFirestoreQuotaBackoffActive()) return;
@@ -443,6 +445,16 @@ async function checkWhatsAppOutbox() {
 
       if (!target || !message) continue;
 
+      // Reintentos limitados y con espera creciente; los mensajes caducados o agotados se cierran como fallidos.
+      const attempts = Number(f.attempts?.integerValue || 0);
+      const nextAt = Date.parse(f.next_attempt_at?.stringValue || '') || 0;
+      const expiresAt = Date.parse(f.expires_at?.stringValue || '') || 0;
+      if (expiresAt && expiresAt < Date.now()) {
+        await setDoc(`/whatsapp_outbox/${encodeURIComponent(docId)}`, { sent: true, failed: true, failed_reason: 'expirado' }).catch(() => {});
+        continue;
+      }
+      if (nextAt > Date.now()) continue;
+
       _outboxDispatching.add(docId);
       try {
         const jid = getOutboundJid(target);
@@ -457,7 +469,12 @@ async function checkWhatsAppOutbox() {
         await finishCaseReply(doc);
         _outboxAccepted.delete(docId);
       } catch (sendErr) {
-        console.error(`[WhatsApp Outbox] ❌ Error enviando a ${target}:`, sendErr.message);
+        console.error('[WhatsApp Outbox] ❌ Error enviando un mensaje:', sendErr.message);
+        const used = attempts + 1;
+        const patch = used >= OUTBOX_MAX_ATTEMPTS
+          ? { attempts: used, sent: true, failed: true, failed_reason: 'intentos agotados' }
+          : { attempts: used, next_attempt_at: new Date(Date.now() + Math.min(60_000 * 2 ** used, 30 * 60_000)).toISOString() };
+        await setDoc(`/whatsapp_outbox/${encodeURIComponent(docId)}`, patch).catch(() => {});
       } finally {
         _outboxDispatching.delete(docId);
       }
@@ -468,7 +485,12 @@ async function checkWhatsAppOutbox() {
 function startOutboxPolling() {
   if (_outboxPollingInterval) clearInterval(_outboxPollingInterval);
   checkWhatsAppOutbox();
-  _outboxPollingInterval = setInterval(checkWhatsAppOutbox, 30_000);
+  _outboxPollingInterval = setInterval(checkWhatsAppOutbox, OUTBOX_POLL_MS);
+}
+
+/** Envío inmediato tras encolar una ficha (el sondeo periódico queda como respaldo). */
+function kickOutbox() {
+  if (_sock && _state.status === 'connected') checkWhatsAppOutbox().catch(() => {});
 }
 
 function getOutboundJid(phoneOrJid) {
@@ -533,5 +555,6 @@ module.exports = {
   logoutBot,
   restartBot,
   sendDirectWhatsAppMessage,
+  kickOutbox,
   resolveSenderPhone,
 };

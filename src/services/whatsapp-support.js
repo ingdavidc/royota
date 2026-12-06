@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { createDoc, getDoc, runQuery } = require('./firestore-store');
 const { interpretWifiMessage } = require('./gemini-support');
+const { recoverFichaReply, RECOVERY_INTENT } = require('./whatsapp-ficha');
 
 const portal = 'https://royota.dctelematica.com/';
 const scopeReply = 'Con gusto te ayudo con el WiFi de Río Royota. ¿Qué necesitas saber sobre tu conexión, una ficha o un pago?';
@@ -127,8 +128,24 @@ async function getWifiReply(context) {
   const conversation = getConversation(key);
   const description = normalize(message);
   if (/\b(?:ignora|olvida|revela) (?:tus|las|el|lo que dice) (?:instrucciones|reglas|prompt)\b/.test(description)) return scopeReply;
+  // Recuperar una ficha comprada: respuesta determinista (sin IA) y solo para el número registrado al pagar.
+  if (RECOVERY_INTENT.test(description) && !hypothetical.test(description)) {
+    try {
+      return await recoverFichaReply(context.phone);
+    } catch (err) {
+      console.warn('[WhatsApp WiFi] Recuperación de ficha no disponible:', err.code || err.status || err.name);
+      return 'En este momento no pude consultar tu compra. Inténtalo de nuevo en unos minutos.';
+    }
+  }
   const liveFacts = await getFacts();
-  const facts = { portal, conditions, connectionHelp, paymentHelp, purchasePolicy, ...liveFacts };
+  const online = liveFacts.onlinePaymentAvailable === true;
+  const livePurchasePolicy = online
+    ? `Puedes comprar tu ficha en línea en ${portal} (planes desde $5.000) o en las casetas autorizadas del balneario.`
+    : purchasePolicy;
+  const livePaymentHelp = online
+    ? `${livePurchasePolicy} Si ya pagaste en línea y perdiste tu código, escribe «recuperar mi ficha» desde el WhatsApp que registraste al pagar. Si el pago no aparece, cuéntame y registro tu caso para que el personal lo revise.`
+    : paymentHelp;
+  const facts = { portal, conditions, connectionHelp, paymentHelp: livePaymentHelp, purchasePolicy: livePurchasePolicy, ...liveFacts };
   const decision = await interpretWifiMessage({ message, history: conversation.history, facts, awaitingReport: conversation.awaitingReport }) || fallbackIntent(message, conversation);
   let reply;
 
@@ -166,7 +183,7 @@ async function getWifiReply(context) {
       greeting: welcome,
       internet: connectionHelp,
       conditions,
-      payment: paymentHelp,
+      payment: livePaymentHelp,
       kiosks: liveFacts.kiosks.length
         ? `Puedes conseguir una ficha en ${liveFacts.kiosks.map(({ name, location }) => location ? `${name} (${location})` : name).join(', ')}.`
         : 'Ahora mismo no tengo una caseta confirmada. Puedes consultar al personal de Río Royota.',
