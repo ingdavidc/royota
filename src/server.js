@@ -255,6 +255,13 @@ function start() {
 ╚══════════════════════════════════════════════════════════╝
     `);
 
+    const usageLog = setInterval(() => {
+      const u = require('./services/firestore-metrics').snapshot();
+      const top = u.byComponent.slice(0, 5).map((r) => `${r.component}/${r.collection}:${r.reads}L/${r.writes}E/${r.deletes}B`).join(' ');
+      console.log(`[FirestoreUso] día ${u.day} lecturas ${u.total.reads}/${u.budget.reads} escrituras ${u.total.writes}/${u.budget.writes} eliminaciones ${u.total.deletes}/${u.budget.deletes} 429=${u.total.errors429} | ${top}`);
+    }, 30 * 60 * 1000);
+    usageLog.unref();
+
     const keepAliveUrl = process.env.RENDER_EXTERNAL_URL || (process.env.NODE_ENV === 'production' ? 'https://royota-bot.onrender.com' : null);
     if (keepAliveUrl) {
       setInterval(async () => {

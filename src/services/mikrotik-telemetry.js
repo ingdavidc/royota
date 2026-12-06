@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const { firestoreFetch, toFirestoreFields, decodeFirestoreValue, isFirestoreQuotaBackoffActive } = require('./firestore-client');
+const { firestoreFetch, toFirestoreFields, decodeFirestoreValue, isFirestoreBackgroundPaused } = require('./firestore-client');
 
 let _routerTelemetry = {
   lastSeen: null,
@@ -24,7 +24,7 @@ let _lastFirestoreSync = 0;
  * Sincroniza la telemetría hacia Firestore con throttling (máximo cada 120s).
  */
 async function syncTelemetryToFirestore(telem) {
-  if (isFirestoreQuotaBackoffActive()) return;
+  if (isFirestoreBackgroundPaused()) return;
   const now = Date.now();
   if (now - _lastFirestoreSync < 120_000) return;
   _lastFirestoreSync = now;

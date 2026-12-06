@@ -11,6 +11,7 @@
 
 const crypto = require('crypto');
 const config = require('../config');
+const metrics = require('./firestore-metrics');
 
 let _serviceAccount = null;
 let _parsedAttempted = false;
@@ -23,12 +24,33 @@ function isFirestoreQuotaBackoffActive() {
   return Date.now() < _quotaBackoffUntilMs;
 }
 
-function tripFirestoreQuotaBackoff(durationMs = 5 * 60 * 1000) {
-  const nextUntil = Date.now() + durationMs;
+// Pausas progresivas tras 429 consecutivos: 5 → 15 → 60 min. Un éxito posterior reinicia la escalera.
+const QUOTA_BACKOFF_STEPS_MS = [5 * 60 * 1000, 15 * 60 * 1000, 60 * 60 * 1000];
+let _quotaBackoffLevel = 0;
+
+function tripFirestoreQuotaBackoff(durationMs) {
+  const now = Date.now();
+  // Varias peticiones simultáneas con 429 cuentan como un solo evento.
+  if (now < _quotaBackoffUntilMs && durationMs === undefined) return;
+  const step = durationMs !== undefined
+    ? durationMs
+    : QUOTA_BACKOFF_STEPS_MS[Math.min(_quotaBackoffLevel, QUOTA_BACKOFF_STEPS_MS.length - 1)];
+  if (durationMs === undefined) _quotaBackoffLevel += 1;
+  const nextUntil = now + step;
   if (nextUntil > _quotaBackoffUntilMs) {
     _quotaBackoffUntilMs = nextUntil;
-    console.warn(`[FirestoreClient] ⏸️ Cuota 429 detectada; pausando tareas en segundo plano por ${Math.round(durationMs / 1000)}s.`);
+    console.warn(`[FirestoreClient] ⏸️ Cuota 429 detectada; pausando tareas en segundo plano por ${Math.round(step / 1000)}s (nivel ${_quotaBackoffLevel}).`);
   }
+}
+
+function resetFirestoreQuotaBackoff() {
+  _quotaBackoffUntilMs = 0;
+  _quotaBackoffLevel = 0;
+}
+
+/** Tareas no esenciales se pausan con 429 vigente o al acercarse al límite diario gratuito. */
+function isFirestoreBackgroundPaused() {
+  return isFirestoreQuotaBackoffActive() || metrics.lowConsumptionMode();
 }
 
 function getServiceAccount() {
@@ -167,11 +189,55 @@ async function firestoreFetch(relPath, options = {}) {
     }
   }
 
+  const component = metrics.componentFromStack(new Error().stack);
   const res = await fetch(url, { ...options, headers });
   if (res.status === 429) {
-    tripFirestoreQuotaBackoff(5 * 60 * 1000);
+    tripFirestoreQuotaBackoff();
+  } else if (res.ok && _quotaBackoffLevel > 0 && Date.now() >= _quotaBackoffUntilMs) {
+    _quotaBackoffLevel = 0;
   }
+  try { await measureOperation(res, url, options, component); } catch (_) { /* la medición nunca debe romper la operación */ }
   return res;
+}
+
+function collectionFromUrl(url) {
+  const m = String(url).match(/\/documents\/([^/?:]+)/);
+  return m ? decodeURIComponent(m[1]) : '-';
+}
+
+async function measureOperation(res, url, options, component) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const isCommit = /documents:commit/.test(url);
+  const isQuery = /:runQuery|:runAggregationQuery/.test(url);
+  if (isCommit) {
+    let writes = 0, deletes = 0, collection = '-';
+    try {
+      const list = JSON.parse(options.body || '{}').writes || [];
+      for (const w of list) {
+        if (w.delete) { deletes += 1; collection = collectionFromUrl(w.delete); }
+        else { writes += 1; collection = collectionFromUrl(w.update?.name || w.transform?.document || ''); }
+      }
+    } catch (_) { /* cuerpo no JSON */ }
+    metrics.record({ component, collection, writes: res.ok ? writes : 0, deletes: res.ok ? deletes : 0, status: res.status });
+    return;
+  }
+  if (method === 'GET' || isQuery) {
+    let reads = 0;
+    if (res.ok) {
+      const text = await res.clone().text();
+      reads = (text.match(/"createTime"/g) || []).length;
+      if (isQuery && reads === 0) reads = 1; // una consulta vacía se factura como 1 lectura
+    }
+    let collection = collectionFromUrl(url);
+    if (isQuery) { try { collection = JSON.parse(options.body).structuredQuery.from[0].collectionId || '-'; } catch (_) { /* sin colección */ } }
+    metrics.record({ component, collection, reads, status: res.status });
+    return;
+  }
+  if (method === 'DELETE') {
+    metrics.record({ component, collection: collectionFromUrl(url), deletes: res.ok ? 1 : 0, status: res.status });
+    return;
+  }
+  metrics.record({ component, collection: collectionFromUrl(url), writes: res.ok ? 1 : 0, status: res.status });
 }
 
 /**
@@ -241,5 +307,7 @@ module.exports = {
   toFirestoreFields,
   decodeFirestoreValue,
   isFirestoreQuotaBackoffActive,
+  isFirestoreBackgroundPaused,
   tripFirestoreQuotaBackoff,
+  resetFirestoreQuotaBackoff,
 };

@@ -10,7 +10,7 @@ const cron     = require('node-cron');
 const config   = require('../config');
 const { getDb } = require('../database');
 const mikrotik = require('./mikrotik-api');
-const { isFirestoreQuotaBackoffActive } = require('./firestore-client');
+const { isFirestoreBackgroundPaused } = require('./firestore-client');
 
 let _task = null;
 let _isCleaning = false;
@@ -45,7 +45,7 @@ async function _runCleanup() {
 
     const { isVoucherExpiredSSOT, expireStaleVouchersSSOT } = require('./firestore-store');
     const nowMs = Date.now();
-    const shouldCheckFirestore = !isFirestoreQuotaBackoffActive() && (nowMs - _lastFirestoreExpireMs >= 30 * 60 * 1000);
+    const shouldCheckFirestore = !isFirestoreBackgroundPaused() && (nowMs - _lastFirestoreExpireMs >= 30 * 60 * 1000);
     if (shouldCheckFirestore) {
       _lastFirestoreExpireMs = nowMs;
       await expireStaleVouchersSSOT(db, { skipFirestore: false });
