@@ -58,12 +58,38 @@ async function api(method, ruta, body, { auth = true, timeout = 60_000 } = {}) {
   let data = null; const t = await r.text(); try { data = t ? JSON.parse(t) : null; } catch (_) { data = { raw: t.slice(0, 200) }; }
   return { status: r.status, data };
 }
+// La llave web de Firebase es PUBLICA: se lee en ejecucion de la configuracion publicada del portal (o de ROYOTA_FIREBASE_KEY).
+async function llaveFirebase() {
+  if (process.env.ROYOTA_FIREBASE_KEY) return process.env.ROYOTA_FIREBASE_KEY;
+  const base = process.env.ROYOTA_PORTAL || 'https://royota.dctelematica.com';
+  const r = await fetch(base + '/js/config.js', { signal: AbortSignal.timeout(30_000) });
+  const m = /apiKey:s*["']([^"']+)["']/.exec(await r.text());
+  return m ? m[1] : null;
+}
 async function login() {
-  const user = process.env.ROYOTA_USUARIO || await preguntar('Usuario administrador: ');
+  const user = process.env.ROYOTA_USUARIO || await preguntar('Usuario administrador (correo): ');
   const pass = process.env.ROYOTA_CLAVE || await preguntar('Clave: ', true);
-  const r = await api('POST', '/api/auth/login', { username: user, password: pass }, { auth: false });
-  if (r.status !== 200 || !r.data || !r.data.token) throw new Parada('No se pudo iniciar sesión (' + r.status + ').', 2);
-  TOKEN = r.data.token; ok('sesión iniciada');
+  TOKEN = null;
+  // 1) Firebase Authentication (el que usa el portal). El backend verifica el token y la lista blanca.
+  try {
+    const fr = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(await llaveFirebase()), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ email: user, password: pass, returnSecureToken: true }),
+    });
+    const fd = await fr.json().catch(() => null);
+    if (fr.status === 200 && fd && fd.idToken) TOKEN = fd.idToken;
+  } catch (_) { /* se prueba el sistema antiguo */ }
+  // 2) Respaldo: administradores antiguos
+  if (!TOKEN) {
+    const r = await api('POST', '/api/auth/login', { username: user, password: pass }, { auth: false });
+    if (r.status === 200 && r.data && r.data.token) TOKEN = r.data.token;
+  }
+  if (!TOKEN) throw new Parada('No se pudo iniciar sesión (usuario o clave incorrectos).', 2);
+  // Rol superadmin: lo exige el servidor (403 si no lo es).
+  const chk = await api('GET', '/api/mikrotik/instalacion/estado');
+  if (chk.status === 401) { TOKEN = null; throw new Parada('El servidor no aceptó la sesión (401).', 2); }
+  if (chk.status === 403) { TOKEN = null; throw new Parada('Esta cuenta no es superadmin: no se continúa.', 2); }
+  ok('sesión iniciada');
 }
 async function estado() {
   const r = await api('GET', '/api/mikrotik/instalacion/estado');
