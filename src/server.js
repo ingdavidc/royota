@@ -16,6 +16,7 @@ const config    = require('./config');
 const { getDb, getSettings } = require('./database');
 const { startCleanupScheduler } = require('./services/cleanup-scheduler');
 const { startWhatsAppBot } = require('./services/whatsapp-bot');
+const { startWhatsAppDailyReport } = require('./services/whatsapp-daily-report');
 const { startMikrotikWatchdog } = require('./services/mikrotik-watchdog');
 
 const app = express();
@@ -237,6 +238,7 @@ function start() {
 
   startCleanupScheduler();
   startWhatsAppBot();
+  if (config.whatsapp.enabled) startWhatsAppDailyReport();
   startMikrotikWatchdog();
 
   app.listen(config.port, '0.0.0.0', () => {
