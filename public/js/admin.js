@@ -512,7 +512,8 @@ function startAdminRealtimeListeners() {
   }
 
   if (window.firebaseDb.onSalesChange) {
-    window.firebaseDb.onSalesChange(function(metrics) {
+    window.firebaseDb.onSalesChange(function(metrics, sales) {
+      if (window.salesHistory) window.salesHistory.setSales(sales);
       if (!metrics) return;
       setText('st-today', fmtMoney(metrics.revenue && metrics.revenue.today));
       setText('st-month', fmtMoney(metrics.revenue && metrics.revenue.month));

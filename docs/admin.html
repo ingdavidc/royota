@@ -20,7 +20,7 @@
     };
   </script>
   <script src="./js/config.js?v=41"></script>
-  <script src="./js/firebase-db.js?v=50"></script>
+  <script src="./js/firebase-db.js?v=51"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📶</text></svg>">
 </head>
 <body>
@@ -79,6 +79,35 @@
         <div class="stat-card"><div class="stat-label">Expiradas</div> <div class="stat-val c-muted"   id="st-expired">—</div></div>
         <div class="stat-card"><div class="stat-label">Ingresos Hoy</div> <div class="stat-val c-green" id="st-today">—</div></div>
         <div class="stat-card"><div class="stat-label">Mes Actual</div>   <div class="stat-val c-cyan"  id="st-month">—</div></div>
+      </div>
+
+      <div class="panel" id="salesHistory" style="margin-top:20px">
+        <div class="panel-hd"><span class="panel-title">Historial de ventas</span></div>
+        <div class="panel-body">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="hoy">Hoy</button>
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="ayer">Ayer</button>
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="semana">Esta semana</button>
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="mes">Mes actual</button>
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="mes_anterior">Mes anterior</button>
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="elegir_mes">Elegir mes</button>
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="rango">Rango de fechas</button>
+            <button type="button" class="btn btn-sm btn-ghost sh-btn" data-periodo="todo">Todo el historial</button>
+          </div>
+          <div id="shMesBox" hidden style="margin-top:12px">
+            <select id="shMes" class="finput-sm" aria-label="Mes"></select>
+            <select id="shAnio" class="finput-sm" aria-label="Año"></select>
+          </div>
+          <div id="shRangoBox" hidden style="margin-top:12px">
+            <label>Desde <input type="date" id="shDesde" class="finput-sm" style="color-scheme:dark"></label>
+            <label style="margin-left:8px">Hasta <input type="date" id="shHasta" class="finput-sm" style="color-scheme:dark"></label>
+          </div>
+          <div class="stats-grid" style="margin-top:14px">
+            <div class="stat-card"><div class="stat-label">Ingresos del período</div><div class="stat-val c-green" id="shTotal">—</div></div>
+            <div class="stat-card"><div class="stat-label">Cantidad de ventas</div><div class="stat-val c-cyan" id="shCount">—</div></div>
+          </div>
+          <div id="shPeriodo" style="margin-top:8px; color:var(--muted); font-size:12px">Cargando ventas…</div>
+        </div>
       </div>
 
       <div class="panel" style="margin-top:20px">
@@ -1108,6 +1137,7 @@
 <!-- ══ TOAST ════════════════════════════════════════════════= -->
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-<script src="./js/admin.js?v=50"></script>
+<script src="./js/sales-history.js?v=1"></script>
+<script src="./js/admin.js?v=51"></script>
 </body>
 </html>

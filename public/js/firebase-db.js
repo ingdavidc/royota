@@ -816,7 +816,7 @@
       return db.collection('sales').onSnapshot(function(snap) {
         var list = [];
         snap.forEach(function(d) { list.push(d.data()); });
-        cb(computeSalesMetrics(list));
+        cb(computeSalesMetrics(list), list);
       }, function(err) {
         console.warn('[FirebaseDb] onSalesChange:', err);
       });
