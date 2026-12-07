@@ -23,7 +23,11 @@
     for (let i = 0; i < 30; i++) {
       await dormir(10000);
       const r = await api('GET', '/api/mikrotik/audit-report');
-      if (r.d && r.d.done && r.d.report) return r.d.report;
+      if (r.d && r.d.done && r.d.report && r.d.id === t.d.id) { // solo el informe de ESTA solicitud
+        if (!('SYNC_POL_POLICY' in r.d.report) || !('SYNC_POL_COMPLETA' in r.d.report)) PARA('el informe tiene ' + Object.keys(r.d.report).length + ' indicadores y le faltan los de permisos: lo generó una versión anterior del servidor');
+        console.log('Informe de esta solicitud (' + String(r.d.id).slice(0, 6) + '), ' + Object.keys(r.d.report).length + ' indicadores');
+        return r.d.report;
+      }
     }
     PARA('el router no entregó el diagnóstico (Cloud SYNC sin respuesta)');
   }
@@ -73,6 +77,10 @@
   // ── Comprobación inicial ──
   const e = await estado();
   console.log('Interruptores:', JSON.stringify(e.interruptores));
+  if (!('ENABLE_TLS_MIGRATION' in e.interruptores)) PARA('Render NO está ejecutando la versión d200577; no se cambió nada');
+  console.log('Servidor: versión nueva confirmada');
+  const faltan = Object.keys(e.interruptores).filter((k) => !e.interruptores[k]);
+  if (faltan.length) console.log('Aún apagados en Render: ' + faltan.join(', '));
   const w = await api('GET', '/api/whatsapp/status');
   console.log('WhatsApp:', w.s, JSON.stringify(w.d && (w.d.connected ?? w.d.status ?? w.d.state)));
   const pw = await (await fetch(B + '/api/payments/wompi/config')).json();
