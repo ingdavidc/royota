@@ -35,11 +35,12 @@ const active = async () => (await R('GET', '/ip/hotspot/active')).filter((a) => 
   // Estado "como producción": perfil de ficha SIN on-login ni cookie de dispositivo; Etapa 5 lo corrige.
   for (const x of await R('GET', `/ip/hotspot/user/profile?name=${encodeURIComponent('1 Hora Basico')}`)) await R('DELETE', `/ip/hotspot/user/profile/${x['.id']}`);
   await R('PUT', '/ip/hotspot/user/profile', { name: '1 Hora Basico', 'shared-users': '1', 'keepalive-timeout': '2m', 'add-mac-cookie': 'yes', 'mac-cookie-timeout': '3d' });
-  for (const u of await R('GET', `/ip/hotspot/user?name=${CODE}`)) await R('DELETE', `/ip/hotspot/user/${u['.id']}`);
+  for (const u of await R('GET', '/ip/hotspot/user')) if (u.name !== 'default-trial') await R('DELETE', `/ip/hotspot/user/${u['.id']}`); // laboratorio: parte sin fichas de otras pruebas
   await R('PUT', '/ip/hotspot/user', { name: CODE, password: CODE, profile: '1 Hora Basico' });
   const ntp = await R('GET', '/system/ntp/client'); void ntp;
   assert.equal(await runOnRouter('lab-e5', e5.buildEtapa5Apply('http://10.0.2.2:18899/ack', '', [{ name: '1 Hora Basico', duration: '1h' }])), null); await sleep(6000);
   const d0 = await diag(); assert.equal(d0.E5_COMPLETA, 1, 'Etapa 5 aplicada (E5_SCORE=' + d0.E5_SCORE + ')'); assert.equal(d0.P1_ON_LOGIN_OK, 1);
+  console.log('   d0:', JSON.stringify({ uso: d0.FICHAS_CON_USO_NUM, bytes: d0.FICHAS_CON_BYTES, act: d0.FICHAS_CON_ACT, sf: d0.SESIONES_FICHA, sc: d0.SESIONES_CORTESIA })); for (const a of await R('GET', '/ip/hotspot/active')) console.log('   activa:', a.user, a.address);
   assert.equal(d0.FICHAS_CON_USO_NUM, 0); assert.equal(d0.SESIONES_FICHA, 0);
   ok('0. Etapa 5 aplicada; ficha sin uso: FICHAS_CON_USO=0, sesiones=0');
 
@@ -80,7 +81,7 @@ const active = async () => (await R('GET', '/ip/hotspot/active')).filter((a) => 
   ok('4. Reconexión del mismo dispositivo: sesión recuperada con el MISMO vencimiento');
 
   for (const a of await active()) await R('DELETE', `/ip/hotspot/active/${a['.id']}`);
-  for (const u of await R('GET', `/ip/hotspot/user?name=${CODE}`)) await R('DELETE', `/ip/hotspot/user/${u['.id']}`);
+  for (const u of await R('GET', '/ip/hotspot/user')) if (u.name !== 'default-trial') await R('DELETE', `/ip/hotspot/user/${u['.id']}`); // laboratorio: parte sin fichas de otras pruebas
   for (const s of await R('GET', `/system/scheduler?name=exp-${CODE}`)) await R('DELETE', `/system/scheduler/${s['.id']}`);
   srv.close(); console.log('OK test-uso-vs-sesion-chr'); setTimeout(() => process.exit(0), 300);
 })().catch((e) => { console.error('FALLO:', e.message); process.exit(1); });
