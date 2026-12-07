@@ -112,6 +112,28 @@
       </div>
 
       <div class="panel" style="margin-top:20px">
+        <div class="panel-hd"><span class="panel-title">Comparación mensual de ingresos</span></div>
+        <div class="panel-body"><div class="tbl-wrap">
+          <table class="tbl"><thead><tr><th>Mes</th><th>Ventas</th><th>Ingresos</th><th>Frente al mes anterior</th></tr></thead><tbody id="ssMesBody"></tbody></table>
+        </div></div>
+      </div>
+
+      <div class="panel" style="margin-top:20px">
+        <div class="panel-hd"><span class="panel-title">Por plan (período seleccionado en el historial)</span></div>
+        <div class="panel-body"><div class="tbl-wrap">
+          <table class="tbl"><thead><tr><th>Plan</th><th>Ventas</th><th>Ingresos</th><th>Participación</th></tr></thead><tbody id="ssPlanBody"></tbody></table>
+        </div></div>
+      </div>
+
+      <div class="panel" style="margin-top:20px">
+        <div class="panel-hd"><span class="panel-title">Por medio de pago (período seleccionado en el historial)</span></div>
+        <div class="panel-body"><div class="tbl-wrap">
+          <table class="tbl"><thead><tr><th>Medio de pago</th><th>Ventas</th><th>Ingresos</th><th>Participación</th></tr></thead><tbody id="ssMetodoBody"></tbody></table>
+        </div></div>
+      </div>
+
+
+      <div class="panel" style="margin-top:20px">
         <div class="panel-hd"><span class="panel-title">Top planes del mes</span></div>
         <div class="panel-body">
           <table class="tbl"><thead><tr><th>Plan</th><th>Ventas</th><th>Ingresos</th></tr></thead>
@@ -1138,8 +1160,9 @@
 <!-- ══ TOAST ════════════════════════════════════════════════= -->
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-<script src="./js/sales-history.js?v=2"></script>
-<script src="./js/sales-export.js?v=1"></script>
+<script src="./js/sales-history.js?v=3"></script>
+<script src="./js/sales-export.js?v=2"></script>
+<script src="./js/sales-stats.js?v=1"></script>
 <script src="./js/admin.js?v=51"></script>
 </body>
 </html>

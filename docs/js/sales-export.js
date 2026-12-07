@@ -5,7 +5,17 @@
   'use strict';
 
   var history = typeof module === 'object' && module.exports ? require('./sales-history.js') : root.salesHistory;
-  var METODOS = { efectivo: 'Efectivo', activacion_portal: 'Activación en portal', whatsapp_bot: 'WhatsApp', wompi: 'Wompi' };
+  var METODOS = { efectivo: 'Efectivo', cash: 'Efectivo', activacion_portal: 'Activación en portal', whatsapp_bot: 'Bot WhatsApp', daviplata: 'Bot WhatsApp', breb: 'Bot WhatsApp' };
+
+  function medio(valor) {
+    var pm = String(valor || '').toLowerCase();
+    if (pm.indexOf('wompi') !== 0) return METODOS[pm] || String(valor || '');
+    if (pm.indexOf('sandbox') !== -1) return 'Wompi Pruebas';
+    if (pm.indexOf('qr') !== -1) return 'Wompi QR';
+    if (pm.indexOf('nequi') !== -1) return 'Wompi Nequi';
+    if (pm.indexOf('pse') !== -1) return 'Wompi PSE';
+    return 'Wompi';
+  }
 
   function fechaHora(s) {
     var c = s && s.created_at;
@@ -29,7 +39,7 @@
         ficha: String(s.voucher_code || s.voucher_id || ''),
         plan: String(s.plan_name || (s.plan_id ? 'Plan ' + s.plan_id : '')),
         valor: Number(s.amount) || 0,
-        metodo: METODOS[s.payment_method] || String(s.payment_method || ''),
+        metodo: medio(s.payment_method),
       };
     }).sort(function (a, b) { return a.orden < b.orden ? -1 : a.orden > b.orden ? 1 : 0; });
   }

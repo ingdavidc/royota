@@ -92,8 +92,8 @@
     return rango(periodo, { anio: $('shAnio').value, mes: $('shMes').value, desde: $('shDesde').value, hasta: $('shHasta').value });
   }
   /** Período en pantalla y sus ventas; null si aún no hay datos o el rango no es válido. */
-  api.seleccion = function () {
-    var r = ventas && $('salesHistory') ? rangoActual() : null;
+  api.seleccion = function (todas) {
+    var r = ventas && $('salesHistory') ? (todas ? { desde: '', hasta: '' } : rangoActual()) : null;
     return r ? { rango: r, ventas: filtrar(ventas, r) } : null;
   };
 
@@ -112,6 +112,7 @@
     else texto = r.desde === r.hasta ? 'Día ' + legible(r.desde) : 'Del ' + legible(r.desde) + ' al ' + legible(r.hasta);
     $('shPeriodo').textContent = texto;
     if ($('shExport')) $('shExport').disabled = !(res && res.cantidad);
+    document.dispatchEvent(new CustomEvent('royota:ventas'));
     document.querySelectorAll('.sh-btn').forEach(function (b) {
       var activo = b.getAttribute('data-periodo') === periodo;
       b.classList.toggle('btn-primary', activo);
