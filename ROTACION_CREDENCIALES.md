@@ -4,6 +4,7 @@ Regla: una credencial a la vez, con el router comunicándose todo el tiempo. Nun
 Cada paso en producción requiere autorización expresa del propietario y se hace fuera de la hora de mayor afluencia.
 
 ## 1. Token de Cloud SYNC (el más delicado: el router está a 50 km)
+**ADVERTENCIA (7 dic): NO usar la orden `fijar-token` publicada en GitHub Pages: el token nuevo iria en texto claro en un archivo publico. El paso 2 de abajo queda SUSPENDIDO hasta tener otra via (entrega por SYNC ya con TLS).**
 Probado: `scripts/test-rotacion-token-sync.cjs`. El servidor acepta DOS tokens a la vez.
 1. En Render agregar `MIKROTIK_SYNC_TOKEN_NEXT` = token nuevo (≥32 caracteres, aleatorio). Guardar (reinicia el servicio una vez).
 2. El router sigue funcionando con el token viejo. Cambiar el token en el router con el Canal B (orden firmada `fijar-token`: cambia el script SYNC, su respaldo y las copias de la migración TLS en un solo paso, sin depender de Render) (La vista previa `/api/mikrotik/sync/migration-preview` NO entrega nada al router.)
