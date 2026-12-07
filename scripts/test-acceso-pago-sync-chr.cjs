@@ -36,7 +36,7 @@ async function boot() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'royota-pa-'));
   const e = { ...process.env, NODE_ENV: 'production', PORT: String(PORT), DB_PATH: path.join(dir, 'f.db'), RENDER_EXTERNAL_URL: 'https://10.0.2.2:18600', MIKROTIK_CLOUD_SYNC_ONLY: 'true', MIKROTIK_MOCK: 'false',
     JWT_SECRET: 'chrlab-jwt-secret-min-32-characters-long', ADMIN_USER: 'admin', ADMIN_PASS: 'ChrLab!2026', MIKROTIK_SYNC_TOKEN: TOKEN, FIREBASE_SERVICE_ACCOUNT: '', FIREBASE_PROJECT_ID: 'demo-royota-lab',
-    WHATSAPP_ENABLED: 'false', ALERT_ENABLED: 'false', GEMINI_API_KEY: '', ENABLE_LIVE_WOMPI_PAYMENTS: 'false', ENABLE_PAYMENT_ACCESS_INSTALL: 'true', ENABLE_PAYMENT_ACCESS_PROBE: 'true', ENABLE_ETAPA5_INSTALL: 'true' };
+    WHATSAPP_ENABLED: 'false', ALERT_ENABLED: 'false', GEMINI_API_KEY: '', ENABLE_LIVE_WOMPI_PAYMENTS: 'false', ENABLE_PAYMENT_ACCESS_INSTALL: 'true', ENABLE_PAYMENT_ACCESS_PROBE: 'true', ENABLE_ETAPA5_INSTALL: 'true', ENABLE_CANALB_INSTALL: 'true' };
   proc = spawn('node', ['src/server.js'], { cwd: ROOT, env: e });
   proc.stdout.on('data', (d) => { log += d; }); proc.stderr.on('data', (d) => { log += d; });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(B + '/api/payments/wompi/config')).ok) return; } catch { /* arrancando */ } await sleep(1000); }
@@ -45,6 +45,7 @@ async function boot() {
 // El endpoint público tiene límite por IP (20 cada 5 min): el sondeo del test usa una IP distinta cada vez.
 let xi = 0; const access = async () => (await (await fetch(B + '/api/vouchers/trial/access', { headers: { 'X-Forwarded-For': '198.51.100.' + (1 + (xi++ % 250)) } })).json());
 async function waitFor(f, secs, what) { const t = Date.now(); while (Date.now() - t < secs * 1000) { if (await f()) return Math.round((Date.now() - t) / 1000); await sleep(2000); } throw new Error('tiempo agotado: ' + what + ' ' + JSON.stringify(await access()) + ' ' + log.slice(-600) + ' RSC: ' + await fetch(B + '/api/mikrotik/sync/vouchers.rsc', { headers: { 'X-Sync-Token': TOKEN } }).then(async (r) => r.status + ' ' + (await r.text()).slice(0, 300).replace(/s+/g, ' ')).catch((e) => e.message) + ' SCHED: ' + JSON.stringify(await rest('GET', '/system/scheduler?name=cloud-sync-scheduler').then((x) => [x[0].disabled, x[0]['run-count']])) + ' SCRIPT: ' + JSON.stringify(await rest('GET', '/system/script?name=sync-cloud-vouchers').then((x) => [x[0]['last-started'], x[0]['run-count'], x[0].policy])) + ' ROUTER: ' + (await rest('GET', '/log').catch(() => [])).filter((x) => !/account|certificate/.test(x.topics) && !/api:chr-test/.test(x.message) && !/^[A-Za-z0-9+/=]{20}/.test(x.message)).slice(-14).map((x) => x.time + ' [' + x.topics + '] ' + x.message.slice(0, 160)).join(' | ')); }
+const scrSource = async (n) => ((await rest('GET', '/system/script?name=' + n))[0] || {}).source || '';
 const ruleCounts = async () => ({
   filter: (await rest('GET', '/ip/firewall/filter')).filter((r) => /^ROYOTA checkout/.test(r.comment || '')).length,
   mangle: (await rest('GET', '/ip/firewall/mangle')).filter((r) => /^ROYOTA checkout/.test(r.comment || '')).length,
@@ -73,7 +74,7 @@ const ruleCounts = async () => ({
 
   const login = await (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'ChrLab!2026' }) })).json();
   assert.ok(login.token); const H = { Authorization: 'Bearer ' + login.token, 'Content-Type': 'application/json' };
-  const post = (p) => fetch(B + '/api/mikrotik' + p, { method: 'POST', headers: H });
+  const post = (p, body) => fetch(B + '/api/mikrotik' + p, { method: 'POST', headers: H, body: body === undefined ? undefined : JSON.stringify(body) });
 
   // 1) Sin armar no se instala nada, aunque el router consulte; con la verificación activa sigue "pending/configuration", nunca "ready".
   await sleep(20000);
@@ -127,6 +128,31 @@ const ruleCounts = async () => ({
   await waitFor(async () => (await e5()).state === 'undone', 150, 'etapa5 undone');
   assert.equal((await rest('GET', '/system/script?name=royota-etapa5-undo')).length, 0);
   ok('8. Etapa 5 por SYNC: aplicada y confirmada por el router (ok); reversión confirmada (undone)');
+
+  // 9) Canal B v2 por SYNC real: armar (con guarda TLS) → instalar DESHABILITADO y verificar → habilitar → estado para el asistente → retirar.
+  const SEC = 'LabSecretoCanalB' + 'x'.repeat(30);
+  const cbs = async () => (await (await fetch(B + '/api/mikrotik/canal-b/status', { headers: H })).json());
+  const cbScripts = async () => (await rest('GET', '/system/script')).map((x) => x.name).filter((n) => /^royota-canal-b|^royota-pago-undo/.test(n));
+  assert.equal((await post('/canal-b/arm', { secret: 'corto' })).status, 409, 'sin informe TLS ni aceptación explícita: rechazado');
+  assert.equal((await post('/canal-b/arm', { secret: 'corto', acepto_riesgo_tls: true })).status, 400, 'secreto inválido rechazado');
+  assert.equal((await post('/canal-b/arm', { secret: SEC, acepto_riesgo_tls: true, url: 'https://10.0.2.2:18600/recovery/cmd.rsc' })).status, 200);
+  await waitFor(async () => (await cbs()).state === 'ok', 200, 'canal B ok').catch(async (e) => { throw new Error(e.message.slice(0, 200) + ' CB=' + JSON.stringify(await cbs())); });
+  assert.equal((await cbScripts()).length, 10, 'scripts del Canal B instalados');
+  assert.equal((await rest('GET', '/system/scheduler?name=royota-canal-b'))[0].disabled, 'true', 'instalado DESHABILITADO');
+  assert.ok(!(await scrSource('royota-canal-b-respaldo-sync')).includes(TOKEN), 'el respaldo no contiene el token');
+  assert.equal(await scrSource('royota-canal-b-token'), TOKEN);
+  assert.equal((await cbs()).armed, false, 'el secreto en memoria se descarta tras el ACK');
+  assert.equal((await post('/canal-b/enable')).status, 200);
+  await waitFor(async () => (await cbs()).state === 'enabled', 150, 'canal B enabled');
+  assert.equal((await rest('GET', '/system/scheduler?name=royota-canal-b'))[0].disabled, 'false');
+  const est = await (await fetch(B + '/api/mikrotik/instalacion/estado', { headers: H })).json();
+  assert.equal(est.interruptores.ENABLE_CANALB_INSTALL, true); assert.equal(est.canalB.state, 'enabled');
+  assert.ok(!JSON.stringify(est).includes(SEC) && !JSON.stringify(await cbs()).includes(SEC), 'el secreto no aparece en ninguna respuesta de la API');
+  assert.equal((await fetch(B + '/api/mikrotik/instalacion/estado')).status, 401, 'sin sesión no se ve el estado');
+  assert.equal((await post('/canal-b/remove')).status, 200);
+  await waitFor(async () => (await cbs()).state === 'removed', 150, 'canal B removed');
+  assert.equal((await cbScripts()).length, 0);
+  ok('9. Canal B por SYNC real: guarda TLS, instalado deshabilitado y verificado, secreto no persistido ni expuesto, habilitado, estado para el asistente, retirado');
 
   await sync(false); proc.kill(); proxy.close(); console.log('OK test-acceso-pago-sync-chr'); setTimeout(() => process.exit(0), 500);
 })().catch((e) => { console.error('FALLO:', e.message); if (proc) proc.kill(); process.exit(1); });

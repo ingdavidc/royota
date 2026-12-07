@@ -25,6 +25,9 @@ const MANGLE_CHAIN_B = 'royota-mark-b';
 const MANGLE_JUMP_COMMENT = 'ROYOTA checkout mark v2';
 const CONN_MARK = 'royota-pay-ok';
 const RULE_PREFIX = 'ROYOTA checkout v2';
+const DNS_PREFIX = 'ROYOTA courtesy dns v2';
+const DNS_RATE = '30,15:packet'; // consultas/s permitidas por usuario de cortesía hacia el DNS del router (reduce túneles por DNS)
+const CONN_LIMIT = 100; // máximo de conexiones simultáneas por usuario de cortesía
 const MAX_INSTALL_ATTEMPTS = 10;
 let installAttempts = 0;
 let rollbackArmed = false;
@@ -76,6 +79,15 @@ function listHash(hosts) {
  *    por eso hay que marcar la conexión para dejar pasar el resto de sus paquetes);
  *  - filter: handshake TCP 443 (SYN y el ACK pequeño inicial), conexiones marcadas, reset TCP al resto y descarte total.
  */
+function dnsRules() {
+  const base = `in-interface=bridge-hotspot src-address-list=${CHECKOUT_PROFILE}`;
+  return [
+    `action=accept protocol=udp dst-port=53 limit=${DNS_RATE} ${base}`,
+    `action=drop protocol=udp dst-port=53 ${base}`,
+    `action=drop protocol=tcp dst-port=53 ${base}`,
+  ];
+}
+
 function buildChainRules(hosts = allowedHosts()) {
   const hash = listHash(hosts);
   const mangleRules = [
@@ -83,6 +95,7 @@ function buildChainRules(hosts = allowedHosts()) {
     'action=passthrough',
   ];
   const filterRules = [
+    `action=drop protocol=tcp connection-limit=${CONN_LIMIT},32`,
     'action=accept protocol=tcp dst-port=443 tcp-flags=syn',
     'action=accept protocol=tcp dst-port=443 tcp-flags=ack connection-bytes=0-400 packet-size=0-64',
     `action=accept protocol=tcp dst-port=443 connection-mark=${CONN_MARK}`,
@@ -200,6 +213,7 @@ function verificationLines(plan = buildChainRules()) {
     `    :if ([:len [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}" and address-list="${CHECKOUT_PROFILE}" and rate-limit="${CHECKOUT_RATE}" and shared-users=1]] != 1) do={ :error "Checkout profile unavailable" }`,
     `    :local royJmp [/ip firewall filter find where comment="${JUMP_COMMENT}" and !disabled and chain="forward" and action=jump and in-interface="bridge-hotspot" and src-address-list="${CHECKOUT_PROFILE}"]`,
     ...chainCheck('royJmp', 'royTgt', FILTER_CHAIN_A, FILTER_CHAIN_B, plan.filterTotal, plan.filterEnd, 'drop', 'Checkout filter', 'filter'),
+    `    :if ([:len [/ip firewall filter find where chain="input" and comment~"^${DNS_PREFIX}" and !disabled]] != 3) do={ :error "DNS limit rules incomplete" }`,
     '    :local royFirst [:pick [/ip firewall filter find where chain="forward" and dynamic=no and !disabled] 0]',
     '    :if ([:tostr $royFirst] != [:tostr [:pick $royJmp 0]]) do={ :error "Checkout filter not first" }',
     `    :local royMj [/ip firewall mangle find where comment="${MANGLE_JUMP_COMMENT}" and !disabled and chain="prerouting" and action=jump and in-interface="bridge-hotspot" and src-address-list="${CHECKOUT_PROFILE}"]`,
@@ -279,6 +293,10 @@ function buildPaymentAccessInstall(ackUrl, token = '') {
     // 2) Filtro: handshake, conexiones marcadas, reset del resto.
     ...swap('filter', JUMP_COMMENT, FILTER_CHAIN_A, FILTER_CHAIN_B, 'royF', plan.filterRules, plan.filterEnd,
       jumpLines('filter', JUMP_COMMENT, 'forward', extra, 'royF', [FILTER_CHAIN_A, FILTER_CHAIN_B])),
+    // Límite de DNS hacia el router para usuarios de cortesía (no hay otro DNS alcanzable: el filtro forward solo deja pasar HTTPS por SNI).
+    `  :do { /ip firewall filter remove [find where comment~"^${DNS_PREFIX}"] } on-error={}`,
+    '  :local royInFirst [:pick [/ip firewall filter find where chain="input" and dynamic=no] 0]',
+    ...dnsRules().map((r, i) => `  :if ([:len [:tostr $royInFirst]] > 0) do={ /ip firewall filter add chain=input ${r} place-before=$royInFirst comment="${DNS_PREFIX} ${i + 1}" } else={ /ip firewall filter add chain=input ${r} comment="${DNS_PREFIX} ${i + 1}" }`),
     '  :local royOld [/ip firewall filter find where comment~"^ROYOTA checkout drop v1"]',
     '  :if ([:len $royOld] > 0) do={ /ip firewall filter remove $royOld }',
     // Verificación real; si algo no coincide, queda "configuration" (o fasttrack/ipv6) y NO se acepta cortesía.
@@ -304,6 +322,7 @@ function buildPaymentAccessRollback(ackUrl, token = '') {
     `  :do { /ip firewall filter remove [find where chain="${FILTER_CHAIN_B}"] } on-error={}`,
     `  :do { /ip firewall mangle remove [find where chain="${MANGLE_CHAIN_A}"] } on-error={}`,
     `  :do { /ip firewall mangle remove [find where chain="${MANGLE_CHAIN_B}"] } on-error={}`,
+    `  :do { /ip firewall filter remove [find where comment~"^${DNS_PREFIX}"] } on-error={}`,
     '  :do { /ip firewall filter remove [find where comment~"^ROYOTA checkout drop v1"] } on-error={}',
     '  :do { /ip firewall filter remove [find where comment="ROYOTA checkout filter v1"] } on-error={}',
     `  :foreach royUser in=[/ip hotspot user find where profile="${CHECKOUT_PROFILE}" and comment~"^PAYPOOL CHECKOUT "] do={`,
@@ -409,6 +428,9 @@ module.exports = {
   paymentAccessInstallEnabled,
   paymentAccessRollbackDue,
   buildChainRules,
+  dnsRules,
+  DNS_PREFIX,
+  CONN_LIMIT,
   allowedHosts,
   PAYMENT_ALLOWED_HOSTS,
   buildCheckoutUser,

@@ -25,6 +25,7 @@ const { recordTelemetry, getLatestTelemetry, getTelemetrySnapshot } = require('.
 const hardening = require('../services/mikrotik-hardening');
 const paymentAccess = require('../services/mikrotik-payment-access');
 const etapa5 = require('../services/mikrotik-etapa5');
+const canalb = require('../services/mikrotik-canalb');
 const { timingSafeEqualStr } = require('../utils/helpers');
 const { hasServiceAccount, isFirestoreQuotaBackoffActive } = require('../services/firestore-client');
 const {
@@ -301,6 +302,48 @@ for (const [path, fn, msg] of [['/etapa5/arm', () => etapa5.armEtapa5(), 'Etapa 
   });
 }
 router.get('/etapa5/status', authRequired, superadminRequired, (_req, res) => res.json({ ok: true, ...etapa5.etapa5Status() }));
+
+// Canal B v2 (recuperación independiente de Render/Firebase): instalación remota por SYNC, sin Winbox. Desarmado por defecto.
+// El secreto solo vive en memoria hasta que el router confirma; nunca se guarda en disco/Firestore ni se devuelve en respuestas.
+router.post('/canal-b/arm', authRequired, superadminRequired, (req, res) => {
+  if (!canalb.canalbEnabled()) return res.status(403).json({ error: 'ENABLE_CANALB_INSTALL != true' });
+  const b = req.body || {};
+  let tlsOk = false;
+  try { const st = diagnosticState(); const rep = st.status === 'done' ? JSON.parse(st.report) : null; tlsOk = Boolean(rep) && rep.SYNC_TLS_INSEGURO === 0; } catch (_) { /* sin informe */ }
+  if (!tlsOk && b.acepto_riesgo_tls !== true) {
+    return res.status(409).json({ error: 'El SYNC del router aún no valida TLS (o no hay informe): el secreto viajaría sin certificado validado. Haga primero la migración TLS (Etapa 6) o confirme acepto_riesgo_tls=true.' });
+  }
+  try {
+    const base = (process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com').replace(/\/+$/, '');
+    canalb.armCanalB('install', { secret: b.secret, url: b.url, interval: b.interval, latido: b.latido, ackBase: `${base}/api/mikrotik/sync/ack` });
+    res.json({ ok: true, message: 'Canal B armado (se instala DESHABILITADO en los próximos ciclos de SYNC).' });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+for (const [path, kind, msg] of [['/canal-b/enable', 'enable', 'Habilitación del Canal B armada.'], ['/canal-b/remove', 'remove', 'Retirada del Canal B armada.']]) {
+  router.post(path, authRequired, superadminRequired, (_req, res) => {
+    if (!canalb.canalbEnabled()) return res.status(403).json({ error: 'ENABLE_CANALB_INSTALL != true' });
+    canalb.armCanalB(kind); res.json({ ok: true, message: msg });
+  });
+}
+router.get('/canal-b/status', authRequired, superadminRequired, (_req, res) => res.json({ ok: true, ...canalb.canalbStatus() }));
+
+// Estado de instalación (para el asistente local): interruptores, estados de cada módulo y último diagnóstico. Solo lectura.
+router.get('/instalacion/estado', authRequired, superadminRequired, (_req, res) => {
+  const st = diagnosticState();
+  let rep = null; try { rep = st.status === 'done' ? JSON.parse(st.report) : null; } catch (_) { /* ignorar */ }
+  res.json({
+    ok: true,
+    interruptores: {
+      ENABLE_PAYMENT_ACCESS_INSTALL: paymentAccess.paymentAccessInstallEnabled(),
+      ENABLE_ETAPA5_INSTALL: etapa5.etapa5Enabled(),
+      ENABLE_CANALB_INSTALL: canalb.canalbEnabled(),
+    },
+    pagoWifi: paymentAccess.paymentAccessStatus(),
+    etapa5: etapa5.etapa5Status(),
+    canalB: canalb.canalbStatus(),
+    diagnostico: { id: st.id, estado: st.status, solicitado: st.requested || null, informe: rep },
+  });
+});
 
 router.post('/payment-access/rollback', authRequired, superadminRequired, (_req, res) => {
   if (!paymentAccess.paymentAccessInstallEnabled()) {
@@ -830,6 +873,8 @@ router.get('/sync/ack', async (req, res) => {
   const apRaw = String(req.query.ap || '').trim();
   paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''));
   if (req.query.etapa5) etapa5.acknowledgeEtapa5(String(req.query.etapa5));
+  if (req.query.canalb) canalb.acknowledgeCanalB(String(req.query.canalb));
+  if (req.query.canalb_order) canalb.acknowledgeOrder(String(req.query.canalb_order));
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();
     if (req.query.mig === st.sync_mig_id && req.query.probe === st.sync_mig_probe && Number(st.sync_mig_expires || 0) > Date.now()) {
@@ -1014,6 +1059,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     }
   }
   const checkoutAckUrl = (process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com') + '/api/mikrotik/sync/ack';
+  try { rscCommands += canalb.canalbDispatch(checkoutAckUrl, activeSyncToken); } catch (eCb) { console.error('[CanalB] no se pudo preparar:', eCb.message); }
   if (etapa5.etapa5UndoDue()) {
     rscCommands += etapa5.buildEtapa5Undo(checkoutAckUrl, activeSyncToken) + '\n';
   } else if (etapa5.etapa5ApplyDue()) {

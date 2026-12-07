@@ -33,6 +33,7 @@ const {
 } = require('../services/firestore-store');
 const { hasServiceAccount } = require('../services/firestore-client');
 
+const { courtesyPeek, courtesyRecord } = require('../services/courtesy-limits');
 const router = Router();
 const _activatingCodes = new Set();
 const _trialRequests = new Set();
@@ -614,10 +615,15 @@ router.post('/trial/request', async (req, res) => {
       return res.status(503).json({ error: 'El WiFi aún no está listo para abrir el pago. Intenta nuevamente o compra en una caseta.' });
     }
 
+    const gate = courtesyPeek(`${mac}|${reference}`);
+    if (!gate.ok) {
+      return res.status(429).json({ reason: gate.reason, error: 'Hay muchos accesos de pago en este momento. Intenta en unos minutos o compra en una caseta.' });
+    }
     const outcome = await requestTempPaymentPassSSOT({
       mac, reference, linkExpiresAt: order.checkout_expires_at, db: getDb(),
     });
     if (!outcome.allowed) return res.status(outcome.status).json({ error: outcome.error, reason: outcome.reason });
+    courtesyRecord(`${mac}|${reference}`);
     if (!outcome.ready) return res.status(202).json({ pending: true, expiresAt: outcome.expiresAt, retryWaitMs: 2500 });
 
     res.json({

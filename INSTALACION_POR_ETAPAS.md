@@ -3,6 +3,31 @@
 Reglas fijas: no se borran fichas, ventas, sesiones ni inventario. No se tocan DHCP, rutas, NAT general, interfaces, proveedor ni puntos de acceso. Todo gratuito (Render Free, Firebase Spark, GitHub Pages). Un cambio a la vez; no se pasa a la siguiente etapa sin confirmar la anterior.
 Documento público: sin credenciales, tokens, códigos de fichas ni datos de clientes.
 
+## 0. ACTUALIZACIÓN (rama candidata final) — lo que cambia respecto a lo de abajo
+
+**Orden real de las etapas: 1 → 3 → 2 → 5 → 4 → 6 → 7.** La 3 (publicar el backend, todo apagado) va ANTES que la 2 porque el Canal B ahora se instala por Cloud SYNC y esa función solo existe en el backend nuevo. La 5 va antes que la 4 si el diagnóstico muestra `WG_PORTAL < 2` (el filtro de pago exige el portal en el Walled Garden). Las secciones A–E conservan su contenido; donde choquen con esta sección, manda esta.
+
+**Asistente local** (`scripts/asistente/`): `preflight` (solo lectura), `etapa <n>` (simulación), `etapa <n> --ejecutar` (confirmación escrita, verificación independiente, se detiene ante cualquier duda), `revertir`, `firmar`. Desarmado por defecto, sin credenciales incorporadas. Probado con un servidor simulado (`scripts/test-asistente.cjs`, 18 comprobaciones).
+
+**Canal B v2 (sin Winbox).** `POST /api/mikrotik/canal-b/arm` (superadmin, exige `ENABLE_CANALB_INSTALL=true`) entrega por SYNC un instalador que deja el Canal B DESHABILITADO, relee todo y confirma `ok`; luego `/canal-b/enable`. El secreto se genera en el PC del propietario, solo está en memoria de Render hasta la confirmación y no se escribe en disco ni en Firestore. Si el SYNC del router aún no valida TLS, el backend rechaza armarlo salvo `acepto_riesgo_tls=true` (el secreto viajaría sin certificado validado; riesgo acotado: las acciones son de bajo daño y el secreto se puede rotar).
+- Independiente de Render y Firebase: la orden se lee de GitHub Pages (`royota.dctelematica.com/recovery/cmd.rsc`, Cloudflare + DNS). Render solo interviene al instalar y en un ACK opcional por orden.
+- Autentica: `sha512(secreto|id|acc|arg|secreto)`; el router nunca importa ni evalúa lo descargado.
+- Registro persistente por orden (`royota-canal-b-id` = `id|estado|intentos`): `pendiente → ejecutando → completada | fallida`. Repetición (id menor, o igual ya completada) se ignora; una orden `fallida` o `ejecutando` (apagón a mitad) se reintenta con el MISMO id hasta 3 veces; una orden nueva (id mayor) siempre se acepta. La reinstalación conserva el registro.
+- Acciones (lista cerrada): `informar`, `reparar-sync`, `reiniciar-script-sync`, `refrescar-respaldo`, `revertir-etapa5`, `revertir-pago`, `fijar-token`. Las reversiones solo ejecutan scripts LOCALES ya guardados por ROYOTA (`royota-etapa5-undo`, `royota-pago-undo`); ninguna acción ejecuta texto descargado.
+- Respaldo del canal A con TODO lo necesario para restaurarlo: código sin token (`@@TOKEN@@`), política y `dont-require-permissions`, intervalo/inicio/evento/política del programador. El token vigente vive en `royota-canal-b-token`; `fijar-token` lo cambia en el script A, en el respaldo y en las copias de la migración TLS (`sync-cloud-vouchers-backup`), así ningún respaldo depende de un token revocado.
+- Sobrevive al reinicio del router (probado: scripts, token, registro y programador persisten; una orden completada no se repite tras reiniciar).
+- Confirmación independiente: el diagnóstico lee `CB_INSTALADO`, `CB_SCHED_ACTIVO`, `CB_ESTADO` (1 pendiente, 2 ejecutando, 3 completada, 4 fallida), `CB_ULTIMO_ID`, `CB_RESPALDO_OK`, `CB_TOKEN_COINCIDE`.
+
+**Etapa 5 más segura.** La reversión se guarda ANTES de cambiar nada (una aplicación parcial siempre se puede revertir). Además de poner el `on-login` donde falta, ahora reemplaza cualquier `on-login` de un perfil de ficha que NO sea el canónico (también los de 1 hora), guardando el anterior para la reversión exacta. Distingue "no aplicada" de "aplicada con ACK perdido" con el diagnóstico (`E5_SCORE` 0–6, `E5_COMPLETA`, `ETAPA5_UNDO`): completa+reversión ⇒ aplicada, no se repite; nada cambió ⇒ se puede repetir; parcial ⇒ el asistente se detiene y el propietario decide repetir (idempotente) o revertir.
+
+**Diagnóstico ampliado a 99 indicadores (solo lectura, solo números).** Resuelve `FICHAS_CON_USO=0` con sesiones activas: en RouterOS el `uptime` de una ficha solo se suma al CERRAR la sesión, así que con sesiones en curso y ninguna cerrada da 0 (no es un error). Nuevos: `FICHAS_CON_USO_NUM`, `FICHAS_CON_BYTES`, `FICHAS_CON_ACT`, `SESIONES_FICHA/CORTESIA/SIN_USUARIO`, `P1..P6_ON_LOGIN_OK`.
+
+**Acceso de pago: riesgos acotados (no eliminados).** Nuevo: límite de consultas DNS por usuario de cortesía hacia el router (30/s, ráfaga 15; TCP/53 bloqueado) para reducir túneles por DNS, tope de 100 conexiones simultáneas por usuario, y tope global de aperturas de cortesía (12 por 10 min y 150 por día, configurables con `COURTESY_BURST_MAX`/`COURTESY_DAILY_MAX`) contra la rotación de MAC. Siguen siendo posibles, con alcance limitado a 3 minutos, 2 Mbps y 30 MB por apertura: (1) suplantar el nombre TLS (SNI) hacia una IP ajena, (2) un túnel DNS lento, (3) más ventanas rotando la MAC hasta el tope global. Ninguno da navegación normal.
+
+**Portal sin internet.** `scripts/test-portal-dependencias.cjs` demuestra que el portal solo carga de `royota.dctelematica.com` y `royota-bot.onrender.com`, no usa Firestore directo, tiene planes y precios de respaldo locales y usa las rutas de orden/estado/recuperación del backend; por eso retirar los comodines del Walled Garden no lo rompe.
+
+**Rotación del token de SYNC con Canal B.** 1) Render: añadir `MIKROTIK_SYNC_TOKEN_NEXT` (el servidor acepta ambos). 2) Firmar `fijar-token` con el token nuevo (`royota-asistente firmar fijar-token --arg <token>`) y publicar. 3) Comprobar `CB_TOKEN_COINCIDE=1` y pulso/ACK con el token nuevo. 4) Render: `MIKROTIK_SYNC_TOKEN` = nuevo y borrar `..._NEXT`. 5) Firmar `refrescar-respaldo`. La recuperación sigue funcionando después de revocar el viejo.
+
 ## A. Qué dice el informe real del router (significado y acción)
 Fotografía de la tarde: 463 fichas sin uso, 3 sesiones, 4 cookies, 9 592 ciclos de SYNC.
 

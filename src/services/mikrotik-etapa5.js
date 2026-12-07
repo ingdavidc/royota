@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Etapa 5 — correcciones de hotspot, perfiles, reconexión, vencimientos y reloj, por Cloud SYNC.
- * Solo toca: cliente NTP, perfil de servidor hotspot `hsprof-royota` (login-by), perfiles de usuario SIN on-login,
+ * Solo toca: cliente NTP, perfil de servidor hotspot `hsprof-royota` (login-by), perfiles de usuario cuyo on-login falte o no sea el canónico (se conserva el anterior),
  * el programador de medianoche `reset-midnight-royota` y entradas amplias del Walled Garden.
  * NO toca DHCP, rutas, NAT, interfaces, firewall, fichas, ventas ni sesiones.
  * Idempotente. Antes de cambiar guarda en el router el script `royota-etapa5-undo` (valores previos exactos) y una copia
@@ -61,6 +61,10 @@ function ack(ackUrl, token, varName) {
   return `:do { /tool fetch url=("${ackUrl}${sep}etapa5=" . $${varName})${hdr} check-certificate=yes output=none } on-error={}`;
 }
 
+// Marcas que identifican el on-login canónico (vinculación al primer dispositivo, vencimiento absoluto y reloj validado).
+const OL_MARKS = ['ficha vinculada a otro dispositivo', 'reloj sin sincronizar', 'exp-', 'ACT:'];
+const canonExpr = (v) => OL_MARKS.map((m) => `([:typeof [:find ${v} "${m}"]] = "num")`).join(' && ');
+
 function buildEtapa5Apply(ackUrl, token, profiles) {
   const plist = cleanProfiles(profiles);
   const L = [];
@@ -70,68 +74,84 @@ function buildEtapa5Apply(ackUrl, token, profiles) {
   L.push('  :local nl "\\n"');
   L.push('  :local haveUndo ([:len [/system script find where name="royota-etapa5-undo"]] > 0)');
   L.push('  :do {');
-  // 1) Valores previos para la reversión exacta
-  L.push('    :local ntpOn [/system ntp client get enabled]');
-  L.push('    :local ntpYn "no"');
-  L.push('    :if ($ntpOn) do={ :set ntpYn "yes" }');
-  L.push('    :set u ($u . "/system ntp client set enabled=" . $ntpYn . $nl)');
-  L.push('    :local ntpSrv ""');
-  L.push('    :foreach i in=[:toarray [/system ntp client get servers]] do={ :if ($ntpSrv = "") do={ :set ntpSrv $i } else={ :set ntpSrv ($ntpSrv . "," . $i) } }');
-  L.push('    :if ([:len $ntpSrv] > 0) do={ :set u ($u . "/system ntp client set servers=" . $ntpSrv . $nl) }');
-  L.push('    :local lbA [/ip hotspot profile get [find where name="hsprof-royota"] login-by]');
-  L.push('    :local lb ""');
-  L.push('    :foreach i in=$lbA do={ :if ($lb = "") do={ :set lb $i } else={ :set lb ($lb . "," . $i) } }');
-  L.push('    :set u ($u . "/ip hotspot profile set [find where name=\\"hsprof-royota\\"] login-by=" . $lb . $nl)');
-  // 2) Reloj: NTP activo (la zona horaria ya es America/Bogota)
+  // ── FASE A: captura de valores previos y copia de scripts antiguos. NO cambia configuración.
+  // La reversión se guarda ANTES de cambiar nada: una aplicación parcial siempre puede revertirse.
+  L.push('    :if (!$haveUndo) do={');
+  L.push('      :local ntpOn [/system ntp client get enabled]');
+  L.push('      :local ntpYn "no"');
+  L.push('      :if ($ntpOn) do={ :set ntpYn "yes" }');
+  L.push('      :set u ($u . "/system ntp client set enabled=" . $ntpYn . $nl)');
+  L.push('      :local ntpSrv ""');
+  L.push('      :foreach i in=[:toarray [/system ntp client get servers]] do={ :if ($ntpSrv = "") do={ :set ntpSrv $i } else={ :set ntpSrv ($ntpSrv . "," . $i) } }');
+  L.push('      :if ([:len $ntpSrv] > 0) do={ :set u ($u . "/system ntp client set servers=" . $ntpSrv . $nl) }');
+  L.push('      :local lbA [/ip hotspot profile get [find where name="hsprof-royota"] login-by]');
+  L.push('      :local lb ""');
+  L.push('      :foreach i in=$lbA do={ :if ($lb = "") do={ :set lb $i } else={ :set lb ($lb . "," . $i) } }');
+  L.push('      :set u ($u . "/ip hotspot profile set [find where name=\\"hsprof-royota\\"] login-by=" . $lb . $nl)');
+  plist.forEach((p, i) => {
+    L.push(`      :if ([:len [/ip hotspot user profile find where name="${p.name}"]] = 1) do={`);
+    L.push(`        :local ol [/ip hotspot user profile get [find where name="${p.name}"] on-login]`);
+    L.push(`        :if (!(${canonExpr('$ol')})) do={`);
+    L.push('          :if ([:len $ol] > 0) do={');
+    L.push(`            :do { /system script remove [find where name="royota-etapa5-ol-${i}"] } on-error={}`);
+    L.push(`            /system script add name="royota-etapa5-ol-${i}" source=$ol policy=read,write,test`);
+    L.push(`            :set u ($u . "/ip hotspot user profile set [find where name=\\"${p.name}\\"] on-login=[/system script get [find where name=\\"royota-etapa5-ol-${i}\\"] source]" . $nl)`);
+    L.push('          } else={');
+    L.push(`            :set u ($u . "/ip hotspot user profile set [find where name=\\"${p.name}\\"] on-login=\\"\\"" . $nl)`);
+    L.push('          }');
+    L.push('        }');
+    L.push('      }');
+  });
+  L.push('      :local rs0 [/system scheduler find where name="reset-midnight-royota"]');
+  L.push('      :if ([:len $rs0] = 1) do={');
+  L.push('        :local oldEv [/system scheduler get $rs0 on-event]');
+  L.push(`        :if ([:typeof [:find $oldEv "${MIDNIGHT_MARK}"]] != "num") do={`);
+  L.push('          :do { /system script remove [find where name="royota-etapa5-legacy-reset"] } on-error={}');
+  L.push('          /system script add name="royota-etapa5-legacy-reset" source=$oldEv policy=read,write,test');
+  L.push('          :set u ($u . "/system scheduler set [find where name=\\"reset-midnight-royota\\"] on-event=[/system script get [find where name=\\"royota-etapa5-legacy-reset\\"] source]" . $nl)');
+  L.push('        }');
+  L.push('      }');
+  for (const h of WG_BROAD_HOSTS) {
+    L.push(`      :foreach w in=[/ip hotspot walled-garden find where dst-host="${h}" and !dynamic] do={`);
+    L.push('        :local cm [/ip hotspot walled-garden get $w comment]');
+    L.push(`        :set u ($u . "/ip hotspot walled-garden add dst-host=\\"${h}\\" action=allow comment=\\"" . $cm . "\\"" . $nl)`);
+    L.push('      }');
+  }
+  L.push('      :set u ($u . ":do { /system script remove [find where name~\\"^royota-etapa5-ol-\\"] } on-error={}" . $nl)');
+  L.push('      :set u ($u . ":do { /system script remove [find where name=\\"royota-etapa5-legacy-reset\\"] } on-error={}" . $nl)');
+  L.push('      /system script add name="royota-etapa5-undo" source=$u policy=read,write,test');
+  L.push('    }');
+  L.push('    :if ([:len [/system script find where name="royota-etapa5-undo"]] != 1) do={ :error "sin reversion guardada: no se cambia nada" }');
+  // ── FASE B: aplicar (idempotente)
   L.push('    :do { /system ntp client set enabled=yes servers=time.cloudflare.com,pool.ntp.org } on-error={}');
-  // 3) Reconexión por cookie de dispositivo
+  L.push('    :local lbB [/ip hotspot profile get [find where name="hsprof-royota"] login-by]');
   L.push('    :local hasMc false');
-  L.push('    :foreach i in=$lbA do={ :if ($i = "mac-cookie") do={ :set hasMc true } }');
-  L.push('    :if (!$hasMc) do={ :set lbA ($lbA , "mac-cookie"); /ip hotspot profile set [find where name="hsprof-royota"] login-by=$lbA }');
-  // 4) Perfiles sin on-login (vencimiento absoluto + vinculación al primer dispositivo)
+  L.push('    :foreach i in=$lbB do={ :if ($i = "mac-cookie") do={ :set hasMc true } }');
+  L.push('    :if (!$hasMc) do={ :set lbB ($lbB , "mac-cookie"); /ip hotspot profile set [find where name="hsprof-royota"] login-by=$lbB }');
   for (const p of plist) {
     const ev = esc(buildProfileOnLoginScript(p.duration));
     L.push(`    :if ([:len [/ip hotspot user profile find where name="${p.name}"]] = 1) do={`);
-    L.push(`      :if ([:len [/ip hotspot user profile get [find where name="${p.name}"] on-login]] = 0) do={`);
-    L.push(`        /ip hotspot user profile set [find where name="${p.name}"] on-login="${ev}"`);
-    L.push(`        :set u ($u . "/ip hotspot user profile set [find where name=\\"${p.name}\\"] on-login=\\"\\"" . $nl)`);
-    L.push('      }');
+    L.push(`      :local ol2 [/ip hotspot user profile get [find where name="${p.name}"] on-login]`);
+    L.push(`      :if (!(${canonExpr('$ol2')})) do={ /ip hotspot user profile set [find where name="${p.name}"] on-login="${ev}" }`);
     L.push('    }');
   }
-  // 5) Programador de medianoche: reemplaza el evento antiguo por el seguro (conserva fichas sin uso, incluidas WA-)
   const mid = esc(buildSafeMidnightResetOnEvent());
   L.push('    :local rs [/system scheduler find where name="reset-midnight-royota"]');
   L.push('    :if ([:len $rs] = 1) do={');
-  L.push('      :local oldEv [/system scheduler get $rs on-event]');
-  L.push(`      :if ([:typeof [:find $oldEv "${MIDNIGHT_MARK}"]] != "num") do={`);
-  L.push('        :do { /system script remove [find where name="royota-etapa5-legacy-reset"] } on-error={}');
-  L.push('        /system script add name="royota-etapa5-legacy-reset" source=$oldEv policy=read,write,test');
-  L.push('        :set u ($u . "/system scheduler set [find where name=\\"reset-midnight-royota\\"] on-event=[/system script get [find where name=\\"royota-etapa5-legacy-reset\\"] source]" . $nl)');
-  L.push(`        /system scheduler set $rs on-event="${mid}"`);
-  L.push('      }');
+  L.push(`      :if ([:typeof [:find [/system scheduler get $rs on-event] "${MIDNIGHT_MARK}"]] != "num") do={ /system scheduler set $rs on-event="${mid}" }`);
   L.push('    }');
-  // 6) Walled Garden: se retiran destinos amplios y se garantiza el portal
-  for (const h of WG_BROAD_HOSTS) {
-    L.push(`    :foreach w in=[/ip hotspot walled-garden find where dst-host="${h}" and !dynamic] do={`);
-    L.push('      :local cm [/ip hotspot walled-garden get $w comment]');
-    L.push(`      :set u ($u . "/ip hotspot walled-garden add dst-host=\\"${h}\\" action=allow comment=\\"" . $cm . "\\"" . $nl)`);
-    L.push('      /ip hotspot walled-garden remove $w');
-    L.push('    }');
-  }
+  for (const h of WG_BROAD_HOSTS) L.push(`    :foreach w in=[/ip hotspot walled-garden find where dst-host="${h}" and !dynamic] do={ /ip hotspot walled-garden remove $w }`);
   for (const h of WG_PORTAL_HOSTS) {
     L.push(`    :if ([:len [/ip hotspot walled-garden find where dst-host="${h}" and !dynamic]] = 0) do={ /ip hotspot walled-garden add dst-host="${h}" action=allow comment="Royota Portal" }`);
   }
-  // 7) Guardar la reversión (solo si todo lo anterior se ejecutó)
-  // La reversión conserva SIEMPRE el estado original: una reaplicación no la sobrescribe.
-  L.push('    :if (!$haveUndo) do={ /system script add name="royota-etapa5-undo" source=$u policy=read,write,test }');
-  // 8) Verificación real: lee de vuelta cada punto
+  // ── FASE C: verificación real (relee cada punto)
   L.push('    :local good true');
   L.push('    :if ([/system ntp client get enabled] != true) do={ :set good false }');
   L.push('    :local hasMc2 false');
   L.push('    :foreach i in=[/ip hotspot profile get [find where name="hsprof-royota"] login-by] do={ :if ($i = "mac-cookie") do={ :set hasMc2 true } }');
   L.push('    :if (!$hasMc2) do={ :set good false }');
   for (const p of plist) {
-    L.push(`    :if ([:len [/ip hotspot user profile find where name="${p.name}"]] = 1) do={ :if ([:len [/ip hotspot user profile get [find where name="${p.name}"] on-login]] = 0) do={ :set good false } }`);
+    L.push(`    :if ([:len [/ip hotspot user profile find where name="${p.name}"]] = 1) do={ :local ol3 [/ip hotspot user profile get [find where name="${p.name}"] on-login]; :if (!(${canonExpr('$ol3')})) do={ :set good false } }`);
   }
   L.push('    :if ([:len [/system scheduler find where name="reset-midnight-royota"]] = 1) do={');
   L.push(`      :if ([:typeof [:find [/system scheduler get [find where name="reset-midnight-royota"] on-event] "${MIDNIGHT_MARK}"]] != "num") do={ :set good false }`);
@@ -164,5 +184,5 @@ function buildEtapa5Undo(ackUrl, token) {
 
 module.exports = {
   etapa5Enabled, etapa5Status, armEtapa5, armEtapa5Undo, acknowledgeEtapa5, etapa5ApplyDue, etapa5UndoDue,
-  buildEtapa5Apply, buildEtapa5Undo, cleanProfiles, WG_BROAD_HOSTS, WG_PORTAL_HOSTS, ETAPA5_STATES,
+  buildEtapa5Apply, buildEtapa5Undo, cleanProfiles, OL_MARKS, WG_BROAD_HOSTS, WG_PORTAL_HOSTS, ETAPA5_STATES,
 };

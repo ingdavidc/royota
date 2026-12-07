@@ -43,7 +43,7 @@ async function snapshot() {
   for (const t of TABLES) {
     const rows = await R('GET', t);
     o[t] = (Array.isArray(rows) ? rows : [rows])
-      .filter((r) => r.dynamic !== 'true' && !/^(royota-checkout|royota-mark)/.test(r.name || '') && !/ROYOTA checkout/.test(r.comment || '') && !/^royota-(checkout|mark)/.test(r.chain || '') && r.list !== 'royota-checkout')
+      .filter((r) => r.dynamic !== 'true' && !/^(royota-checkout|royota-mark)/.test(r.name || '') && !/ROYOTA checkout/.test(r.comment || '') && !/^ROYOTA courtesy dns/.test(r.comment || '') && !/^royota-(checkout|mark)/.test(r.chain || '') && r.list !== 'royota-checkout')
       .map((r) => JSON.stringify(Object.keys(r).filter((k) => !VOLATILE.test(k)).sort().map((k) => [k, r[k]]))).sort();
   }
   return o;
@@ -101,6 +101,10 @@ const ruleCount = async () => ({
   let n1 = await ruleCount(); assert.equal(n1.filter, plan.filterTotal + 1); assert.equal(n1.mangle, plan.mangleTotal + 1);
   const fw = (await R('GET', '/ip/firewall/filter')).filter((r) => r.chain === 'forward' && r.dynamic !== 'true');
   assert.equal(fw[0].comment, 'ROYOTA checkout filter v2'); assert.equal(fw[0].action, 'jump');
+  const dnsR = (await R('GET', '/ip/firewall/filter')).filter((r) => /^ROYOTA courtesy dns v2/.test(r.comment || ''));
+  assert.equal(dnsR.length, 3, 'reglas de límite DNS para cortesía (udp limitado, udp resto, tcp)'); assert.ok(dnsR.every((r) => r.chain === 'input'));
+  assert.equal((await R('GET', '/ip/firewall/filter')).filter((r) => r.chain === 'input' && r.dynamic !== 'true')[0].comment, 'ROYOTA courtesy dns v2 1', 'las reglas DNS van antes de las del router');
+  assert.ok((await R('GET', '/ip/firewall/filter')).some((r) => /^royota-checkout-/.test(r.chain || '') && r['connection-limit'] === '100,32'), 'límite de conexiones por usuario de cortesía');
   const afterInstall = await snapshot();
   assert.ok(JSON.stringify(afterInstall) === JSON.stringify(before), 'la configuración existente no cambia: ' + snapDiff(before, afterInstall));
   ok('1. Instalación por script SYNC: confirmación "ready" real; solo objetos ROYOTA nuevos; configuración existente idéntica');
