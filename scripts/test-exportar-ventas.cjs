@@ -16,6 +16,7 @@ assert.equal(Math.round(f[1].hora * 1440), 23 * 60 + 30); // 23:30 Colombia
 assert.equal(Math.round(f[2].hora * 1440), 15 * 60 + 15);
 assert.equal(f[1].plan, 'Plan 3');
 assert.equal(f[2].metodo, 'Efectivo');
+assert.deepEqual(f.map((r) => r.canal), ['Sin clasificar', 'Sin clasificar', 'Presencial']);
 
 const nov = h.filtrar(ventas, h.rango('elegir_mes', { anio: '2026', mes: '11' }));
 assert.equal(nov.length, 1);
@@ -27,6 +28,14 @@ const txt = Buffer.from(bytes).toString('utf8');
 assert.ok(txt.startsWith('PK') && txt.includes('Plan &lt;Día&gt; &amp; Noche'));
 assert.ok(!txt.includes('3000000000'), 'sin teléfonos');
 assert.ok(!txt.includes('<f>'), 'sin fórmulas');
+assert.ok(txt.includes('Canal comercial') && txt.includes('Sin clasificar') && txt.includes('Presencial'));
+const dic = h.rango('elegir_mes', { anio: '2026', mes: '12' });
+const dicPresencial = h.filtrar(ventas, dic, 'presencial');
+const filtrado = Buffer.from(x.xlsx(dicPresencial, 'Período: diciembre · Canal: Presencial')).toString('utf8');
+assert.equal(dicPresencial.length, 1);
+assert.ok(filtrado.includes('DEMO0002') && !filtrado.includes('=1+1') && !filtrado.includes('Sin clasificar'));
+assert.ok(filtrado.includes('<v>5000</v>'));
+assert.equal(x.nombre(dic, 'en_linea'), 'ventas-royota-2026-12-01_a_2026-12-31-en-linea.xlsx');
 assert.equal(JSON.stringify(ventas), antes, 'no modifica los registros');
 if (process.argv[2]) require('node:fs').writeFileSync(process.argv[2], bytes);
 console.log('OK exportación a Excel');

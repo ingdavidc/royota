@@ -5,15 +5,17 @@
   'use strict';
 
   var history = typeof module === 'object' && module.exports ? require('./sales-history.js') : root.salesHistory;
-  var METODOS = { efectivo: 'Efectivo', cash: 'Efectivo', activacion_portal: 'Activación en portal', whatsapp_bot: 'Bot WhatsApp', daviplata: 'Bot WhatsApp', breb: 'Bot WhatsApp' };
+  var METODOS = { efectivo: 'Efectivo', cash: 'Efectivo', activacion_portal: 'Activación en portal', whatsapp_bot: 'Bot WhatsApp', daviplata: 'DaviPlata', breb: 'Bre-B' };
 
   function medio(valor) {
-    var pm = String(valor || '').toLowerCase();
-    if (pm.indexOf('wompi') !== 0) return METODOS[pm] || String(valor || '');
+    var pm = String(valor || '').trim().toLowerCase();
+    if (!/^wompi(?:$|[_-])/.test(pm)) return Object.prototype.hasOwnProperty.call(METODOS, pm) ? METODOS[pm] : String(valor || '');
     if (pm.indexOf('sandbox') !== -1) return 'Wompi Pruebas';
     if (pm.indexOf('qr') !== -1) return 'Wompi QR';
     if (pm.indexOf('nequi') !== -1) return 'Wompi Nequi';
     if (pm.indexOf('pse') !== -1) return 'Wompi PSE';
+    if (pm === 'wompi_card') return 'Wompi Tarjeta';
+    if (pm === 'wompi_bancolombia_transfer') return 'Wompi Transferencia Bancolombia';
     return 'Wompi';
   }
 
@@ -40,6 +42,7 @@
         plan: String(s.plan_name || (s.plan_id ? 'Plan ' + s.plan_id : '')),
         valor: Number(s.amount) || 0,
         metodo: medio(s.payment_method),
+        canal: history.CANALES[history.canalDeVenta(s)],
       };
     }).sort(function (a, b) { return a.orden < b.orden ? -1 : a.orden > b.orden ? 1 : 0; });
   }
@@ -60,17 +63,17 @@
       [texto('ROYOTA WiFi — Ventas', 1)],
       [texto(titulo)],
       [],
-      [texto('Fecha', 1), texto('Hora', 1), texto('Ficha', 1), texto('Plan', 1), texto('Valor (COP)', 1), texto('Método de pago', 1)],
+      [texto('Fecha', 1), texto('Hora', 1), texto('Ficha', 1), texto('Plan', 1), texto('Valor (COP)', 1), texto('Método de pago', 1), texto('Canal comercial', 1)],
     ];
     lista.forEach(function (f) {
-      rows.push([numero(serial(f.dia), 2), numero(f.hora, 3), texto(f.ficha), texto(f.plan), numero(f.valor, 4), texto(f.metodo)]);
+      rows.push([numero(serial(f.dia), 2), numero(f.hora, 3), texto(f.ficha), texto(f.plan), numero(f.valor, 4), texto(f.metodo), texto(f.canal)]);
     });
     rows.push([]);
     rows.push([texto('Cantidad de ventas', 1), numero(lista.length, 1)]);
     rows.push([texto('Total de ingresos', 1), numero(total, 5)]);
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       '<cols><col min="1" max="1" width="20" customWidth="1"/><col min="2" max="2" width="12" customWidth="1"/><col min="3" max="3" width="18" customWidth="1"/>' +
-      '<col min="4" max="4" width="24" customWidth="1"/><col min="5" max="5" width="14" customWidth="1"/><col min="6" max="6" width="24" customWidth="1"/></cols><sheetData>' +
+      '<col min="4" max="4" width="24" customWidth="1"/><col min="5" max="5" width="14" customWidth="1"/><col min="6" max="6" width="32" customWidth="1"/><col min="7" max="7" width="20" customWidth="1"/></cols><sheetData>' +
       rows.map(function (c) { return '<row>' + c.join('') + '</row>'; }).join('') + '</sheetData></worksheet>';
   }
 
@@ -114,7 +117,11 @@
   }
 
   var xlsx = function (ventas, titulo) { return zip(partes(filas(ventas), titulo)); };
-  var nombre = function (r) { return 'ventas-royota-' + (!r.desde ? 'todo-el-historial' : r.desde === r.hasta ? r.desde : r.desde + '_a_' + r.hasta) + '.xlsx'; };
+  var nombre = function (r, canal) {
+    var periodo = !r.desde ? 'todo-el-historial' : r.desde === r.hasta ? r.desde : r.desde + '_a_' + r.hasta;
+    var sufijo = Object.prototype.hasOwnProperty.call(history.CANALES, canal) ? '-' + canal.replace(/_/g, '-') : '';
+    return 'ventas-royota-' + periodo + sufijo + '.xlsx';
+  };
 
   var api = { filas: filas, xlsx: xlsx, nombre: nombre };
   if (typeof module === 'object' && module.exports) { module.exports = api; return; }
@@ -128,9 +135,10 @@
       if (!sel) return;
       var r = sel.rango;
       var titulo = 'Período: ' + (!r.desde ? 'todo el historial' : r.desde === r.hasta ? r.desde : r.desde + ' a ' + r.hasta) + ' (hora Colombia)';
+      titulo += ' · Canal: ' + (history.CANALES[sel.canal] || 'Todos');
       var url = URL.createObjectURL(new Blob([xlsx(sel.ventas, titulo)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       var a = document.createElement('a');
-      a.href = url; a.download = nombre(r);
+      a.href = url; a.download = nombre(r, sel.canal);
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
     });

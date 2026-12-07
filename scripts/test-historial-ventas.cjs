@@ -33,4 +33,26 @@ assert.deepEqual(s('elegir_mes', { anio: '2025', mes: '6' }), { total: 16000, ca
 assert.deepEqual(s('rango', { desde: '2026-11-15', hasta: '2027-01-01' }), { total: 15000, cantidad: 4, sinFecha: 1 });
 assert.deepEqual(s('todo'), { total: 63000, cantidad: 6, sinFecha: 1 });
 assert.equal(JSON.stringify(ventas), antes, 'no modifica los registros');
+const canales = [
+  { amount: 3, payment_method: ' CASH ', date: '2026-12-30' },
+  { amount: 7, payment_method: 'breb', seller_id: '42', date: '2026-12-31' },
+  { amount: 11, payment_method: ' WOMPI_PSE ', created_at: '2027-01-01T04:59:00Z' },
+  { amount: 13, payment_method: 'whatsapp_bot', created_at: '2027-01-01T05:00:00Z' },
+  { amount: 17, payment_method: 'breb', date: '2026-12-31' },
+  { amount: 19, payment_method: 'activacion_portal', date: '2026-12-31' },
+  { amount: 23, payment_method: 'wompi_sandbox', date: '2026-12-31' },
+  { amount: 29, payment_method: 'wompi_nequi', seller_id: '7', date: '2026-12-31' },
+  { amount: 31, date: '2026-13-01' },
+];
+assert.deepEqual(canales.map(h.canalDeVenta), [
+  'presencial', 'presencial', 'en_linea', 'en_linea', 'sin_clasificar',
+  'sin_clasificar', 'sin_clasificar', 'sin_clasificar', 'sin_clasificar',
+]);
+assert.equal(h.canalDeVenta({ payment_method: 'daviplata' }), 'sin_clasificar');
+assert.equal(h.diaDeVenta({ date: '2026-02-30', created_at: '2026-03-01T04:00:00Z' }), '2026-02-28');
+assert.equal(r('rango', { desde: '2026-02-30', hasta: '2026-03-05' }), null);
+assert.deepEqual(h.resumir(canales, r('hoy'), 'presencial'), { total: 7, cantidad: 1, sinFecha: 0 });
+assert.deepEqual(h.resumir(canales, r('hoy'), 'en_linea'), { total: 11, cantidad: 1, sinFecha: 0 });
+assert.deepEqual(h.resumir(canales, r('hoy'), 'sin_clasificar'), { total: 88, cantidad: 4, sinFecha: 1 });
+assert.equal(h.resumir(canales, r('todo')).cantidad, canales.length);
 console.log('OK historial de ventas');

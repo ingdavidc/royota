@@ -102,18 +102,36 @@
             <label>Desde <input type="date" id="shDesde" class="finput-sm" style="color-scheme:dark"></label>
             <label style="margin-left:8px">Hasta <input type="date" id="shHasta" class="finput-sm" style="color-scheme:dark"></label>
           </div>
+          <div style="margin-top:12px">
+            <label>Canal comercial
+              <select id="shCanal" class="finput-sm">
+                <option value="todos">Todos</option>
+                <option value="presencial">Presencial</option>
+                <option value="en_linea">En línea</option>
+                <option value="sin_clasificar">Sin clasificar</option>
+              </select>
+            </label>
+          </div>
           <div class="stats-grid" style="margin-top:14px">
             <div class="stat-card"><div class="stat-label">Ingresos del período</div><div class="stat-val c-green" id="shTotal">—</div></div>
             <div class="stat-card"><div class="stat-label">Cantidad de ventas</div><div class="stat-val c-cyan" id="shCount">—</div></div>
           </div>
           <div id="shPeriodo" style="margin-top:8px; color:var(--muted); font-size:12px">Cargando ventas…</div>
+          <div class="tbl-wrap" style="margin-top:12px">
+            <table class="tbl" aria-label="Ventas por canal comercial en el período">
+              <thead><tr><th>Canal comercial</th><th>Ventas</th><th>Ingresos</th></tr></thead>
+              <tbody id="ssCanalBody"></tbody>
+            </table>
+          </div>
           <button type="button" class="btn btn-sm btn-success" id="shExport" style="margin-top:12px" disabled>Exportar a Excel</button>
         </div>
       </div>
 
       <div class="panel" style="margin-top:20px">
         <div class="panel-hd"><span class="panel-title">Comparación mensual de ingresos</span></div>
-        <div class="panel-body"><div class="tbl-wrap">
+        <div class="panel-body">
+          <p style="margin:0 0 10px;color:var(--muted);font-size:12px">El período elige los meses visibles. El mes en curso se compara con el mes anterior hasta el mismo día.</p>
+          <div class="tbl-wrap">
           <table class="tbl"><thead><tr><th>Mes</th><th>Ventas</th><th>Ingresos</th><th>Frente al mes anterior</th></tr></thead><tbody id="ssMesBody"></tbody></table>
         </div></div>
       </div>
@@ -1160,9 +1178,9 @@
 <!-- ══ TOAST ════════════════════════════════════════════════= -->
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-<script src="./js/sales-history.js?v=3"></script>
-<script src="./js/sales-export.js?v=2"></script>
-<script src="./js/sales-stats.js?v=1"></script>
+<script src="./js/sales-history.js?v=4"></script>
+<script src="./js/sales-export.js?v=3"></script>
+<script src="./js/sales-stats.js?v=2"></script>
 <script src="./js/admin.js?v=51"></script>
 </body>
 </html>
