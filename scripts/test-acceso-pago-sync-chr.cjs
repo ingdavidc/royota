@@ -76,6 +76,7 @@ const ruleCounts = async () => ({
   assert.ok(login.token); const H = { Authorization: 'Bearer ' + login.token, 'Content-Type': 'application/json' };
   const post = (p, body) => fetch(B + '/api/mikrotik' + p, { method: 'POST', headers: H, body: body === undefined ? undefined : JSON.stringify(body) });
 
+  if (!process.env.SYNC_SOLO_8) { // SYNC_SOLO_8=1: depuración, salta los pasos 1-7 (acceso de pago)
   // 1) Sin armar no se instala nada, aunque el router consulte; con la verificación activa sigue "pending/configuration", nunca "ready".
   await sleep(20000);
   assert.deepEqual(await ruleCounts(), { filter: 0, mangle: 0 }); assert.equal((await access()).ready, false);
@@ -119,13 +120,29 @@ const ruleCounts = async () => ({
   assert.deepEqual(await ruleCounts(), { filter: 0, mangle: 0 }); assert.equal((await access()).ready, false);
   ok('7. Reversión por SYNC: sin reglas ROYOTA y ready:false (removed)');
 
+  }
   // 8) Etapa 5 por el mismo canal: armar → el router aplica y confirma "ok" tras verificar; reversión → "undone".
   const e5 = async () => (await (await fetch(B + '/api/mikrotik/etapa5/status', { headers: H })).json());
+  // Laboratorio: el router debe tener los perfiles de los planes que el servidor enviará (en producción ya existen los 8).
+  const pl = await (await fetch(B + '/api/plans')).json().catch(() => ({}));
+  const planes = Array.isArray(pl) ? pl : (pl.plans || pl.data || []);
+  for (const p of planes) { const nm = String(p.profile_name && p.profile_name !== 'default' ? p.profile_name : p.name || ''); if (nm && !(await rest('GET', '/ip/hotspot/user/profile?name=' + encodeURIComponent(nm))).length) await rest('PUT', '/ip/hotspot/user/profile', { name: nm, 'shared-users': '1' }); }
+  console.log('   perfiles de planes en el router:', planes.length);
+  // 8a) Con el script de SYNC de permisos reducidos, RouterOS no deja editar el programador de medianoche: Etapa 5 debe
+  // detenerse ANTES de cambiar nada ("failed", sin reversión guardada, reloj intacto) y no dejar restos.
+  const ntp0 = (await rest('GET', '/system/ntp/client')).enabled;
+  assert.equal((await post('/etapa5/arm')).status, 200);
+  await waitFor(async () => (await e5()).state === 'failed', 150, 'etapa5 failed por permisos');
+  assert.equal((await rest('GET', '/system/script?name=royota-etapa5-undo')).length, 0, 'no queda reversión ni restos');
+  assert.equal((await rest('GET', '/system/ntp/client')).enabled, ntp0, 'el reloj NTP no se tocó');
+  ok('8a. Con permisos de SYNC insuficientes, Etapa 5 se detiene antes de cambiar nada (failed, sin restos)');
+  // 8b) Con la política completa del script de SYNC (como el original instalado), aplica y confirma.
+  await rest('PATCH', '/system/script/' + (await rest('GET', '/system/script?name=sync-cloud-vouchers'))[0]['.id'], { policy: 'read,write,test,ftp,policy,sensitive,reboot,password,sniff,romon' });
   assert.equal((await post('/etapa5/arm')).status, 200);
   await waitFor(async () => (await e5()).state === 'ok', 150, 'etapa5 ok').catch(async (e) => { throw new Error(e.message.slice(0, 200) + ' E5=' + JSON.stringify(await e5())); });
   assert.equal((await rest('GET', '/system/script?name=royota-etapa5-undo')).length, 1);
   assert.equal((await post('/etapa5/undo')).status, 200);
-  await waitFor(async () => (await e5()).state === 'undone', 150, 'etapa5 undone');
+  await waitFor(async () => (await e5()).state === 'undone', 150, 'etapa5 undone').catch(async (e) => { const lg = (await rest('GET', '/log')).filter((x) => /error|failure|no such/i.test(x.topics + x.message)).slice(-6).map((x) => x.time + ' ' + String(x.message).slice(0, 160)); throw new Error(e.message.slice(0, 60) + ' E5=' + JSON.stringify(await e5()) + ' LOG=' + lg.join(' || ')); });
   assert.equal((await rest('GET', '/system/script?name=royota-etapa5-undo')).length, 0);
   ok('8. Etapa 5 por SYNC: aplicada y confirmada por el router (ok); reversión confirmada (undone)');
 

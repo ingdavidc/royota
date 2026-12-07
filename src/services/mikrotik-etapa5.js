@@ -74,6 +74,10 @@ function buildEtapa5Apply(ackUrl, token, profiles) {
   L.push('  :local nl "\\n"');
   L.push('  :local haveUndo ([:len [/system script find where name="royota-etapa5-undo"]] > 0)');
   L.push('  :do {');
+  // ── FASE 0: permisos. RouterOS no deja editar el programador de medianoche si el script de SYNC tiene menos permisos que él;
+  // se prueba con una escritura sin efecto ANTES de capturar o cambiar nada (si falla: no se cambia nada y se informa "failed").
+  L.push('    :local rsPre [/system scheduler find where name="reset-midnight-royota"]');
+  L.push('    :if ([:len $rsPre] = 1) do={ :do { /system scheduler set $rsPre on-event=[/system scheduler get $rsPre on-event] } on-error={ :error "ROYOTA: el script de SYNC no tiene permisos para editar el programador de medianoche: no se cambia nada" } }');
   // ── FASE A: captura de valores previos y copia de scripts antiguos. NO cambia configuración.
   // La reversión se guarda ANTES de cambiar nada: una aplicación parcial siempre puede revertirse.
   L.push('    :if (!$haveUndo) do={');

@@ -126,3 +126,8 @@ Requiere NTP sincronizado (Etapa 5) y Canal B habilitado (Etapa 2).
 
 ### Etapa 7 — Comprobaciones finales
 Diagnóstico completo: valores esperados — `NTP_ACTIVO=1`, `HOTSPOT_MAC_COOKIE=1`, `P3…P6_ON_LOGIN=1`, `SYNC_TLS_INSEGURO=0`, `SYNC_TOKEN_EN_URL=0`, `RESET_WA_SIN_FILTRO=0`, `WG_AMPLIOS=0`, `WG_PORTAL≥2`, `PAGO_FILTRO=1`. Fichas 463 (sin cambios), sesiones activas sin caídas. Prueba física final con Android e iPhone. Actualizar documentación y dejar la limpieza de lotes antiguos para después del 7 de diciembre, 12:27 p. m. (COL) y solo con autorización.
+
+## Anexo — Permisos del script de SYNC para la Etapa 5
+RouterOS solo deja editar el programador `reset-midnight-royota` a un script cuya política incluya TODAS las del programador (normalmente `ftp,reboot,read,write,policy,test,password,sniff,sensitive,romon`).
+Hallado en laboratorio: con una política reducida la Etapa 5 **se detiene sin cambiar nada** y confirma `failed` (comprobación previa añadida; no deja restos ni reversión huérfana).
+Antes de la Etapa 5 compare `/system script print detail where name=sync-cloud-vouchers` con `/system scheduler print detail where name=reset-midnight-royota`; si la política del script es menor, no avance y pida ayuda (el diagnóstico `SYNC_POLICY_*` lo muestra).
