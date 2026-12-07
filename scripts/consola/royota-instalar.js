@@ -95,7 +95,9 @@
   if (rep.CB_INSTALADO !== 1) rep = await instalarCanalB(rep);
   if (!listo(rep)) PARA('Canal B incompleto');
   if (rep.CB_SCHED_ACTIVO !== 1) rep = await habilitarCanalB();
-  if (rep.CB_ESTADO !== 3) PARA('PASO 1 LISTO. Falta la prueba independiente: avise a Claude para publicar la orden firmada "informar", espere 15 min y vuelva a pegar esto');
+  // El canal recién instalado ya trae estado 3 con id 0: la prueba exige una orden REAL (id > 0) completada.
+  console.log('Canal B: última orden ejecutada=' + rep.CB_ULTIMO_ID + ' estado=' + rep.CB_ESTADO);
+  if (!(rep.CB_ULTIMO_ID > 0) || rep.CB_ESTADO !== 3) PARA('PASO 1 LISTO. Falta la prueba independiente: avise a Claude para publicar la orden firmada "informar", espere 15 min y vuelva a pegar esto');
   console.log('✔ Paso 1: Canal B verificado de forma independiente.');
 
   // ── Paso 2: Etapa 5 (hotspot, reconexión, vencimientos, NTP) ──
