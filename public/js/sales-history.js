@@ -52,19 +52,23 @@
     return null;
   }
 
-  function resumir(ventas, r) {
-    var total = 0, cantidad = 0, sinFecha = 0;
-    (ventas || []).forEach(function (s) {
+  function filtrar(ventas, r) {
+    return (ventas || []).filter(function (s) {
       var dia = diaDeVenta(s);
-      if (!dia) sinFecha++;
-      if ((r.desde && (!dia || dia < r.desde)) || (r.hasta && (!dia || dia > r.hasta))) return;
-      total += Number(s.amount) || 0;
-      cantidad++;
+      return !((r.desde && (!dia || dia < r.desde)) || (r.hasta && (!dia || dia > r.hasta)));
     });
-    return { total: total, cantidad: cantidad, sinFecha: sinFecha };
   }
 
-  var api = { diaDeVenta: diaDeVenta, rango: rango, resumir: resumir };
+  function resumir(ventas, r) {
+    var elegidas = filtrar(ventas, r);
+    return {
+      total: elegidas.reduce(function (n, s) { return n + (Number(s.amount) || 0); }, 0),
+      cantidad: elegidas.length,
+      sinFecha: (ventas || []).filter(function (s) { return !diaDeVenta(s); }).length,
+    };
+  }
+
+  var api = { diaDeVenta: diaDeVenta, rango: rango, filtrar: filtrar, resumir: resumir };
   if (typeof module === 'object' && module.exports) { module.exports = api; return; }
 
   // ── Interfaz ──
@@ -84,11 +88,20 @@
     if (!sel.value) sel.value = String(actual);
   }
 
+  function rangoActual() {
+    return rango(periodo, { anio: $('shAnio').value, mes: $('shMes').value, desde: $('shDesde').value, hasta: $('shHasta').value });
+  }
+  /** Período en pantalla y sus ventas; null si aún no hay datos o el rango no es válido. */
+  api.seleccion = function () {
+    var r = ventas && $('salesHistory') ? rangoActual() : null;
+    return r ? { rango: r, ventas: filtrar(ventas, r) } : null;
+  };
+
   function pintar() {
     if (!$('salesHistory')) return;
     $('shMesBox').hidden = periodo !== 'elegir_mes';
     $('shRangoBox').hidden = periodo !== 'rango';
-    var r = rango(periodo, { anio: $('shAnio').value, mes: $('shMes').value, desde: $('shDesde').value, hasta: $('shHasta').value });
+    var r = rangoActual();
     var res = ventas && r ? resumir(ventas, r) : null;
     $('shTotal').textContent = res ? dinero(res.total) : '—';
     $('shCount').textContent = res ? String(res.cantidad) : '—';
@@ -98,6 +111,7 @@
     else if (!r.desde) texto = 'Todo el historial' + (res.sinFecha ? ' (incluye ' + res.sinFecha + ' sin fecha)' : '');
     else texto = r.desde === r.hasta ? 'Día ' + legible(r.desde) : 'Del ' + legible(r.desde) + ' al ' + legible(r.hasta);
     $('shPeriodo').textContent = texto;
+    if ($('shExport')) $('shExport').disabled = !(res && res.cantidad);
     document.querySelectorAll('.sh-btn').forEach(function (b) {
       var activo = b.getAttribute('data-periodo') === periodo;
       b.classList.toggle('btn-primary', activo);
