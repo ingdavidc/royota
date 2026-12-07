@@ -95,6 +95,20 @@
         </div>
       </div>
 
+      <details class="panel" id="technicalPanel" style="margin-top:20px">
+        <summary class="panel-hd"><span class="panel-title">Centro de monitoreo técnico</span></summary>
+        <div class="panel-body">
+          <div class="tbl-wrap">
+            <table class="tbl" aria-label="Estado de servicios de ROYOTA">
+              <thead><tr><th>Servicio</th><th>Estado</th><th>Detalle</th></tr></thead>
+              <tbody id="techBody"></tbody>
+            </table>
+          </div>
+          <button id="techRefresh" type="button" class="btn btn-sm btn-ghost" style="margin-top:10px">Consultar ahora</button>
+          <p id="techNotice" role="status" style="margin:10px 0 0;color:var(--muted)"></p>
+        </div>
+      </details>
+
       <div class="panel" id="salesHistory" style="margin-top:20px">
         <div class="panel-hd"><span class="panel-title">Historial de ventas</span></div>
         <div class="panel-body">
@@ -1234,6 +1248,7 @@
 <script src="./js/voucher-inventory.js?v=1"></script>
 <script src="./js/sales-heatmap.js?v=1"></script>
 <script src="./js/commercial-lookup.js?v=1"></script>
+<script src="./js/technical-status.js?v=1"></script>
 <script src="./js/admin.js?v=52"></script>
 </body>
 </html>

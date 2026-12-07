@@ -150,6 +150,8 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+app.use('/api/technical-status', require('./routes/technical-status'));
+
 // ── Configuración pública (nombre del negocio, moneda) ───────
 app.get('/api/config', (req, res) => {
   const s = getSettings();

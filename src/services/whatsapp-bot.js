@@ -337,6 +337,8 @@ async function openWhatsAppSocket(forceClean) {
   }
 }
 
+function getWhatsAppConnectionState() { return _state.status; }
+
 function getBotStatus() {
   const db = getDb();
   let botNumber = '';
@@ -548,6 +550,7 @@ async function shutdownWhatsAppBot() {
 }
 
 module.exports = {
+  getWhatsAppConnectionState,
   startWhatsAppBot,
   shutdownWhatsAppBot,
   getBotStatus,
