@@ -135,6 +135,11 @@
     PARA('PASO 4 LISTO (secreto reemplazado). Avise a Claude para firmar una orden "refrescar-respaldo" con el secreto nuevo');
   }
   console.log('✔ Paso 4: secreto del Canal B reemplazado.');
+  // La orden 'refrescar-respaldo' firmada con el secreto nuevo debe estar ejecutada antes del paso 5.
+  const ORDEN_RESPALDO = 1796666746;
+  console.log('Orden refrescar-respaldo: última ejecutada=' + rep.CB_ULTIMO_ID + ' estado=' + rep.CB_ESTADO + ' CB_RESPALDO_OK=' + rep.CB_RESPALDO_OK);
+  if (!(rep.CB_ULTIMO_ID >= ORDEN_RESPALDO && rep.CB_ESTADO === 3 && rep.CB_RESPALDO_OK === 1)) PARA('la orden ' + ORDEN_RESPALDO + ' aún no figura completada; el paso 5 no se inicia. Espere 10 min y pegue una sola vez más');
+  console.log('✔ Nuevo secreto verificado por el Canal B.');
 
   // ── Paso 5: acceso de pago y cortesía ──
   if (rep.PAGO_FILTRO !== 1) {
