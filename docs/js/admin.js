@@ -504,8 +504,8 @@ function startAdminRealtimeListeners() {
         _availRefreshTimer = setTimeout(function() {
           window._lastStatsRefreshMs = Date.now();
           apiFetch('GET', '/api/vouchers/stats').then(function(s) {
-            if (s && s.vouchers) setText('st-available', s.vouchers.available);
-          }).catch(function(){});
+            if (s && s.vouchers) updateInventoryStock(s.vouchers);
+          }).catch(function() { if (window.voucherInventory) window.voucherInventory.setStock(null); });
         }, 5000);
       }
     });
@@ -514,6 +514,7 @@ function startAdminRealtimeListeners() {
   if (window.firebaseDb.onSalesChange) {
     window.firebaseDb.onSalesChange(function(metrics, sales) {
       if (window.salesHistory) window.salesHistory.setSales(sales);
+      if (window.voucherInventory) window.voucherInventory.setSales(sales);
       if (!metrics) return;
       setText('st-today', fmtMoney(metrics.revenue && metrics.revenue.today));
       setText('st-month', fmtMoney(metrics.revenue && metrics.revenue.month));
@@ -525,14 +526,22 @@ function startAdminRealtimeListeners() {
 function loadDashboard() {
   startAdminRealtimeListeners();
   apiFetch('GET', '/api/vouchers/stats').then(function(s) {
-    setText('st-available', s.vouchers.available);
+    updateInventoryStock(s.vouchers);
     setText('st-sold',      s.vouchers.sold);
     setText('st-active',    s.vouchers.active);
     setText('st-expired',   s.vouchers.expired);
     setText('st-today',     fmtMoney(s.revenue.today));
     setText('st-month',     fmtMoney(s.revenue.month));
     renderTopPlansTable(s.top_plans);
-  }).catch(function(e) { toast(e.error || 'Error cargando stats', 'error'); });
+  }).catch(function(e) {
+    if (window.voucherInventory) window.voucherInventory.setStock(null);
+    toast(e.error || 'Error cargando stats', 'error');
+  });
+}
+
+function updateInventoryStock(vouchers) {
+  setText('st-available', vouchers.available);
+  if (window.voucherInventory) window.voucherInventory.setStock(vouchers.available, vouchers.available_by_plan);
 }
 
 function setText(id, v) { var e = document.getElementById(id); if(e) e.textContent = v !== undefined ? v : '—'; }

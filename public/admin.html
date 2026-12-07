@@ -20,7 +20,7 @@
     };
   </script>
   <script src="./js/config.js?v=41"></script>
-  <script src="./js/firebase-db.js?v=51"></script>
+  <script src="./js/firebase-db.js?v=52"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📶</text></svg>">
 </head>
 <body>
@@ -79,6 +79,20 @@
         <div class="stat-card"><div class="stat-label">Expiradas</div> <div class="stat-val c-muted"   id="st-expired">—</div></div>
         <div class="stat-card"><div class="stat-label">Ingresos Hoy</div> <div class="stat-val c-green" id="st-today">—</div></div>
         <div class="stat-card"><div class="stat-label">Mes Actual</div>   <div class="stat-val c-cyan"  id="st-month">—</div></div>
+      </div>
+
+      <div class="panel" style="margin-top:20px" aria-labelledby="inventoryHeading">
+        <div class="panel-hd"><span class="panel-title" id="inventoryHeading">Inventario de fichas</span></div>
+        <div class="panel-body">
+          <p role="status" id="invStatus" style="margin:0 0 8px">Consultando inventario…</p>
+          <p id="invEstimate" style="margin:0 0 10px;color:var(--muted);font-size:12px"></p>
+          <div id="invTable" class="tbl-wrap" hidden>
+            <table class="tbl" aria-label="Planes con fichas disponibles">
+              <thead><tr><th>Plan</th><th>Disponibles</th><th>Alerta</th></tr></thead>
+              <tbody id="invRows"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <div class="panel" id="salesHistory" style="margin-top:20px">
@@ -1181,6 +1195,7 @@
 <script src="./js/sales-history.js?v=4"></script>
 <script src="./js/sales-export.js?v=3"></script>
 <script src="./js/sales-stats.js?v=2"></script>
-<script src="./js/admin.js?v=51"></script>
+<script src="./js/voucher-inventory.js?v=1"></script>
+<script src="./js/admin.js?v=52"></script>
 </body>
 </html>

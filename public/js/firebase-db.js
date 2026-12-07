@@ -879,9 +879,22 @@
           var nowMs = Date.now();
           var todayBogotaStr = getBogotaDateStr(new Date(nowMs));
           var stats = { available: 0, sold: 0, active: 0, expired: 0 };
+          var availableByPlan = new Map();
           vSnap.forEach(function(d) {
-            var st = getEffectiveVoucherStatus(d.data(), nowMs, todayBogotaStr);
+            var voucher = d.data();
+            var st = getEffectiveVoucherStatus(voucher, nowMs, todayBogotaStr);
             if (stats[st] !== undefined) stats[st]++;
+            if (st !== 'available') return;
+            var id = voucher.plan_id == null ? '' : String(voucher.plan_id);
+            var name = String(voucher.plan_name || '').trim();
+            var key = id ? 'id:' + id : 'name:' + name;
+            var plan = availableByPlan.get(key) || { name: '', total: 0 };
+            if (!plan.name && name) plan.name = name;
+            plan.total++;
+            availableByPlan.set(key, plan);
+          });
+          stats.available_by_plan = Array.from(availableByPlan.values()).map(function (plan) {
+            return { name: plan.name || 'Plan sin identificar', total: plan.total };
           });
 
           var salesList = [];
