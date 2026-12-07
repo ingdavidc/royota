@@ -4,14 +4,15 @@ Regla: una credencial a la vez, con el router comunicándose todo el tiempo. Nun
 Cada paso en producción requiere autorización expresa del propietario y se hace fuera de la hora de mayor afluencia.
 
 ## 1. Token de Cloud SYNC (el más delicado: el router está a 50 km)
-**ADVERTENCIA (7 dic): NO usar la orden `fijar-token` publicada en GitHub Pages: el token nuevo iria en texto claro en un archivo publico. El paso 2 de abajo queda SUSPENDIDO hasta tener otra via (entrega por SYNC ya con TLS).**
-Probado: `scripts/test-rotacion-token-sync.cjs`. El servidor acepta DOS tokens a la vez.
-1. En Render agregar `MIKROTIK_SYNC_TOKEN_NEXT` = token nuevo (≥32 caracteres, aleatorio). Guardar (reinicia el servicio una vez).
-2. El router sigue funcionando con el token viejo. Cambiar el token en el router con el Canal B (orden firmada `fijar-token`: cambia el script SYNC, su respaldo y las copias de la migración TLS en un solo paso, sin depender de Render) (La vista previa `/api/mikrotik/sync/migration-preview` NO entrega nada al router.)
-3. Confirmar en el panel que el router reporta con el token nuevo (pulso reciente y ACK sin errores).
-4. En Render: `MIKROTIK_SYNC_TOKEN` = token nuevo y borrar `MIKROTIK_SYNC_TOKEN_NEXT`. Guardar. El token viejo queda revocado.
-5. Firmar `refrescar-respaldo` (Canal B) y comprobar `CB_TOKEN_COINCIDE=1` y `CB_RESPALDO_OK=1` en el diagnóstico: el respaldo del SYNC queda sin token (usa un marcador) y la recuperación sigue funcionando con el token nuevo.
-No hacer el paso 4 antes de confirmar el paso 3.
+**NO usar la orden `fijar-token` en GitHub Pages: el token nuevo iría en texto claro en un archivo público.**
+La entrega va por el propio SYNC ya con TLS (`src/services/mikrotik-token-rotation.js`). Probado en CHR: `scripts/test-rotacion-entrega-chr.cjs`. El servidor acepta DOS tokens a la vez.
+1. En Render agregar `MIKROTIK_SYNC_TOKEN_NEXT` = contenido de `%USERPROFILE%\.royota-asistente\sync-token-siguiente.txt`. Guardar.
+2. Pegar `scripts/consola/royota-rotar-token.js` en la consola del panel. Arma una sola entrega, espera un pulso con el token nuevo y verifica el router, incluido el respaldo del Canal B.
+3. Solo si dice `FASE 1 COMPLETA`: en Render, en un solo guardado, `MIKROTIK_SYNC_TOKEN` = token nuevo y borrar `MIKROTIK_SYNC_TOKEN_NEXT`.
+4. Pegar el mismo archivo: debe decir `ROTACIÓN CERRADA`.
+
+Si la fase 1 no confirma, NO cambiar variables: el token anterior sigue válido. Quien tuviera el token anterior podría recibir la única entrega en lugar del router; si no hay confirmación, generar otro token siguiente antes de reintentar.
+Canal B de respaldo: `reiniciar-script-sync` reescribe el SYNC desde su respaldo con el token registrado en el router.
 
 Migración TLS: es independiente de la rotación y se entrega por SYNC con `ENABLE_TLS_MIGRATION` (paso 3 de `scripts/consola/royota-instalar.js`).
 Hay un token siguiente ya generado en `%USERPROFILE%.royota-asistentesync-token-siguiente.txt` (fuera del repositorio).

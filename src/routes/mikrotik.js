@@ -14,6 +14,7 @@ const safeDiagnostic = require('../services/mikrotik-safe-diagnostic');
 const { buildVerifiedCreate } = require('../services/mikrotik-verified-create');
 const syncRecovery = require('../services/mikrotik-sync-recovery');
 const tlsMigration = require('../services/mikrotik-tls-migration');
+const tokenRotation = require('../services/mikrotik-token-rotation');
 const {
   buildProfileOnLoginScript,
   buildSafeMidnightResetOnEvent,
@@ -336,6 +337,13 @@ for (const [path, kind, msg] of [['/canal-b/enable', 'enable', 'Habilitación de
   });
 }
 router.get('/canal-b/status', authRequired, superadminRequired, (_req, res) => res.json({ ok: true, ...canalb.canalbStatus() }));
+
+// Rotación del token SYNC: armado explícito; las respuestas nunca incluyen tokens.
+const rotationTokens = () => ({ current: config.mikrotik.syncToken, next: config.mikrotik.syncTokenNext });
+router.post('/sync/token/arm', authRequired, superadminRequired, (_req, res) => {
+  try { tokenRotation.arm(rotationTokens()); res.json({ ok: true }); } catch (e) { res.status(409).json({ error: e.message }); }
+});
+router.get('/sync/token/status', authRequired, superadminRequired, (_req, res) => res.json({ ok: true, ...tokenRotation.status(rotationTokens()) }));
 
 // Estado de instalación (para el asistente local): interruptores, estados de cada módulo y último diagnóstico. Solo lectura.
 router.get('/instalacion/estado', authRequired, superadminRequired, (_req, res) => {
@@ -886,6 +894,7 @@ router.get('/sync/ack', async (req, res) => {
   if (req.query.etapa5) etapa5.acknowledgeEtapa5(String(req.query.etapa5));
   if (req.query.canalb) canalb.acknowledgeCanalB(String(req.query.canalb));
   if (req.query.tls) tlsMigration.acknowledge(String(req.query.tls));
+  if (req.query.rot) tokenRotation.acknowledge(String(req.query.rot));
   if (req.query.canalb_order) canalb.acknowledgeOrder(String(req.query.canalb_order));
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();
@@ -1428,7 +1437,14 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     proved: getSettings().sync_mig_proved === '1',
     fromNewScript: Boolean(req._syncAuthViaHeader) && req.query.mig === tlsMigration.currentId(),
   });
-  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '') + (tlsRsc ? '\n' + tlsRsc : '')).trim();
+  const rotRsc = tokenRotation.nextRsc({
+    apiUrl: process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com',
+    current: config.mikrotik.syncToken,
+    next: config.mikrotik.syncTokenNext,
+    matched: req._matchedSyncToken,
+    viaHeader: req._syncAuthViaHeader,
+  });
+  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '') + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {
     return res.send('# Royota Cloud: No pending vouchers\n');
   }
