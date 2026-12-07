@@ -515,6 +515,7 @@ function startAdminRealtimeListeners() {
     window.firebaseDb.onSalesChange(function(metrics, sales) {
       if (window.salesHistory) window.salesHistory.setSales(sales);
       if (window.voucherInventory) window.voucherInventory.setSales(sales);
+      if (window.financeLedger) window.financeLedger.setSales(sales);
       if (!metrics) return;
       setText('st-today', fmtMoney(metrics.revenue && metrics.revenue.today));
       setText('st-month', fmtMoney(metrics.revenue && metrics.revenue.month));

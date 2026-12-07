@@ -155,6 +155,30 @@
         </div>
       </div>
 
+      <details class="panel" id="finPanel" style="margin-top:20px">
+        <summary class="panel-hd"><span class="panel-title">Gastos y rentabilidad</span></summary>
+        <div class="panel-body">
+          <label>Mes del informe <input id="finMonth" type="month" class="finput-sm"></label>
+          <div class="stats-grid" style="margin-top:14px">
+            <div class="stat-card"><div class="stat-label">Ingresos registrados</div><div class="stat-val c-green" id="finRevenue">—</div></div>
+            <div class="stat-card"><div class="stat-label">Gastos registrados</div><div class="stat-val c-yellow" id="finExpenses">—</div></div>
+            <div class="stat-card"><div class="stat-label">Resultado operativo</div><div class="stat-val" id="finNet">—</div></div>
+            <div class="stat-card"><div class="stat-label">Margen</div><div class="stat-val" id="finMargin">—</div></div>
+          </div>
+          <p id="finState" role="status" style="margin:10px 0;color:var(--muted)"></p>
+          <form id="finForm" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
+            <label>Fecha <input id="finDay" type="date" class="finput-sm" required></label>
+            <label>Concepto <input id="finConcept" class="finput-sm" maxlength="120" required></label>
+            <label>Valor en COP <input id="finAmount" type="number" class="finput-sm" min="1" max="999999999" step="1" required></label>
+            <button id="finSave" type="submit" class="btn btn-sm btn-success">Registrar gasto</button>
+          </form>
+          <p id="finAction" role="status" style="margin:10px 0;color:var(--muted)"></p>
+          <div class="tbl-wrap">
+            <table class="tbl" aria-label="Gastos del mes"><thead><tr><th>Fecha</th><th>Concepto</th><th>Valor</th><th>Estado</th><th>Acción</th></tr></thead><tbody id="finRows"></tbody></table>
+          </div>
+        </div>
+      </details>
+
       <details class="panel" id="salesHeatMap" style="margin-top:20px">
         <summary class="panel-hd"><span class="panel-title">Mapa de calor comercial</span></summary>
         <div class="panel-body">
@@ -1249,6 +1273,7 @@
 <script src="./js/sales-heatmap.js?v=1"></script>
 <script src="./js/commercial-lookup.js?v=1"></script>
 <script src="./js/technical-status.js?v=1"></script>
-<script src="./js/admin.js?v=52"></script>
+<script src="./js/finance-ledger.js?v=1"></script>
+<script src="./js/admin.js?v=53"></script>
 </body>
 </html>
