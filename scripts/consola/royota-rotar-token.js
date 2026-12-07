@@ -73,6 +73,10 @@
     decir(CLAVES.map((k) => k + '=' + r[k]).join('  '));
     if (!sano(r)) PARA('el router quedó a medias. NO cambie variables en Render: ambos tokens siguen válidos');
   }
+  // Nunca autorizar la revocación sin un pulso RECIENTE autenticado con el token nuevo.
+  const uso = (await estado()).tokenNuevoVisto;
+  if (!uso || Date.now() - new Date(uso).getTime() >= 90000) PARA('no consta un pulso reciente con el token nuevo. NO cambie variables en Render');
+  decir('✔ el router está usando el token nuevo (último pulso con él: ' + new Date(uso).toLocaleTimeString('es-CO') + ')');
   localStorage.setItem('royota_token_cambiado', '1');
   decir('✔ FASE 1 COMPLETA. Ahora, en Render y en un solo guardado: MIKROTIK_SYNC_TOKEN = token nuevo y borrar MIKROTIK_SYNC_TOKEN_NEXT. Espere "Live" y vuelva a pegar este archivo.');
 })().catch((e) => console.log('[TOKEN] ' + e.message));
