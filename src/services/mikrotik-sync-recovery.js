@@ -3,9 +3,9 @@
  * ─────────────────────────────────────────────────────────────
  * Migración segura del sincronizador SYNC a TLS + X-Sync-Token con:
  * - Serializador seguro RouterOS (escapeRouterOsString)
- * - Snapshot estático/persistente de TODOS los atributos modificados (sin interpolación insegura)
- * - Validación de reloj NTP antes de armar el watchdog
- * - Watchdog con plazo absoluto persistente ante reinicios
+ * - Comprobación previa (NTP y certificado) antes de cambiar nada
+ * - Respaldo verificado del código del SYNC; no se modifican permisos ni programadores
+ * - Vigilante independiente del reloj que restaura si no llega la confirmación
  * - Confirmación vinculada localmente al migrationId activo
  */
 'use strict';
@@ -30,7 +30,7 @@ function escapeRouterOsString(str) {
     .replace(/\n/g, '\\n');
 }
 
-function buildSafeSyncMigrationRsc({ apiUrl, token, migrationId = '', probeToken = '' }) {
+function buildSafeSyncMigrationRsc({ apiUrl, token, migrationId = '', probeToken = '', requireNtp = true }) {
   const origin = assertSafeSyncParams(apiUrl, token);
   const migId = migrationId || '0000000000000000';
   if (!/^[a-f0-9]{16,32}$/.test(migId)) throw new Error('migrationId inválido');
@@ -63,99 +63,45 @@ function buildSafeSyncMigrationRsc({ apiUrl, token, migrationId = '', probeToken
     '}',
   ].join('\r\n');
 
-  // Script estático de restauración: lee directamente los scripts/comentarios de respaldo sin interpolar $sEvt.
-  const restoreScriptStatic = [
-    ':local bk [/system script find where name="sync-cloud-vouchers-backup"];',
-    ':local origSrc [/system script get $bk source];',
-    ':local meta [/system script get $bk comment];',
-    ':local sep1 [:find $meta "|"];',
-    ':local origPol [:pick $meta 0 $sep1];',
-    ':local origDont [:pick $meta ($sep1 + 1) [:len $meta]];',
-    '/system script set [find where name="sync-cloud-vouchers"] source=$origSrc policy=[:toarray $origPol] dont-require-permissions=($origDont = "true");',
-    ':local se [/system script find where name="sync-cloud-sched-event"];',
-    ':local origEvt [/system script get $se source];',
-    ':local smeta [/system script get $se comment];',
-    ':local p1 [:find $smeta "|"];',
-    ':local p2 [:find $smeta "|" ($p1 + 1)];',
-    ':local p3 [:find $smeta "|" ($p2 + 1)];',
-    ':local sInt [:pick $smeta 0 $p1];',
-    ':local sTime [:pick $smeta ($p1 + 1) $p2];',
-    ':local sDis [:pick $smeta ($p2 + 1) $p3];',
-    ':local sPol [:pick $smeta ($p3 + 1) [:len $smeta]];',
-    '/system scheduler set [find where name="cloud-sync-scheduler"] interval=$sInt start-time=$sTime disabled=($sDis = "true") on-event=$origEvt policy=[:toarray $sPol];',
+  // Vigilante sin reloj: cuenta sus propias ejecuciones (30 s x 6 = 3 min), sobrevive a reinicios y solo restaura el código del SYNC.
+  // La migración NO cambia permisos ni el programador del SYNC, así que la reversión tampoco necesita permisos extra.
+  const watchdogEventRaw = [
+    ':local wd [/system scheduler find where name="royota-sync-watchdog"];',
+    ':local c [/system scheduler get $wd comment];',
+    ':local p [:find $c ":N:"];',
+    ':local n ([:tonum [:pick $c ($p + 3) [:len $c]]] + 1);',
+    ':if ($n >= 6) do={',
+    '  /system script set [find where name="sync-cloud-vouchers"] source=[/system script get [find where name="sync-cloud-vouchers-backup"] source];',
+    '  :global royotaSyncBusy; :set royotaSyncBusy false;',
+    '  :log warning "ROYOTA: sync-cloud-vouchers restaurado por el vigilante";',
+    '  /system scheduler remove $wd;',
+    '} else={ /system scheduler set $wd comment=([:pick $c 0 ($p + 3)] . $n) }',
   ].join(' ');
 
-  const watchdogEventRaw = [
-    ':do {',
-    '  :local wdId [/system scheduler find where name="royota-sync-watchdog"];',
-    '  :if ([:len $wdId] > 0) do={',
-    '    :local cmt [/system scheduler get $wdId comment];',
-    '    :local expPos [:find $cmt ":EXP:"];',
-    '    :if ([:typeof $expPos] = "num") do={',
-    '      :local expEpoch [:tonum [:pick $cmt ($expPos + 5) [:len $cmt]]];',
-    '      :local nowDate [/system clock get date];',
-    '      :local nowYear [:tonum [:pick $nowDate 0 4]];',
-    '      :local nowEpoch ([:tonsec [:timestamp]] / 1000000000);',
-    '      :if ($nowYear < 2026 || $nowEpoch < 1767225600) do={',
-    '        :log warning "ROYOTA: reloj sin sincronizar en watchdog";',
-    '      } else={',
-    '        :if ([:typeof $expEpoch] = "num" && $nowEpoch >= $expEpoch) do={',
-    '          /system script run "sync-cloud-sched-backup";',
-    '          :global royotaSyncBusy; :set royotaSyncBusy false;',
-    '          /system scheduler remove $wdId;',
-    '          :log warning "ROYOTA: sync-cloud-vouchers restaurado exactamente por watchdog";',
-    '        };',
-    '      };',
-    '    };',
-    '  };',
-    '} on-error={ :log error "ROYOTA: error ejecutando watchdog de restauracion" };',
-  ].join(' ');
+  const ackUrl = `${origin}/api/mikrotik/sync/ack`;
+  const ackCmd = (q) => `/tool fetch url="${ackUrl}?${q}" http-header-field="X-Sync-Token:${token}" output=none`;
 
   return [
-    '# ROYOTA Safe SYNC Migration (Static Safe Restore + Clock-Validated Watchdog)',
+    '# ROYOTA Safe SYNC Migration v2',
     ':do {',
     '  :if ([:len [/system scheduler find where name="royota-sync-watchdog"]] > 0) do={ :error "ROYOTA: recuperacion activa en curso" };',
-    '  :local nowDate [/system clock get date];',
-    '  :local nowYear [:tonum [:pick $nowDate 0 4]];',
-    '  :local nowEpoch ([:tonsec [:timestamp]] / 1000000000);',
-    '  :if ($nowYear < 2026 || $nowEpoch < 1767225600) do={ :error "ROYOTA: reloj sin sincronizar; migracion abortada" };',
+    '  :if ([:tonum [:pick [/system clock get date] 0 4]] < 2026) do={ :error "ROYOTA: reloj invalido" };',
+    ...(requireNtp ? ['  :if ([:tostr [/system ntp client get status]] != "synchronized") do={ :error "ROYOTA: NTP sin sincronizar" };'] : []),
+    `  /tool fetch url="${origin}/api/health" check-certificate=yes output=none;`,
     '  :local curId [/system script find where name="sync-cloud-vouchers"];',
-    '  :if ([:len $curId] = 0) do={ :error "ROYOTA: sync-cloud-vouchers no existe" };',
-    '  :local schedId [/system scheduler find where name="cloud-sync-scheduler"];',
-    '  :if ([:len $schedId] = 0) do={ :error "ROYOTA: cloud-sync-scheduler no existe" };',
+    '  :if ([:len $curId] != 1) do={ :error "ROYOTA: sync-cloud-vouchers no existe" };',
     '  :local curSrc [/system script get $curId source];',
-    '  :local curPol ""; :foreach x in=[/system script get $curId policy] do={ :if ([:len $curPol] > 0) do={ :set curPol ($curPol . "," . $x) } else={ :set curPol $x } };',
-    '  :local curDont [:tostr [/system script get $curId dont-require-permissions]];',
-    '  :local curMeta ($curPol . "|" . $curDont);',
+    '  :local pol [/system script get $curId policy];',
     '  :local bkId [/system script find where name="sync-cloud-vouchers-backup"];',
-    '  :if ([:len $bkId] = 0) do={',
-    '    /system script add name="sync-cloud-vouchers-backup" policy=read,write,test,ftp,policy comment=$curMeta source=$curSrc;',
-    '  } else={',
-    '    /system script set $bkId policy=read,write,test,ftp,policy comment=$curMeta source=$curSrc;',
-    '  };',
-    '  :local sInt [:tostr [/system scheduler get $schedId interval]];',
-    '  :local sTime [:tostr [/system scheduler get $schedId start-time]];',
-    '  :local sDis [:tostr [/system scheduler get $schedId disabled]];',
-    '  :local sEvt [:tostr [/system scheduler get $schedId on-event]];',
-    '  :local sPol ""; :foreach x in=[/system scheduler get $schedId policy] do={ :if ([:len $sPol] > 0) do={ :set sPol ($sPol . "," . $x) } else={ :set sPol $x } };',
-    '  :local sMeta ($sInt . "|" . $sTime . "|" . $sDis . "|" . $sPol);',
-    '  :local seId [/system script find where name="sync-cloud-sched-event"];',
-    '  :if ([:len $seId] = 0) do={',
-    '    /system script add name="sync-cloud-sched-event" policy=read,write,test,ftp,policy comment=$sMeta source=$sEvt;',
-    '  } else={',
-    '    /system script set $seId policy=read,write,test,ftp,policy comment=$sMeta source=$sEvt;',
-    '  };',
-    '  :local sbkId [/system script find where name="sync-cloud-sched-backup"];',
-    '  :if ([:len $sbkId] = 0) do={',
-    `    /system script add name="sync-cloud-sched-backup" policy=read,write,test,ftp,policy source="${escapeRouterOsString(restoreScriptStatic)}";`,
-    '  } else={',
-    `    /system script set $sbkId policy=read,write,test,ftp,policy source="${escapeRouterOsString(restoreScriptStatic)}";`,
-    '  };',
-    '  :local expEpoch ($nowEpoch + 180);',
-    `  /system scheduler add name="royota-sync-watchdog" interval=30s start-time=startup comment=("MIG:${migId}:EXP:" . $expEpoch) on-event="${escapeRouterOsString(watchdogEventRaw)}" disabled=no;`,
-    `  /system script set $curId source="${escapeRouterOsString(newSourceRaw)}" policy=read,write,test,ftp,policy;`,
-    `  /tool fetch url="${origin}/api/mikrotik/sync/ack?recovery=armed&mig=${migId}" http-header-field="X-Sync-Token:${token}" check-certificate=yes output=none;`,
-    '} on-error={ :log error "ROYOTA: fallo preparando migracion segura de sync" }',
+    '  :if ([:len $bkId] = 0) do={ /system script add name="sync-cloud-vouchers-backup" policy=$pol source=$curSrc } else={ /system script set $bkId source=$curSrc };',
+    '  :if ([/system script get [find where name="sync-cloud-vouchers-backup"] source] != $curSrc) do={ :error "ROYOTA: respaldo no verificado" };',
+    `  /system scheduler add name="royota-sync-watchdog" interval=30s policy=$pol comment="MIG:${migId}:N:0" on-event="${escapeRouterOsString(watchdogEventRaw)}";`,
+    `  /system script set $curId source="${escapeRouterOsString(newSourceRaw)}";`,
+    `  :do { ${ackCmd(`recovery=armed&mig=${migId}`)} check-certificate=yes } on-error={};`,
+    '} on-error={',
+    '  :log error "ROYOTA: migracion TLS no aplicada";',
+    `  :do { ${ackCmd('tls=failed')} check-certificate=no } on-error={};`,
+    '}',
   ].join('\n') + '\n';
 }
 

@@ -6,11 +6,14 @@ Cada paso en producción requiere autorización expresa del propietario y se hac
 ## 1. Token de Cloud SYNC (el más delicado: el router está a 50 km)
 Probado: `scripts/test-rotacion-token-sync.cjs`. El servidor acepta DOS tokens a la vez.
 1. En Render agregar `MIKROTIK_SYNC_TOKEN_NEXT` = token nuevo (≥32 caracteres, aleatorio). Guardar (reinicia el servicio una vez).
-2. El router sigue funcionando con el token viejo. Cambiar el token en el router con el Canal B (orden firmada `fijar-token`: cambia el script SYNC, su respaldo y las copias de la migración TLS en un solo paso, sin depender de Render) o, si el Canal B no está, con la migración segura del panel (`/api/mikrotik/sync/migration-preview`, con confirmación y recuperación automática; requiere autorización adicional para tocar el router).
+2. El router sigue funcionando con el token viejo. Cambiar el token en el router con el Canal B (orden firmada `fijar-token`: cambia el script SYNC, su respaldo y las copias de la migración TLS en un solo paso, sin depender de Render) (La vista previa `/api/mikrotik/sync/migration-preview` NO entrega nada al router.)
 3. Confirmar en el panel que el router reporta con el token nuevo (pulso reciente y ACK sin errores).
 4. En Render: `MIKROTIK_SYNC_TOKEN` = token nuevo y borrar `MIKROTIK_SYNC_TOKEN_NEXT`. Guardar. El token viejo queda revocado.
 5. Firmar `refrescar-respaldo` (Canal B) y comprobar `CB_TOKEN_COINCIDE=1` y `CB_RESPALDO_OK=1` en el diagnóstico: el respaldo del SYNC queda sin token (usa un marcador) y la recuperación sigue funcionando con el token nuevo.
 No hacer el paso 4 antes de confirmar el paso 3.
+
+Migración TLS: es independiente de la rotación y se entrega por SYNC con `ENABLE_TLS_MIGRATION` (paso 3 de `scripts/consola/royota-instalar.js`).
+Hay un token siguiente ya generado en `%USERPROFILE%.royota-asistentesync-token-siguiente.txt` (fuera del repositorio).
 
 ## 2. Wompi (llaves de producción y secreto de eventos)
 Probado en laboratorio con llaves ficticias (`wompi-rotation-lab.cjs`). Las cambia el propietario en Render (`WOMPI_PROD_*`) y en el panel de Wompi; compras en curso conservan su enlace. Hacerlo sin compras activas y verificar `/api/payments/wompi/config`. El secreto de eventos nuevo debe quedar en Wompi y Render a la vez.

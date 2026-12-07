@@ -13,6 +13,7 @@ const { randomBytes } = require('node:crypto');
 const safeDiagnostic = require('../services/mikrotik-safe-diagnostic');
 const { buildVerifiedCreate } = require('../services/mikrotik-verified-create');
 const syncRecovery = require('../services/mikrotik-sync-recovery');
+const tlsMigration = require('../services/mikrotik-tls-migration');
 const {
   buildProfileOnLoginScript,
   buildSafeMidnightResetOnEvent,
@@ -220,6 +221,15 @@ router.get('/sync/setup-script', authRequired, superadminRequired, (req, res) =>
   res.json({ script: scriptCmd, tokenConfigured: Boolean(rawToken), tokenMasked: req.query.include_token !== '1' });
 });
 
+// Migración TLS por SYNC (sin Winbox). Desarmada por defecto; solo superadmin.
+router.post('/sync/tls/arm', authRequired, superadminRequired, (_req, res) => {
+  if (!tlsMigration.enabled()) return res.status(403).json({ error: 'ENABLE_TLS_MIGRATION != true' });
+  if (['delivered', 'confirming'].includes(tlsMigration.status().state)) return res.status(409).json({ error: 'Ya hay una migración en curso' });
+  setSettings(tlsMigration.arm());
+  res.json({ ok: true, message: 'Migración TLS armada (una sola entrega).' });
+});
+router.get('/sync/tls/status', authRequired, superadminRequired, (_req, res) => res.json({ ok: true, ...tlsMigration.status() }));
+
 // GET /api/mikrotik/sync/migration-preview — Vista previa de migración TLS + X-Sync-Token con recuperación exacta (sin aplicar)
 router.get('/sync/migration-preview', authRequired, superadminRequired, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -337,6 +347,7 @@ router.get('/instalacion/estado', authRequired, superadminRequired, (_req, res) 
       ENABLE_PAYMENT_ACCESS_INSTALL: paymentAccess.paymentAccessInstallEnabled(),
       ENABLE_ETAPA5_INSTALL: etapa5.etapa5Enabled(),
       ENABLE_CANALB_INSTALL: canalb.canalbEnabled(),
+      ENABLE_TLS_MIGRATION: tlsMigration.enabled(),
     },
     pagoWifi: paymentAccess.paymentAccessStatus(),
     etapa5: etapa5.etapa5Status(),
@@ -874,6 +885,7 @@ router.get('/sync/ack', async (req, res) => {
   paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''));
   if (req.query.etapa5) etapa5.acknowledgeEtapa5(String(req.query.etapa5));
   if (req.query.canalb) canalb.acknowledgeCanalB(String(req.query.canalb));
+  if (req.query.tls) tlsMigration.acknowledge(String(req.query.tls));
   if (req.query.canalb_order) canalb.acknowledgeOrder(String(req.query.canalb_order));
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();
@@ -1410,7 +1422,13 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   }
 
   res.setHeader('Content-Type', 'text/plain');
-  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '')).trim();
+  const tlsRsc = tlsMigration.nextRsc({
+    apiUrl: process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com',
+    token: req._matchedSyncToken,
+    proved: getSettings().sync_mig_proved === '1',
+    fromNewScript: Boolean(req._syncAuthViaHeader) && req.query.mig === tlsMigration.currentId(),
+  });
+  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '') + (tlsRsc ? '\n' + tlsRsc : '')).trim();
   if (!fullRsc) {
     return res.send('# Royota Cloud: No pending vouchers\n');
   }

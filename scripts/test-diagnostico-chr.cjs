@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Diagnóstico de SOLO LECTURA (99 indicadores numéricos) ejecutado en RouterOS 7.25.1 real (CHR). SOLO LABORATORIO.
+ * Diagnóstico de SOLO LECTURA (102 indicadores numéricos) ejecutado en RouterOS 7.25.1 real (CHR). SOLO LABORATORIO.
  * Comprueba que el script corre completo, que el informe se valida con parseReport, que no cambia nada y los valores
  * de indicadores nuevos/corregidos (KEEPALIVE_2M ya no da 0 con un valor de 2m; política del script SYNC; Walled Garden amplio).
  * Requiere el CHR "router" en 127.0.0.1:18080. Ejecutar desde la raíz: node scripts/test-diagnostico-chr.cjs
@@ -45,7 +45,7 @@ const R = async (method, p, body, ms = 240000) => {
   for (const k of ['FICHAS_CON_USO_NUM', 'FICHAS_CON_BYTES', 'FICHAS_CON_ACT', 'SESIONES_FICHA', 'SESIONES_CORTESIA', 'SESIONES_SIN_USUARIO', 'CB_INSTALADO', 'CB_SCHED_ACTIVO', 'CB_ESTADO', 'CB_ULTIMO_ID', 'CB_RESPALDO_OK', 'CB_TOKEN_COINCIDE', 'E5_SCORE', 'E5_COMPLETA']) assert.ok(r[k] >= 0, 'indicador ' + k + ' = ' + r[k]);
   assert.equal(r.CB_INSTALADO, 0); assert.equal(r.E5_COMPLETA, 0);
   console.log('INFORME', JSON.stringify({ SYNC_POL_FTP: r.SYNC_POL_FTP, SYNC_POL_WRITE: r.SYNC_POL_WRITE, SYNC_POL_TEST: r.SYNC_POL_TEST, WG_AMPLIOS: r.WG_AMPLIOS, WG_PORTAL: r.WG_PORTAL, IPV6_BRIDGE: r.IPV6_BRIDGE, FASTTRACK_ACTIVO: r.FASTTRACK_ACTIVO, NTP_SINCRONIZADO: r.NTP_SINCRONIZADO, KEEPALIVE: ['P1', 'P2', 'P3'].map((p) => r[p + '_KEEPALIVE_2M']) }));
-  console.log('OK diagnóstico de solo lectura: 99 indicadores válidos, sin cambios en el router');
+  console.log('OK diagnóstico de solo lectura: 102 indicadores válidos, sin cambios en el router');
   for (const x of await R('GET', '/ip/hotspot/user/profile?name=zz-km')) await R('DELETE', `/ip/hotspot/user/profile/${x['.id']}`);
   srv.close(); setTimeout(() => process.exit(0), 300);
 })().catch((e) => { console.error('FALLO:', e.message); process.exit(1); });

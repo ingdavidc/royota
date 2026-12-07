@@ -29,7 +29,7 @@ const EXTRA = [
 const NEW_KEYS_V3 = ['FICHAS_CON_USO_NUM', 'FICHAS_CON_BYTES', 'FICHAS_CON_ACT', 'SESIONES_FICHA', 'SESIONES_CORTESIA', 'SESIONES_SIN_USUARIO',
   'CB_INSTALADO', 'CB_SCHED_ACTIVO', 'CB_ESTADO', 'CB_ULTIMO_ID', 'CB_RESPALDO_OK', 'CB_TOKEN_COINCIDE',
   'P1_ON_LOGIN_OK', 'P2_ON_LOGIN_OK', 'P3_ON_LOGIN_OK', 'P4_ON_LOGIN_OK', 'P5_ON_LOGIN_OK', 'P6_ON_LOGIN_OK', 'E5_SCORE', 'E5_COMPLETA'];
-const KEYS = KEYS79.concat(NEW_KEYS_V3, ['TLS_PORTAL_OK']);
+const KEYS = KEYS79.concat(NEW_KEYS_V3, ['TLS_PORTAL_OK', 'SYNC_POL_POLICY', 'SYNC_POL_COMPLETA']);
 function blk(key, body) {
   return ':do { :local royValue 0; ' + body + '; :if ([:typeof $royValue] = "bool") do={ :if ($royValue) do={ :set royValue 1 } else={ :set royValue 0 } }; :if ([:typeof $royValue] != "num") do={ :set royValue -1 }; :set royReport ($royReport . "' + key + '=" . $royValue . "\\n") } on-error={ :set royReport ($royReport . "' + key + '=-1\\n") }';
 }
@@ -68,6 +68,9 @@ const EXTRA3 = [
   blk('E5_COMPLETA', e5Body(':set royValue ($sc = 6)')),
   // Confianza TLS del router hacia el portal (origen del Canal B). Solo lectura: output=none no guarda archivos. 1=validado, -1=fallo.
   blk('TLS_PORTAL_OK', '/tool fetch url="https://royota.dctelematica.com/js/config.js" check-certificate=yes output=none; :set royValue 1'),
+  // Permisos del script SYNC: `policy` permite crear scripts/programadores (Canal B y migración TLS); completa = necesaria para la Etapa 5.
+  snip('SYNC_POL_POLICY', '[:typeof [:find ' + POL + ' "policy"]] = "num"'),
+  snip('SYNC_POL_COMPLETA', ['ftp', 'reboot', 'read', 'write', 'policy', 'test', 'password', 'sniff', 'sensitive', 'romon'].map((x) => '([:typeof [:find ' + POL + ' "' + x + '"]] = "num")').join(' && ')),
 ].join('\n');
 const BODY = BODY_V1
   .replace(/\(\[(\/ip hotspot user profile get \[find where name="[^"]+"\] keepalive-timeout)\] = 2m\)/g, '([:tostr [$1]] = "2m")')
