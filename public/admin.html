@@ -533,6 +533,25 @@
     <!-- ═══ FICHAS ═══════════════════════════════════════════ -->
     <section id="sec-vouchers" class="sec" hidden>
       <h2 class="sec-title">Fichas</h2>
+
+      <details class="panel" style="margin:0 0 14px">
+        <summary class="panel-hd"><span class="panel-title">Búsqueda exacta de fichas y pagos</span></summary>
+        <div class="panel-body">
+          <form id="lookupForm" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
+            <label>Buscar por <select id="lookupType" class="finput-sm">
+              <option value="voucher">Código de ficha</option>
+              <option value="reference">Referencia Wompi</option>
+              <option value="transaction">ID de transacción Wompi</option>
+            </select></label>
+            <label>Código o identificador <input id="lookupInput" class="finput-sm" maxlength="128" autocomplete="off" required></label>
+            <button id="lookupSubmit" type="submit" class="btn btn-sm btn-primary">Buscar</button>
+          </form>
+          <p id="lookupStatus" role="status" style="margin:10px 0;color:var(--muted)"></p>
+          <dl id="lookupResults" style="display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;overflow-wrap:anywhere;margin:0"></dl>
+        </div>
+      </details>
+
+
       <div class="panel">
         <div class="panel-hd" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; align-items:center; gap:10px;">
@@ -1214,6 +1233,7 @@
 <script src="./js/sales-stats.js?v=2"></script>
 <script src="./js/voucher-inventory.js?v=1"></script>
 <script src="./js/sales-heatmap.js?v=1"></script>
+<script src="./js/commercial-lookup.js?v=1"></script>
 <script src="./js/admin.js?v=52"></script>
 </body>
 </html>
