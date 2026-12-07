@@ -42,9 +42,8 @@
       if (i < 9) await dormir(20000);
     }
     if (vistos.size < 3) PARA('el pulso no avanza (' + vistos.size + ' en 3 minutos); no se instaló nada');
-    const inv = await api('GET', '/api/mikrotik/inventory-reconciliation');
-    if (!(inv.d && inv.d.sync && inv.d.sync.authViaHeader)) PARA('el último pulso no usa el SYNC nuevo (token en cabecera); no se instaló nada');
-    decir('✔ pulso estable: ' + vistos.size + ' pulsos en 3 minutos, token en cabecera.');
+    // El estado TLS y del token se comprueba leyendo el script del router (diagnóstico), no con la telemetría del servidor.
+    decir('✔ pulso estable: ' + vistos.size + ' pulsos en 3 minutos.');
   }
 
   if (window.ROYOTA_PASO5_EN_CURSO) PARA('ya se está ejecutando en esta pestaña');
