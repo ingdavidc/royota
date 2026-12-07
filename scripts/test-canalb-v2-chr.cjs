@@ -81,6 +81,7 @@ const snap = async () => JSON.stringify([(await rest('GET', '/ip/dhcp-server')).
   check('repetición exacta: ignorada', (await orden(2000, 'informar')) === '2000|completada|1');
   check('id menor: ignorado', (await orden(1999, 'informar')) === '2000|completada|1');
   check('ACK de orden registrado por Render', acks.some((u) => /canalb_order=2000-completada-informar/.test(u)), acks.slice(-1)[0]);
+  for (const x of await rest('GET', '/system/script?name=royota-etapa5-undo')) await rest('DELETE', '/system/script/' + x['.id']); // laboratorio: sin restos de otras pruebas
   // fallo legítimo: revertir-etapa5 sin script de reversión -> fallida y reintentable hasta 3 veces
   check('revertir-etapa5 sin respaldo: fallida (1)', (await orden(2001, 'revertir-etapa5')) === '2001|fallida|1');
   check('reintento legítimo (2)', (await orden(2001, 'revertir-etapa5')) === '2001|fallida|2');
@@ -138,6 +139,7 @@ const snap = async () => JSON.stringify([(await rest('GET', '/ip/dhcp-server')).
   check('reparar-sync recrea script y scheduler borrados', (await orden(3011, 'reparar-sync')) === '3011|completada|1' && (await scr('sync-cloud-vouchers')).source === A_SRC && (await rest('GET', '/system/scheduler?name=cloud-sync-scheduler')).length === 1);
   await rest('PATCH', '/system/scheduler/' + (await rest('GET', '/system/scheduler?name=cloud-sync-scheduler'))[0]['.id'], { disabled: 'yes' });
   // 7) Rotación de token: el mecanismo de recuperación sigue sirviendo con el token NUEVO y el viejo deja de aparecer
+  for (const x of await rest('GET', '/system/script?name=sync-cloud-vouchers-backup')) await rest('DELETE', '/system/script/' + x['.id']);
   await rest('PUT', '/system/script', { name: 'sync-cloud-vouchers-backup', source: A_SRC, policy: 'read,write,test' }); // respaldo de la migración TLS con el token viejo
   check('fijar-token: completada', (await orden(3020, 'fijar-token', TOK1)) === '3020|completada|1');
   check('fijar-token también limpia el token viejo de los respaldos de la migración TLS', !(await scr('sync-cloud-vouchers-backup')).source.includes(TOK0) && (await scr('sync-cloud-vouchers-backup')).source.includes(TOK1));
