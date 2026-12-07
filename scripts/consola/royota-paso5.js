@@ -27,13 +27,36 @@
   }
   const ver = (r) => decir(['PAGO_FILTRO', 'FASTTRACK_ACTIVO', 'IPV6_BRIDGE', 'WG_PORTAL', 'SYNC_SCHED'].map((k) => k + '=' + r[k]).join('  '));
 
+  const pulso = async () => {
+    const r = await api('GET', '/api/mikrotik/test');
+    const visto = r.d && r.d.lastSeen;
+    return { visto, edad: visto ? Math.round((Date.now() - new Date(visto).getTime()) / 1000) : null, uptime: r.d && r.d.uptime };
+  };
+  async function sincronizacionEstable() {
+    decir('comprobando que Cloud SYNC está estable (3 minutos)…');
+    const vistos = new Set();
+    for (let i = 0; i < 10; i++) {
+      const p = await pulso();
+      if (p.edad === null || p.edad >= 90) PARA('sin pulso reciente (hace ' + p.edad + ' s); no se instaló nada');
+      vistos.add(p.visto);
+      if (i < 9) await dormir(20000);
+    }
+    if (vistos.size < 3) PARA('el pulso no avanza (' + vistos.size + ' en 3 minutos); no se instaló nada');
+    const inv = await api('GET', '/api/mikrotik/inventory-reconciliation');
+    if (!(inv.d && inv.d.sync && inv.d.sync.authViaHeader)) PARA('el último pulso no usa el SYNC nuevo (token en cabecera); no se instaló nada');
+    decir('✔ pulso estable: ' + vistos.size + ' pulsos en 3 minutos, token en cabecera.');
+  }
+
   if (window.ROYOTA_PASO5_EN_CURSO) PARA('ya se está ejecutando en esta pestaña');
   window.ROYOTA_PASO5_EN_CURSO = true;
   try {
     const e = await estado();
     if (!e.interruptores.ENABLE_PAYMENT_ACCESS_INSTALL) PARA('falta ENABLE_PAYMENT_ACCESS_INSTALL=true en Render; no se cambió nada');
+    await sincronizacionEstable();
     let rep = await diagnostico();
     ver(rep);
+    decir('SYNC_TLS_INSEGURO=' + rep.SYNC_TLS_INSEGURO + '  SYNC_TOKEN_EN_URL=' + rep.SYNC_TOKEN_EN_URL);
+    if (rep.SYNC_TLS_INSEGURO !== 0 || rep.SYNC_TOKEN_EN_URL !== 0 || rep.SYNC_SCHED !== 1) PARA('Cloud SYNC no está en el estado seguro esperado; no se instaló nada');
     if (rep.PAGO_FILTRO === 1) decir('el filtro ya está instalado; no se reinstala.');
     else {
       if (rep.FASTTRACK_ACTIVO !== 0) PARA('FastTrack está activo; no se cambió nada');
@@ -58,6 +81,9 @@
     const p = (await estado()).pagoWifi;
     decir('ready=' + p.ready + ' estado=' + p.state + ' última confirmación=' + p.lastConfirmed);
     if (!p.ready) PARA('la confirmación no se renueva: revise ENABLE_PAYMENT_ACCESS_PROBE=true en Render; copie esta salida a Claude');
+    const fin = await pulso();
+    decir('pulso hace ' + fin.edad + ' s, uptime=' + fin.uptime);
+    if (fin.edad === null || fin.edad >= 90) PARA('el filtro quedó instalado pero el pulso no está al día; copie esta salida a Claude');
     decir('✔ PASO 5 COMPLETO. Falta la prueba con un teléfono real.');
   } finally { window.ROYOTA_PASO5_EN_CURSO = false; }
 })().catch((e) => console.log('[PASO 5] ' + e.message));
