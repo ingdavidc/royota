@@ -26,6 +26,8 @@ npm run dev     # Iniciar en modo desarrollo
 | `http://localhost:3000/login` | Login admin |
 | `http://localhost:3000/admin` | Panel de administración |
 
+En el inventario del panel, cada nombre de plan muestra por separado las fichas físicas y la reserva del bot para entregas en línea. Los avisos de stock y la estimación de reposición se calculan sobre las fichas físicas y las ventas presenciales registradas.
+
 ## 🤖 Automatización WhatsApp + IA (Daviplata & Llave Bre-B)
 
 El sistema incluye venta 100% automatizada por WhatsApp mediante lectura de comprobantes con **Google Gemini Flash**:

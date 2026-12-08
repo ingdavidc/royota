@@ -27,24 +27,45 @@
     return count >= 5 && days.size >= 3 ? Math.ceil(count * 7 / HISTORY_DAYS) : null;
   }
 
-  function summarize(stock, sales, now) {
+  function hasRecentStock(stock, now) {
     var age = stock && now - stock.readAt;
-    if (!stock || !validCount(stock.total) || !Number.isFinite(stock.readAt) || !Number.isFinite(age) || age < 0 || age >= MAX_AGE) return null;
+    return stock && validCount(stock.total) && Number.isFinite(stock.readAt) && age >= 0 && age < MAX_AGE;
+  }
+
+  function summarize(stock, sales, now) {
+    if (!hasRecentStock(stock, now) || !Array.isArray(stock.plans)) return null;
+
+    var plansByName = new Map();
+    var physical = 0;
+    var bot = 0;
+    for (var plan of stock.plans) {
+      if (!plan || typeof plan.name !== 'string' || !plan.name || !validCount(plan.total) ||
+          !validCount(plan.bot) || plan.bot > plan.total) return null;
+      if (!plan.total) continue;
+      var row = plansByName.get(plan.name) || { name: plan.name, physical: 0, bot: 0 };
+      var planPhysical = plan.total - plan.bot;
+      row.physical += planPhysical;
+      row.bot += plan.bot;
+      physical += planPhysical;
+      bot += plan.bot;
+      plansByName.set(plan.name, row);
+    }
+    if (physical + bot !== stock.total) return null;
+
     var demand = estimateDemand(sales, now);
     var limit = Math.max(MINIMUM_STOCK, demand || 0);
-    var plans = Array.isArray(stock.plans) ? stock.plans.filter(function (plan) {
-      return plan && typeof plan.name === 'string' && plan.name.length && validCount(plan.total) && plan.total > 0;
-    }) : [];
-    if (plans.reduce(function (sum, plan) { return sum + plan.total; }, 0) > stock.total) plans = [];
-    plans.sort(function (a, b) { return a.total - b.total || a.name.localeCompare(b.name, 'es'); });
+    var plans = Array.from(plansByName.values());
+    plans.sort(function (a, b) { return a.physical - b.physical || a.name.localeCompare(b.name, 'es'); });
     return {
-      total: stock.total,
+      physical: physical,
+      bot: bot,
       limit: limit,
-      level: stock.total === 0 ? 'out' : stock.total <= limit ? 'low' : 'ok',
+      level: physical === 0 ? 'out' : physical <= limit ? 'low' : 'ok',
       demand: demand,
-      restock: stock.total <= limit ? limit + (demand || MINIMUM_STOCK) - stock.total : 0,
+      restock: physical <= limit ? limit + (demand || MINIMUM_STOCK) - physical : 0,
       plans: plans.map(function (plan) {
-        return { name: plan.name, total: plan.total, low: plan.total <= MINIMUM_PLAN };
+        plan.low = plan.physical <= MINIMUM_PLAN;
+        return plan;
       })
     };
   }
@@ -61,25 +82,30 @@
     var estimate = document.getElementById('invEstimate');
     var table = document.getElementById('invTable');
     var rows = document.getElementById('invRows');
-    var value = summarize(stock, sales, Date.now());
+    var now = Date.now();
+    var value = summarize(stock, sales, now);
     status.className = '';
     table.hidden = true;
     rows.textContent = '';
     if (!value) {
-      status.textContent = 'Inventario sin lectura reciente.';
-      estimate.textContent = '';
+      var recent = hasRecentStock(stock, now);
+      status.textContent = recent ? 'Fichas disponibles (' + stock.total + ')' : 'Inventario sin lectura reciente.';
+      estimate.textContent = recent ? 'Desglose por canal no disponible.' : '';
       return;
     }
     status.className = value.level === 'ok' ? 'c-green' : 'c-yellow';
-    status.textContent = value.level === 'out' ? 'Sin fichas disponibles.'
-      : (value.level === 'low' ? 'Stock bajo: ' : 'Disponibles: ') + value.total + ' fichas.';
-    estimate.textContent = value.demand === null
-      ? 'Alerta general desde ' + value.limit + ' fichas. Ventas presenciales insuficientes para estimar la demanda.'
-      : 'Demanda semanal orientativa: ' + value.demand + ' fichas según las ventas presenciales registradas. Alerta desde ' + value.limit + ' fichas.';
-    if (value.restock) estimate.textContent += ' Reposición orientativa: ' + value.restock + ' fichas.';
+    var physicalLabel = value.level === 'out' ? 'Sin fichas físicas'
+      : value.physical + ' en inventario físico' + (value.level === 'low' ? ' (stock bajo)' : '');
+    status.textContent = physicalLabel + ' · ' + value.bot + ' del bot / en línea';
+    estimate.textContent = 'Alerta general con ' + value.limit + ' fichas físicas o menos. ';
+    estimate.textContent += value.demand === null
+      ? 'Ventas presenciales insuficientes para estimar la demanda.'
+      : 'Demanda semanal estimada de ' + value.demand + ' fichas físicas.';
+    if (value.restock) estimate.textContent += ' Reposición orientativa de ' + value.restock + ' fichas físicas.';
     value.plans.forEach(function (plan) {
       var row = document.createElement('tr');
-      [plan.name, plan.total, plan.low ? 'Stock bajo' : 'Disponible'].forEach(function (text) {
+      var physicalStatus = plan.physical === 0 ? 'Sin stock físico' : plan.low ? 'Stock bajo' : 'Disponible';
+      [plan.name, plan.physical, plan.bot, physicalStatus].forEach(function (text) {
         var cell = document.createElement('td');
         cell.textContent = String(text);
         row.appendChild(cell);

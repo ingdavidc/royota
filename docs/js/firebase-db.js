@@ -888,13 +888,15 @@
             var id = voucher.plan_id == null ? '' : String(voucher.plan_id);
             var name = String(voucher.plan_name || '').trim();
             var key = id ? 'id:' + id : 'name:' + name;
-            var plan = availableByPlan.get(key) || { name: '', total: 0 };
+            var plan = availableByPlan.get(key) || { name: '', total: 0, bot: 0 };
             if (!plan.name && name) plan.name = name;
             plan.total++;
+            if (voucher.pool_type === 'bot_pool' || voucher.batch_id === 'BOT-POOL' ||
+                String(voucher.code || d.id).startsWith('WSP-')) plan.bot++;
             availableByPlan.set(key, plan);
           });
           stats.available_by_plan = Array.from(availableByPlan.values()).map(function (plan) {
-            return { name: plan.name || 'Plan sin identificar', total: plan.total };
+            return { name: plan.name || 'Plan sin identificar', total: plan.total, bot: plan.bot };
           });
 
           var salesList = [];
