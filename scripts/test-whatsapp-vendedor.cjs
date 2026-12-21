@@ -115,7 +115,7 @@ function fakeStore(now) {
   assert.equal(s2.commits.length, 1);
 
   // Ficha impresa que nunca activó, por el menú paso a paso: se anula sin venta y la nueva queda disponible.
-  assert.match(await say2('5'), /ficha reclamada/);
+  assert.match(await say2('3'), /ficha reclamada/);
   assert.match(await say2('prnt-55'), /ficha nueva/);
   assert.match(await say2('new222'), /no tiene venta registrada/);
   assert.match(await say2('3'), /Responde \*1\* para confirmar/, 'en la confirmación otro número no ejecuta nada');
@@ -126,31 +126,35 @@ function fakeStore(now) {
   assert.equal(s2.ops.length, 1, 'sin commit no se encola la anulación');
 
   // Cancelar en cada paso, confirmación vencida, salir y sesión vencida.
-  await say2('5');
+  await say2('3');
   assert.match(await say2('0'), /cancelado/);
-  await say2('5'); await say2('PRNT55');
+  await say2('3'); await say2('PRNT55');
   assert.match(await say2('0'), /cancelado/);
-  await say2('5'); await say2('PRNT55'); await say2('NEW222');
+  await say2('3'); await say2('PRNT55'); await say2('NEW222');
   assert.match(await say2('2'), /cancelado/);
-  await say2('5'); await say2('PRNT55'); await say2('NEW222');
+  await say2('3'); await say2('PRNT55'); await say2('NEW222');
   assert.match(await say2('1', t + min(3)), /venció/);
-  assert.match(await say2('5'), /ficha reclamada/);
+  assert.match(await say2('3'), /ficha reclamada/);
   assert.match(await say2('9'), /Menú de gestión/, '9 abandona el paso y muestra el menú');
   assert.equal(s2.commits.length, 2);
 
   // Ventas por periodo (hoy 21/12/2026 lunes en Colombia; t = 15:36 UTC).
-  const hoy = await say2('2');
+  assert.match(await say2('2'), /\*Ventas\* \(responde/);
+  assert.match(await say2('7'), /1\. Hoy/, 'opción inválida repite el submenú');
+  const hoy = await say2('1');
   assert.match(hoy, /Ventas de hoy\* \(21\/12\)/);
   assert.match(hoy, /Total: \*2\* ventas · \*\$\s?8\.000\*/);
   assert.match(hoy, /Presencial: 1/);
-  const semana = await say2('3');
+  const semana = await say2('2');
   assert.match(semana, /Ventas de la semana\* \(21\/12\)/, 'lunes: la semana es solo hoy');
   assert.match(semana, /Total: \*2\*/, 'excluye el martes 15 de la semana anterior');
-  const mes = await say2('4');
+  const mes = await say2('3');
   assert.match(mes, /Ventas del mes\* \(01\/12 al 31\/12\)/);
   assert.match(mes, /Total: \*4\* ventas · \*\$\s?20\.000\*/, 'excluye noviembre');
   assert.match(mes, /En línea: 1/);
+  assert.match(mes, /para otro periodo/);
   assert.equal(s2.salesQueries, 9, 'tres consultas por periodo');
+  assert.match(await say2('0'), /Menú de gestión/, '0 en ventas vuelve al menú');
   assert.match(await say2('0'), /Sesión de gestión cerrada/);
   assert.equal(await say2('1'), null, 'tras salir, los números vuelven al bot normal');
   await say2('vendedor'); await say2(PIN);

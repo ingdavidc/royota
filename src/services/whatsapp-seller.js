@@ -18,9 +18,11 @@ const LOCK_MS = 30 * 60_000;
 const ROUTER_STALE_MS = 5 * 60_000;
 const CODE_RE = /^[A-Z0-9]{4,16}$/;
 const MAX_SALES = 500;
-const MENU = '*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas de hoy\n3. Ventas de la semana\n4. Ventas del mes\n5. Cambiar una ficha reclamada\n0. Salir';
+const MENU = '*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n0. Salir';
+const SALES_MENU = '*Ventas* (responde con el número)\n1. Hoy\n2. Esta semana\n3. Este mes\n0. Volver al menú';
 const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
-const PERIODS = { 2: ['hoy', 'Ventas de hoy'], 3: ['semana', 'Ventas de la semana'], 4: ['mes', 'Ventas del mes'] };
+const PERIODS = { 1: ['hoy', 'Ventas de hoy'], 2: ['semana', 'Ventas de la semana'], 3: ['mes', 'Ventas del mes'] };
+const SALES_NEXT = '\n\nResponde *1*, *2* o *3* para otro periodo, o *0* para volver al menú.';
 const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
 function normalizePhone(raw) {
@@ -253,6 +255,16 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     if (/^(?:0|salir|cerrar)$/.test(t) && !s.step) { sessions.delete(who); return 'Sesión de gestión cerrada.'; }
     if (/^(?:9|menu)$/.test(t)) { cancel(); return MENU; }
 
+    // Submenú de ventas.
+    if (s.step === 'sales') {
+      if (/^(?:0|volver)$/.test(t)) { s.step = null; return MENU; }
+      if (!PERIODS[t]) return SALES_MENU;
+      try { return `${await salesSummary(PERIODS[t][0], PERIODS[t][1], now)}${SALES_NEXT}`; } catch (err) {
+        console.warn('[WhatsApp Vendedor] Ventas no disponibles:', err.code || err.name);
+        return `No pude consultar las ventas ahora. Inténtalo de nuevo en un momento.${SALES_NEXT}`;
+      }
+    }
+
     // Pasos del cambio de ficha.
     if (s.step === 'old') {
       if (/^(?:0|no|cancelar)$/.test(t)) { cancel(); return `Cambio cancelado.${NEXT}`; }
@@ -288,8 +300,8 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
 
     try {
       if (/^(?:1|(?:fichas )?activas)$/.test(t)) return `${await listActive(now)}${NEXT}`;
-      if (PERIODS[t]) return `${await salesSummary(PERIODS[t][0], PERIODS[t][1], now)}${NEXT}`;
-      if (t === '5') { s.step = 'old'; return 'Escribe el código de la *ficha reclamada* (o *0* para cancelar).'; }
+      if (/^(?:2|ventas)$/.test(t)) { s.step = 'sales'; return SALES_MENU; }
+      if (t === '3') { s.step = 'old'; return 'Escribe el código de la *ficha reclamada* (o *0* para cancelar).'; }
       const m = raw.toUpperCase().match(/^CAMBIAR\s+([A-Z0-9-]+)\s+(?:POR\s+)?([A-Z0-9-]+)$/);
       if (m) {
         const result = await prepareReplacement(m[1].replace(/-/g, ''), m[2].replace(/-/g, ''), now);
