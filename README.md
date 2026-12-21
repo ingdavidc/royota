@@ -90,6 +90,6 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
 - Se activa solo si existen `SELLER_WHATSAPP_PHONES` (números autorizados, separados por comas) y `SELLER_PIN_HASH`.
 - Para generar `SELLER_PIN_HASH`: `node scripts/generar-pin-vendedor.cjs`. El PIN no se guarda en ningún sitio.
 - Flujo: el vendedor escribe `vendedor`, luego su PIN. La sesión dura 10 minutos. Tres PIN incorrectos bloquean el acceso 30 minutos.
-- Comandos: `activas`; `cambiar ABC123 XYZ789` y después `SI` para confirmar; `salir`.
+- Menú numerado: `1` fichas activas, `2` ventas de hoy, `3` de la semana (lunes a hoy), `4` del mes, `5` cambiar una ficha reclamada (pide la ficha reclamada, la nueva y confirma con `1`), `9` menú, `0` salir o cancelar. Las ventas usan el mismo criterio de fecha y canal que el panel.
 - Reglas del cambio: mismo plan, la ficha nueva debe estar disponible y la reclamada debe tener como máximo 15 minutos desde su activación o venta. Si nunca se activó, se anula sin límite de tiempo. La venta pasa a la ficha nueva, se guarda un registro en `seller_actions` y se envía al router la orden de quitar la ficha anterior, que se aplica en la siguiente sincronización.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.

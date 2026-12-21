@@ -3,7 +3,7 @@
 /**
  * Acceso del vendedor de caseta por WhatsApp.
  * - Solo números autorizados (SELLER_WHATSAPP_PHONES) y con PIN de gestión (SELLER_PIN_HASH, scrypt).
- * - Comandos: «activas» y «cambiar <ficha reclamada> <ficha nueva>» (con confirmación «SI»).
+ * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, y cambio de ficha reclamada (con confirmación).
  * - Los mensajes del vendedor nunca pasan por la IA ni quedan en el historial del bot.
  */
 
@@ -17,7 +17,11 @@ const MAX_FAILURES = 3;
 const LOCK_MS = 30 * 60_000;
 const ROUTER_STALE_MS = 5 * 60_000;
 const CODE_RE = /^[A-Z0-9]{4,16}$/;
-const MENU = 'Opciones de gestión:\n• *activas*: fichas en uso ahora\n• *cambiar ABC123 XYZ789*: anula la ficha reclamada y la reemplaza por la nueva en la misma venta (solo en los primeros 15 minutos)\n• *salir*: cerrar la sesión';
+const MAX_SALES = 500;
+const MENU = '*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas de hoy\n3. Ventas de la semana\n4. Ventas del mes\n5. Cambiar una ficha reclamada\n0. Salir';
+const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
+const PERIODS = { 2: ['hoy', 'Ventas de hoy'], 3: ['semana', 'Ventas de la semana'], 4: ['mes', 'Ventas del mes'] };
+const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
 function normalizePhone(raw) {
   let digits = String(raw || '').replace(/\D/g, '');
@@ -40,6 +44,14 @@ function verifyPin(pin, stored) {
 
 function clock(iso) {
   return new Date(iso).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function salesFilter(key, op, value) {
+  return { fieldFilter: { field: { fieldPath: key }, op, value } };
+}
+
+function between(key, from, to) {
+  return { compositeFilter: { op: 'AND', filters: [salesFilter(key, 'GREATER_THAN_OR_EQUAL', from), salesFilter(key, 'LESS_THAN', to)] } };
 }
 
 function defaultDeps() {
@@ -99,6 +111,42 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     return `Fichas activas: *${active.length}*\n${lines.join('\n')}${more}${warning}`;
   }
 
+  async function salesSummary(period, title, now) {
+    const history = require('../../public/js/sales-history');
+    const r = history.rango(period, {}, new Date(now));
+    const start = new Date(`${r.desde}T05:00:00Z`);
+    const end = new Date(Date.parse(`${r.hasta}T05:00:00Z`) + 86_400_000);
+    const nextDay = end.toISOString().slice(0, 10);
+    const base = {
+      from: [{ collectionId: 'sales' }],
+      select: { fields: ['date', 'created_at', 'amount', 'payment_method', 'seller_id'].map((fieldPath) => ({ fieldPath })) },
+      limit: MAX_SALES + 1,
+    };
+    const filters = [
+      between('date', { stringValue: r.desde }, { stringValue: nextDay }),
+      between('created_at', { stringValue: start.toISOString() }, { stringValue: end.toISOString() }),
+      between('created_at', { timestampValue: start.toISOString() }, { timestampValue: end.toISOString() }),
+    ];
+    const found = new Map();
+    for (const where of filters) {
+      const rows = await d().runQuery({ ...base, where });
+      if (rows.length > MAX_SALES) return `Hay demasiadas ventas en este periodo para mostrarlas aquí. Consulta el panel.`;
+      for (const row of rows) if (row?._id) found.set(row._id, row);
+    }
+    const sales = history.filtrar([...found.values()], r, 'todos');
+    const totals = Object.fromEntries(Object.keys(history.CANALES).map((k) => [k, { count: 0, amount: 0 }]));
+    for (const sale of sales) {
+      const bucket = totals[history.canalDeVenta(sale)];
+      bucket.count += 1;
+      bucket.amount += Number(sale.amount) || 0;
+    }
+    const total = sales.reduce((n, sale) => n + (Number(sale.amount) || 0), 0);
+    const day = (iso) => `${iso.slice(8)}/${iso.slice(5, 7)}`;
+    const range = r.desde === r.hasta ? day(r.desde) : `${day(r.desde)} al ${day(r.hasta)}`;
+    const lines = Object.entries(totals).filter(([, v]) => v.count).map(([k, v]) => `• ${history.CANALES[k]}: ${v.count} · ${money.format(v.amount)}`);
+    return `*${title}* (${range})\nTotal: *${sales.length}* ventas · *${money.format(total)}*${lines.length ? `\n${lines.join('\n')}` : ''}`;
+  }
+
   async function prepareReplacement(oldCode, newCode, now) {
     if (!CODE_RE.test(oldCode) || !CODE_RE.test(newCode)) return { reply: 'Revisa los códigos. Ejemplo: *cambiar ABC123 XYZ789*' };
     if (oldCode === newCode) return { reply: 'La ficha nueva debe ser distinta de la reclamada.' };
@@ -126,7 +174,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     const saleText = pending.sale ? 'La venta se conserva y pasa a la ficha nueva.' : 'La ficha reclamada no tiene venta registrada todavía; la venta se registrará cuando el cliente active la nueva.';
     return {
       pending,
-      reply: `Vas a *anular ${oldCode}* y entregar *${newCode}* (${oldV.plan_name || newV.plan_name || 'mismo plan'}). ${saleText}\n\nResponde *SI* para confirmar o *NO* para cancelar.`,
+      reply: `Vas a *anular ${oldCode}* y entregar *${newCode}* (${oldV.plan_name || newV.plan_name || 'mismo plan'}). ${saleText}\n\n1. Sí, confirmar\n2. No, cancelar`,
     };
   }
 
@@ -199,28 +247,59 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     }
 
     s.until = now + SESSION_MS;
-    if (/^(?:salir|cerrar)$/.test(t)) { sessions.delete(who); return 'Sesión de gestión cerrada.'; }
-    if (/^(?:no|cancelar)$/.test(t) && s.pending) { s.pending = null; return 'Cambio cancelado. No se modificó nada.'; }
-    if (/^(?:si|confirmo)$/.test(t)) {
-      const p = s.pending;
-      s.pending = null;
-      if (!p || p.until <= now) return 'No hay un cambio pendiente de confirmar. Escribe de nuevo *cambiar* con los dos códigos.';
-      try { return await executeReplacement(p, who, now); } catch (err) {
-        console.warn('[WhatsApp Vendedor] Cambio no aplicado:', err.code || err.name);
-        return 'No pude aplicar el cambio. No se modificó nada; inténtalo de nuevo en un momento.';
+    const code = raw.toUpperCase().replace(/[\s-]/g, '');
+    const cancel = () => { s.step = null; s.oldCode = null; s.pending = null; };
+
+    if (/^(?:0|salir|cerrar)$/.test(t) && !s.step) { sessions.delete(who); return 'Sesión de gestión cerrada.'; }
+    if (/^(?:9|menu)$/.test(t)) { cancel(); return MENU; }
+
+    // Pasos del cambio de ficha.
+    if (s.step === 'old') {
+      if (/^(?:0|no|cancelar)$/.test(t)) { cancel(); return `Cambio cancelado.${NEXT}`; }
+      if (!CODE_RE.test(code)) return 'Ese código no es válido. Escribe el código de la *ficha reclamada* o *0* para cancelar.';
+      s.oldCode = code; s.step = 'new';
+      return `Ficha reclamada: *${code}*.\nAhora escribe el código de la *ficha nueva* que vas a entregar (o *0* para cancelar).`;
+    }
+    if (s.step === 'new') {
+      if (/^(?:0|no|cancelar)$/.test(t)) { cancel(); return `Cambio cancelado.${NEXT}`; }
+      if (!CODE_RE.test(code)) return 'Ese código no es válido. Escribe el código de la *ficha nueva* o *0* para cancelar.';
+      try {
+        const result = await prepareReplacement(s.oldCode, code, now);
+        s.step = result.pending ? 'confirm' : null;
+        s.pending = result.pending || null;
+        return result.pending ? result.reply : `${result.reply}${NEXT}`;
+      } catch (err) {
+        console.warn('[WhatsApp Vendedor] Consulta no disponible:', err.code || err.name);
+        cancel();
+        return `No pude consultar las fichas ahora. No se modificó nada.${NEXT}`;
       }
     }
+    if (s.step === 'confirm' || (s.pending && /^(?:si|confirmo|no|cancelar)$/.test(t))) {
+      const p = s.pending;
+      if (/^(?:2|no|cancelar|0)$/.test(t)) { cancel(); return `Cambio cancelado. No se modificó nada.${NEXT}`; }
+      if (!/^(?:1|si|confirmo)$/.test(t)) return 'Responde *1* para confirmar o *2* para cancelar.';
+      cancel();
+      if (!p || p.until <= now) return `La confirmación venció. No se modificó nada.${NEXT}`;
+      try { return `${await executeReplacement(p, who, now)}${NEXT}`; } catch (err) {
+        console.warn('[WhatsApp Vendedor] Cambio no aplicado:', err.code || err.name);
+        return `No pude aplicar el cambio. No se modificó nada; inténtalo de nuevo en un momento.${NEXT}`;
+      }
+    }
+
     try {
-      if (/^(?:fichas )?activas$/.test(t)) return await listActive(now);
+      if (/^(?:1|(?:fichas )?activas)$/.test(t)) return `${await listActive(now)}${NEXT}`;
+      if (PERIODS[t]) return `${await salesSummary(PERIODS[t][0], PERIODS[t][1], now)}${NEXT}`;
+      if (t === '5') { s.step = 'old'; return 'Escribe el código de la *ficha reclamada* (o *0* para cancelar).'; }
       const m = raw.toUpperCase().match(/^CAMBIAR\s+([A-Z0-9-]+)\s+(?:POR\s+)?([A-Z0-9-]+)$/);
       if (m) {
         const result = await prepareReplacement(m[1].replace(/-/g, ''), m[2].replace(/-/g, ''), now);
+        s.step = result.pending ? 'confirm' : null;
         s.pending = result.pending || null;
-        return result.reply;
+        return result.pending ? result.reply : `${result.reply}${NEXT}`;
       }
     } catch (err) {
       console.warn('[WhatsApp Vendedor] Consulta no disponible:', err.code || err.name);
-      return 'No pude consultar la información ahora. Inténtalo de nuevo en un momento.';
+      return `No pude consultar la información ahora. Inténtalo de nuevo en un momento.${NEXT}`;
     }
     return MENU;
   }

@@ -20,15 +20,25 @@ function fakeStore(now) {
     '/vouchers/OTHER4': { _id: 'OTHER4', _updateTime: 'u4', code: 'OTHER4', status: 'available', plan_id: 'p2' },
     '/vouchers/PRNT55': { _id: 'PRNT55', _updateTime: 'u5', code: 'PRNT55', status: 'available', plan_id: 'p1' },
   };
-  const sales = [{ _id: 'saleA', _updateTime: 's1', voucher_code: 'OLD111' }];
-  const state = { commits: [], ops: [], local: [], commitOk: true };
+  const sales = [
+    { _id: 'saleA', _updateTime: 's1', voucher_code: 'OLD111', date: '2026-12-21', amount: 3000, payment_method: 'activacion_portal' },
+    { _id: 'saleB', date: '2026-12-21', amount: 5000, payment_method: 'cash', seller_id: '1' },
+    { _id: 'saleC', created_at: '2026-12-15T20:00:00Z', amount: 10000, payment_method: 'wompi' },
+    { _id: 'saleD', date: '2026-12-02', amount: 2000, payment_method: 'cash' },
+    { _id: 'saleE', date: '2026-11-30', amount: 99999, payment_method: 'cash' },
+  ];
+  const state = { commits: [], ops: [], local: [], commitOk: true, salesQueries: 0 };
   return {
     state,
     deps: {
       getDoc: async (p) => docs[p] || null,
       runQuery: async (q) => {
         const f = q.where.fieldFilter;
-        if (q.from[0].collectionId === 'sales') return sales.filter((s) => s.voucher_code === f.value.stringValue);
+        if (q.from[0].collectionId === 'sales') {
+          state.salesQueries += f ? 0 : 1;
+          if (!f) return sales; // el resumen filtra por día con el mismo criterio del panel
+          return sales.filter((s) => s.voucher_code === f.value.stringValue);
+        }
         return Object.values(docs).filter((d) => d.status === f.value.stringValue);
       },
       isExpired: (v, n) => Boolean(v.expires_at) && Date.parse(v.expires_at) <= n,
@@ -67,10 +77,10 @@ function fakeStore(now) {
   const t = T0 + min(31);
   assert.match(await say('Vendedor', t), /PIN de gestión/);
   assert.match(await say(PIN, t), /PIN correcto/);
-  assert.match(await say('cualquier cosa', t), /Opciones de gestión/, 'en sesión nada va a la IA');
+  assert.match(await say('cualquier cosa', t), /Menú de gestión/, 'en sesión nada va a la IA');
 
   // Fichas activas, con aviso de router sin reportarse.
-  const list = await say('activas', t);
+  const list = await say('1', t);
   assert.match(list, /Fichas activas: \*2\*/);
   assert.match(list, /OLD111/);
   assert.match(list, /El router no se reporta desde/);
@@ -84,11 +94,11 @@ function fakeStore(now) {
   assert.match(await say2('cambiar OLD111 OTHER4'), /mismo plan/);
   assert.match(await say2('cambiar OLD111 OLD111'), /distinta/);
   assert.match(await say2('cambiar OLD111 NOPE99'), /no está disponible/);
-  assert.match(await say2('si'), /No hay un cambio pendiente/);
+  assert.match(await say2('si'), /Menú de gestión/, 'sin cambio pendiente, «si» solo muestra el menú');
 
   // Cambio válido con confirmación.
-  assert.match(await say2('cambiar old111 por new222'), /Responde \*SI\*/);
-  const done = await say2('SI');
+  assert.match(await say2('cambiar old111 por new222'), /1\. Sí, confirmar/);
+  const done = await say2('1');
   assert.match(done, /OLD111\* quedó anulada.*NEW222/s);
   assert.match(done, /La venta se conservó/);
   const w = s2.commits[0];
@@ -101,21 +111,49 @@ function fakeStore(now) {
   assert.equal(w[3].fields.voucher_code, 'NEW222');
   assert.deepEqual(s2.ops.map((o) => o.op_id), ['REMOVE_OLD111']);
   assert.deepEqual(s2.local, ['OLD111']);
-  assert.match(await say2('si'), /No hay un cambio pendiente/, 'una confirmación solo vale una vez');
+  assert.match(await say2('1'), /Fichas activas/, 'una confirmación solo vale una vez: «1» vuelve a ser la opción 1');
+  assert.equal(s2.commits.length, 1);
 
-  // Ficha impresa que nunca activó: se anula sin venta y la nueva queda disponible.
-  assert.match(await say2('cambiar PRNT55 NEW222'), /no tiene venta registrada/);
+  // Ficha impresa que nunca activó, por el menú paso a paso: se anula sin venta y la nueva queda disponible.
+  assert.match(await say2('5'), /ficha reclamada/);
+  assert.match(await say2('prnt-55'), /ficha nueva/);
+  assert.match(await say2('new222'), /no tiene venta registrada/);
+  assert.match(await say2('3'), /Responde \*1\* para confirmar/, 'en la confirmación otro número no ejecuta nada');
   s2.commitOk = false;
-  assert.match(await say2('si'), /No se hizo ningún cambio/);
+  assert.match(await say2('1'), /No se hizo ningún cambio/);
   assert.equal(s2.commits[1].length, 3);
   assert.deepEqual(Object.keys(s2.commits[1][1].fields), ['replaces_code']);
   assert.equal(s2.ops.length, 1, 'sin commit no se encola la anulación');
 
-  // Cancelar, confirmación vencida y sesión vencida.
-  await say2('cambiar PRNT55 NEW222');
-  assert.match(await say2('no'), /cancelado/);
-  await say2('cambiar PRNT55 NEW222');
-  assert.match(await say2('si', t + min(3)), /No hay un cambio pendiente/);
+  // Cancelar en cada paso, confirmación vencida, salir y sesión vencida.
+  await say2('5');
+  assert.match(await say2('0'), /cancelado/);
+  await say2('5'); await say2('PRNT55');
+  assert.match(await say2('0'), /cancelado/);
+  await say2('5'); await say2('PRNT55'); await say2('NEW222');
+  assert.match(await say2('2'), /cancelado/);
+  await say2('5'); await say2('PRNT55'); await say2('NEW222');
+  assert.match(await say2('1', t + min(3)), /venció/);
+  assert.match(await say2('5'), /ficha reclamada/);
+  assert.match(await say2('9'), /Menú de gestión/, '9 abandona el paso y muestra el menú');
+  assert.equal(s2.commits.length, 2);
+
+  // Ventas por periodo (hoy 21/12/2026 lunes en Colombia; t = 15:36 UTC).
+  const hoy = await say2('2');
+  assert.match(hoy, /Ventas de hoy\* \(21\/12\)/);
+  assert.match(hoy, /Total: \*2\* ventas · \*\$\s?8\.000\*/);
+  assert.match(hoy, /Presencial: 1/);
+  const semana = await say2('3');
+  assert.match(semana, /Ventas de la semana\* \(21\/12\)/, 'lunes: la semana es solo hoy');
+  assert.match(semana, /Total: \*2\*/, 'excluye el martes 15 de la semana anterior');
+  const mes = await say2('4');
+  assert.match(mes, /Ventas del mes\* \(01\/12 al 31\/12\)/);
+  assert.match(mes, /Total: \*4\* ventas · \*\$\s?20\.000\*/, 'excluye noviembre');
+  assert.match(mes, /En línea: 1/);
+  assert.equal(s2.salesQueries, 9, 'tres consultas por periodo');
+  assert.match(await say2('0'), /Sesión de gestión cerrada/);
+  assert.equal(await say2('1'), null, 'tras salir, los números vuelven al bot normal');
+  await say2('vendedor'); await say2(PIN);
   assert.equal(await say2('activas', t + min(30)), null, 'sesión vencida vuelve al bot normal');
 
   // Sin PIN configurado el modo vendedor no existe.
