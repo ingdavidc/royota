@@ -82,3 +82,14 @@ BREB_KEY=3174251419
     ├── css/
     └── js/
 ```
+
+## Modo vendedor del bot de WhatsApp
+
+El vendedor de caseta puede consultar las fichas activas y cambiar una ficha reclamada desde WhatsApp.
+
+- Se activa solo si existen `SELLER_WHATSAPP_PHONES` (números autorizados, separados por comas) y `SELLER_PIN_HASH`.
+- Para generar `SELLER_PIN_HASH`: `node scripts/generar-pin-vendedor.cjs`. El PIN no se guarda en ningún sitio.
+- Flujo: el vendedor escribe `vendedor`, luego su PIN. La sesión dura 10 minutos. Tres PIN incorrectos bloquean el acceso 30 minutos.
+- Comandos: `activas`; `cambiar ABC123 XYZ789` y después `SI` para confirmar; `salir`.
+- Reglas del cambio: mismo plan, la ficha nueva debe estar disponible y la reclamada debe tener como máximo 15 minutos desde su activación o venta. Si nunca se activó, se anula sin límite de tiempo. La venta pasa a la ficha nueva, se guarda un registro en `seller_actions` y se envía al router la orden de quitar la ficha anterior, que se aplica en la siguiente sincronización.
+- Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.

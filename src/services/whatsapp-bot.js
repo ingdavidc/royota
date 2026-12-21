@@ -21,6 +21,7 @@ const config = require('../config');
 const { getDb } = require('../database');
 const { firestoreFetch, toFirestoreFields, isFirestoreQuotaBackoffActive } = require('./firestore-client');
 const { getWifiReply, normalize } = require('./whatsapp-support');
+const { handleSellerMessage } = require('./whatsapp-seller');
 const { acceptMessage, isPaused, restoreSupportBlocks, senderKey } = require('./whatsapp-abuse');
 const { getKiosksLive, getPlansLive, getSettingsLive, setDoc } = require('./firestore-store');
 const { isPlanAvailableOnline } = require('./online-payment-plans');
@@ -322,7 +323,9 @@ async function openWhatsAppSocket(forceClean) {
           if (!await acceptMessage(key, id, signature, Date.now())) continue;
           queueWifiReply(key, async () => {
             if (isPaused(key) || _sock !== sock) return;
-            const reply = await getWifiReply({ id, key, jid: remoteJid, phone, text, name: msg.pushName, getFacts: readWifiFacts });
+            // Modo vendedor primero: sus mensajes (incluido el PIN) nunca llegan a la IA.
+            const reply = await handleSellerMessage({ phone, text })
+              ?? await getWifiReply({ id, key, jid: remoteJid, phone, text, name: msg.pushName, getFacts: readWifiFacts });
             if (!isPaused(key) && _sock === sock) await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
           });
         } catch (err) {
