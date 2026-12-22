@@ -23,7 +23,7 @@ const SALES_MENU = '*Ventas* (responde con el número)\n1. Hoy\n2. Esta semana\n
 const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
 const PERIODS = { 1: ['hoy', 'Ventas de hoy'], 2: ['semana', 'Ventas de la semana'], 3: ['mes', 'Ventas del mes'] };
 const SALES_NEXT = '\n\nResponde *1*, *2* o *3* para otro periodo, o *0* para volver al menú.';
-const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
+const money = { format: function (n) { n = Math.round(Number(n) || 0); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-CO'); } };
 
 function normalizePhone(raw) {
   let digits = String(raw || '').replace(/\D/g, '');

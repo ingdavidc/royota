@@ -37,7 +37,7 @@ function describeDuration(duration) {
 }
 
 function money(value) {
-  return `$${Number(value || 0).toLocaleString('es-CO')} COP`;
+  return `$${Math.round(Number(value) || 0).toLocaleString('es-CO')}`;
 }
 
 /** Mensaje de entrega: solo condiciones realmente implementadas. */
@@ -57,7 +57,7 @@ function buildFichaMessage({ code, plan, amount }) {
     '*Condiciones*',
     '• La ficha queda vinculada al primer dispositivo con el que la uses.',
     '• El tiempo corre de forma continua desde la primera activación; si te desconectas, puedes volver a entrar con el mismo dispositivo mientras siga vigente.',
-    '• Vence al terminar el tiempo del plan o a medianoche de Colombia, lo que ocurra primero.',
+    '• Vence al terminar el tiempo del plan o a medianoche, lo que ocurra primero.',
     '• Una ficha que no has usado conserva su validez.',
     '',
     'Si pierdes el código, escribe «recuperar mi ficha» a este mismo WhatsApp.',
@@ -137,7 +137,7 @@ async function recoverFichaReply(senderPhone) {
   const order = orders[0];
   const voucher = await getDoc(`/vouchers/${encodeURIComponent(order.voucher_code)}`).catch(() => null);
   if (voucher?.status === 'expired') {
-    return `Tu ficha *${order.voucher_code}* (${order.plan_name}) ya venció. Las fichas vencen al terminar su tiempo o a medianoche de Colombia. Puedes comprar otra en ${PORTAL} o en las casetas.`;
+    return `Tu ficha *${order.voucher_code}* (${order.plan_name}) ya venció. Las fichas vencen al terminar su tiempo o a medianoche. Puedes comprar otra en ${PORTAL} o en las casetas.`;
   }
   return `Tu ficha *${order.voucher_code}* (${order.plan_name}) sigue disponible. Conéctate al WiFi de Río Royota y escribe el código en ${PORTAL}. Si ya la usaste, entra con el mismo dispositivo.`;
 }

@@ -240,7 +240,7 @@ router.post('/wompi/create-order', async (req, res) => {
     if (!isPlanAvailableOnline(plan) && !controlled) {
       return res.status(422).json({
         reason: 'CASH_ONLY_PLAN',
-        error: 'Este plan se compra en una caseta. Los pagos en línea están disponibles desde $5.000 COP.',
+        error: 'Este plan se compra en una caseta. Los pagos en línea están disponibles desde $5.000.',
       });
     }
 

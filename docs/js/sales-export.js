@@ -63,7 +63,7 @@
       [texto('ROYOTA WiFi — Ventas', 1)],
       [texto(titulo)],
       [],
-      [texto('Fecha', 1), texto('Hora', 1), texto('Ficha', 1), texto('Plan', 1), texto('Valor (COP)', 1), texto('Método de pago', 1), texto('Canal comercial', 1)],
+      [texto('Fecha', 1), texto('Hora', 1), texto('Ficha', 1), texto('Plan', 1), texto('Valor', 1), texto('Método de pago', 1), texto('Canal comercial', 1)],
     ];
     lista.forEach(function (f) {
       rows.push([numero(serial(f.dia), 2), numero(f.hora, 3), texto(f.ficha), texto(f.plan), numero(f.valor, 4), texto(f.metodo), texto(f.canal)]);
@@ -134,7 +134,7 @@
       var sel = history.seleccion();
       if (!sel) return;
       var r = sel.rango;
-      var titulo = 'Período: ' + (!r.desde ? 'todo el historial' : r.desde === r.hasta ? r.desde : r.desde + ' a ' + r.hasta) + ' (hora Colombia)';
+      var titulo = 'Período: ' + (!r.desde ? 'todo el historial' : r.desde === r.hasta ? r.desde : r.desde + ' a ' + r.hasta);
       titulo += ' · Canal: ' + (history.CANALES[sel.canal] || 'Todos');
       var url = URL.createObjectURL(new Blob([xlsx(sel.ventas, titulo)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       var a = document.createElement('a');

@@ -47,7 +47,7 @@
   var panel = document.getElementById('salesHeatMap');
   if (!panel) return;
   var metric = document.getElementById('heatMetric');
-  var money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
+  var money = { format: function (n) { n = Math.round(Number(n) || 0); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-CO'); } };
 
   function render() {
     if (!panel.open) return;
@@ -59,7 +59,7 @@
     body.textContent = '';
     if (!selection) { status.textContent = 'Selecciona un período válido en el historial.'; return; }
     var data = summarize(selection.ventas);
-    status.textContent = data.included + ' ventas con hora en el período y canal seleccionados. Hora de Colombia.' +
+    status.textContent = data.included + ' ventas con hora en el período y canal seleccionados.' +
       (data.missing ? ' Sin hora disponible: ' + data.missing + '.' : '');
     if (!data.included) return;
     var key = metric.value === 'amount' ? 'amount' : 'count';

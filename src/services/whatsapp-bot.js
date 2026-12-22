@@ -88,7 +88,7 @@ async function readWifiFacts() {
   return {
     kiosks: kiosks.slice(0, 20).map(({ name, location, notes }) => ({ name, location, notes })),
     plans: plans.slice(0, 15).map((plan) => ({
-      name: plan.name, duration: plan.duration, priceCOP: plan.price,
+      name: plan.name, duration: plan.duration, price: plan.price,
       availableAtKiosks: true, availableOnline: onlinePaymentEnabled && isPlanAvailableOnline(plan),
     })),
     onlinePaymentAvailable: onlinePaymentEnabled && plans.some(isPlanAvailableOnline),

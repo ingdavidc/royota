@@ -242,7 +242,7 @@ function fmtDate(iso) {
 /** Formatear moneda */
 var CUR_SYM = '$';
 apiFetch('GET', '/api/config').then(function(c) { if (c.currencySymbol) CUR_SYM = c.currencySymbol; }).catch(function(){});
-function fmtMoney(n) { return CUR_SYM + parseFloat(n || 0).toFixed(2); }
+function fmtMoney(n) { n = Math.round(parseFloat(n) || 0); return (n < 0 ? '-' : '') + CUR_SYM + Math.abs(n).toLocaleString('es-CO'); }
 
 function escapeHtml(str) {
   if (!str) return '';

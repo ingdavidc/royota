@@ -615,7 +615,7 @@ html, body {
         tkRow('Plan',      v.plan_name || '—') +
         tkRow('Tiempo',    v.duration  || '—') +
         tkRow('Velocidad', v.speed_limit || '—') +
-        tkRow('Precio',    v.price != null ? '$' + parseFloat(v.price).toFixed(2) : '—') +
+        tkRow('Precio',    v.price != null ? '$' + Math.round(parseFloat(v.price) || 0).toLocaleString('es-CO') : '—') +
       '</div>' +
 
       '<div class="tk-footer">Ingresa el código en la página de inicio del WiFi</div>';

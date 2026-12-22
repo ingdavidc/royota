@@ -44,7 +44,7 @@
   }
 
   function formatCOP(amount) {
-    return amount.toLocaleString('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 2 });
+    return '$' + Math.round(amount).toLocaleString('es-CO');
   }
 
   if (typeof module === 'object' && module.exports) { module.exports = { lookupKey: lookupKey, lookup: lookup }; return; }

@@ -48,7 +48,7 @@
   if (isNode) { module.exports = { monthRange: monthRange, expenseInput: expenseInput, summarize: summarize }; return; }
 
   var $ = function (id) { return document.getElementById(id); };
-  var money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
+  var money = { format: function (n) { n = Math.round(Number(n) || 0); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-CO'); } };
   var expenses = null;
   var sales = null;
   var queryId = 0;

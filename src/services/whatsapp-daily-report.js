@@ -6,7 +6,7 @@ const HALF_HOUR = 30 * 60000;
 const HOUR = 3600000;
 const MESSAGES = { ready: 'encolado', limited: 'volumen fuera del límite diario' };
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Bogota', hour: '2-digit', hourCycle: 'h23' });
-const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 2 });
+const money = { format: function (n) { n = Math.round(Number(n) || 0); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-CO'); } };
 
 function reportDay(now) {
   const today = history.diaBogota(now);

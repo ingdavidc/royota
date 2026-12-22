@@ -318,7 +318,7 @@
             Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará cuando se confirme el pago.
           </p>
           <p style="font-size:12px; color:#d7f7f4; margin:0 0 12px 0; line-height:1.45;">
-            Paga en línea planes desde <strong>$5.000 COP</strong>. En las casetas encuentras todos los planes.
+            Paga en línea planes desde <strong>$5.000</strong>. En las casetas encuentras todos los planes.
           </p>
           <p style="font-size:12px; color:#b9f6ca; margin:0 0 12px 0; line-height:1.45;">
             Tienes <strong>hasta dos intentos de pago en línea al día</strong> en este dispositivo. Si no lo completas, compra tu ficha en una caseta.
@@ -350,7 +350,7 @@
           Consultar mi pago
         </button>
         <p style="font-size:12.5px; color:#80cbc4; margin-bottom:12px;">
-          En nuestras casetas puedes comprar en efectivo cualquier plan, incluidos los de menos de $5.000 COP.
+          En nuestras casetas puedes comprar en efectivo cualquier plan, incluidos los de menos de $5.000.
         </p>
         <div id="portalKiosksList" style="display:flex; flex-direction:column; gap:10px;">
           <div style="font-size:13px; color:#80cbc4; text-align:center;">Cargando casetas autorizadas...</div>
@@ -366,7 +366,7 @@
         </div>
       </summary>
       <div style="margin-top:12px; font-size:13px; line-height:1.45;">
-        <p>Tu ficha vence al terminar el plan o a medianoche (hora de Colombia), lo que ocurra primero.</p>
+        <p>Tu ficha vence al terminar el plan o a medianoche, lo que ocurra primero.</p>
         <p id="wifiHelpOffline">Para contactar por WhatsApp si aún no estás conectado, usa tus datos móviles. También puedes pedir ayuda en una caseta.</p>
         <ul style="list-style:none; padding:0; display:grid; gap:7px;">
           <li><a class="wompi-change-plan-btn" id="wifiSupportLink" hidden>Consultar o reportar un problema por WhatsApp</a></li>
@@ -888,7 +888,7 @@
         return;
       }
       if (!isPlanAvailableOnline(plan)) {
-        showKiosksForPlan('Este plan se compra en una caseta. Los pagos en línea están disponibles desde $5.000 COP.');
+        showKiosksForPlan('Este plan se compra en una caseta. Los pagos en línea están disponibles desde $5.000.');
         return;
       }
 

@@ -50,7 +50,7 @@
       var status = await Promise.race([root.httpApiFetch('GET', '/api/technical-status'), timeout]);
       if (!status || !Number.isFinite(Date.parse(status.checkedAt))) throw new Error('Invalid reading');
       draw(status);
-      notice.textContent = 'Consulta: ' + format.format(new Date(status.checkedAt)) + ' (hora Colombia).';
+      notice.textContent = 'Consulta: ' + format.format(new Date(status.checkedAt)) + '.';
     } catch (error) {
       draw(null);
       notice.textContent = error && error.status === 403 ? 'Consulta reservada para superadministración.' : 'No se pudo confirmar el estado.';

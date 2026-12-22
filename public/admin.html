@@ -169,7 +169,7 @@
           <form id="finForm" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end">
             <label>Fecha <input id="finDay" type="date" class="finput-sm" required></label>
             <label>Concepto <input id="finConcept" class="finput-sm" maxlength="120" required></label>
-            <label>Valor en COP <input id="finAmount" type="number" class="finput-sm" min="1" max="999999999" step="1" required></label>
+            <label>Valor <input id="finAmount" type="number" class="finput-sm" min="1" max="999999999" step="1" required></label>
             <button id="finSave" type="submit" class="btn btn-sm btn-success">Registrar gasto</button>
           </form>
           <p id="finAction" role="status" style="margin:10px 0;color:var(--muted)"></p>
@@ -188,7 +188,7 @@
           </select></label>
           <p id="heatStatus" role="status" style="margin:10px 0;color:var(--muted)"></p>
           <div class="tbl-wrap" id="heatTable" hidden>
-            <table class="tbl" aria-label="Actividad comercial por día y hora en Colombia">
+            <table class="tbl" aria-label="Actividad comercial por día y hora">
               <thead><tr><th scope="col">Hora</th><th scope="col">Lun</th><th scope="col">Mar</th><th scope="col">Mié</th><th scope="col">Jue</th><th scope="col">Vie</th><th scope="col">Sáb</th><th scope="col">Dom</th></tr></thead>
               <tbody id="heatBody"></tbody>
             </table>
