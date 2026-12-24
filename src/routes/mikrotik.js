@@ -50,6 +50,7 @@ const {
   isVoucherExpiredSSOT,
 } = require('../services/firestore-store');
 const { createRebootResync } = require('../services/mikrotik-reboot-resync');
+const { createDiskRecovery } = require('../services/mikrotik-disk-recovery');
 
 const router = Router();
 
@@ -67,6 +68,9 @@ const rebootResync = createRebootResync({
   },
   log: (m) => console.log(m),
 });
+
+// Disco lleno del router: libera espacio y quita las reglas repetidas que vuelven con la configuración vieja.
+const diskRecovery = createDiskRecovery({ log: (m) => console.log(m) });
 
 let _profilesNeedSync = false;
 let _hardeningAction = null; // 'apply' | 'confirm' | null
@@ -1073,7 +1077,8 @@ router.get('/sync/storage', async (req, res) => {
   const now = Date.now();
   if (now - _lastStorageReportAt < 60_000) return res.send('# ok\n');
   _lastStorageReportAt = now;
-  const doc = { ...report, reported_at: new Date(now).toISOString() };
+  diskRecovery.observe(report, now);
+  const doc = { ...report, ...diskRecovery.summary(), reported_at: new Date(now).toISOString() };
   console.log('[RouterHealth] memoria:', JSON.stringify(doc));
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     try { await setDoc('/telemetry/mikrotik_storage', doc, { merge: true }); } catch (e) { console.warn('[RouterHealth] Firestore:', e.message); }
@@ -1166,12 +1171,16 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   let rscCommands = '';
   const activeSyncToken = req._matchedSyncToken || config.mikrotik.syncToken;
   let resyncRsc = '';
+  let rebooted = false;
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     try {
-      await rebootResync.observe(uptime);
-      resyncRsc = await rebootResync.nextChunk();
+      rebooted = await rebootResync.observe(uptime);
+      if (rebooted) routerHealth.forceStorageReport();
+      // En el primer SYNC tras un reinicio va antes la revisión del disco; la recarga empieza en el siguiente (5 s).
+      if (!(rebooted && diskRecovery.onReboot())) resyncRsc = await rebootResync.nextChunk();
     } catch (eR) { console.error('[Recarga] error:', eR.message); }
   }
+  const diskRsc = diskRecovery.nextRsc();
   let migProbeRsc = '';
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();
@@ -1559,12 +1568,13 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);
     if (routerHealth.diskReportDue()) healthRsc += '\n' + routerHealth.buildDiskReport(healthBase, activeSyncToken);
     // La lista de dispositivos autorizados va con el reporte y justo después de entregar bindings (el panel la ve enseguida).
-    if (routerHealth.bindingsReportDue(touchedBindings, storageDue)) {
+    // Recién reiniciado, el router tiene la lista vieja: no se pide hasta recargar la buena.
+    if (routerHealth.bindingsReportDue(touchedBindings, storageDue && !rebooted)) {
       healthRsc += '\n' + routerHealth.buildBindingsReport(healthBase, activeSyncToken);
       healthRsc += '\n' + routerHealth.buildDevicesReport(healthBase, activeSyncToken);
     }
   } catch (eH) { console.error('[RouterHealth] no se pudo preparar:', eH.message); }
-  const fullRsc = (rscCommands + (resyncRsc ? '\n' + resyncRsc : '') + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
+  const fullRsc = ((diskRsc ? diskRsc + '\n' : '') + rscCommands + (resyncRsc ? '\n' + resyncRsc : '') + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {
     return res.send('# Royota Cloud: No pending vouchers\n');
   }

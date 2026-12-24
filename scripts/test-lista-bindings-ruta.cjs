@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path');
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'FIRESTORE_EMULATOR_HOST requerido');
 for (const k of ['FIREBASE_SERVICE_ACCOUNT', 'GEMINI_API_KEY', 'WHATSAPP_TOKEN', 'MIKROTIK_PASS']) process.env[k] = ' ';
-const TOK = 'token-router-sync-32-chars-minimum!!', NEXT = 'token-reserva-sync-32-chars-minimum!';
+const TOK = 'token-router-sync-32-chars-minimum-A', NEXT = 'token-reserva-sync-32-chars-minimum-B';
 Object.assign(process.env, {
   NODE_ENV: 'production', FIREBASE_PROJECT_ID: 'demo-royota-lab', DB_PATH: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'royota-lb-')), 'f.db'),
   ADMIN_PASS: 'LabAdminPass!2026', JWT_SECRET: 'lb-jwt-secret-min-32-characters-long!!', MIKROTIK_SYNC_TOKEN: TOK, MIKROTIK_SYNC_TOKEN_NEXT: NEXT, MIKROTIK_CLOUD_SYNC_ONLY: 'true',
@@ -74,6 +74,29 @@ const ok = (m) => console.log('OK', m);
     assert.equal(JSON.parse(dk.packages_json)[0].name, 'routeros');
     assert.equal(JSON.parse(dk.info_json).certificados, '2');
     ok('6. El uso del disco solo se acepta con el token del router y se guarda validado');
+
+    // Reinicio del router: primero la revisión del disco y el reporte; la recarga empieza en el SYNC siguiente.
+    const base = url.replace('/bindings-report', '');
+    const sync = async (u) => (await fetch(`${base}/vouchers.rsc?u=${u}`, { headers: { 'X-Sync-Token': TOK } })).text();
+    await sync('05:00:00');
+    const normal = await sync('05:00:05');
+    assert.doesNotMatch(normal, /clear-history|recarga tras reinicio/, 'sin reinicio no revisa el disco');
+    const r1 = await sync('00:00:40');
+    assert.match(r1, /^# ROYOTA-RSC-V1\n# ROYOTA disco: con poco espacio/, 'va de primero');
+    assert.match(r1, /sync\/storage\?f=/, 'pide el reporte de memoria enseguida');
+    assert.doesNotMatch(r1, /recarga tras reinicio/);
+    assert.doesNotMatch(r1, /sync\/bindings-report/, 'no guarda la lista vieja de dispositivos');
+    const r2 = await sync('00:00:45');
+    assert.match(r2, /# ROYOTA recarga tras reinicio\n[^\n]*70:85:6C:EF:7B:32/, 'la recarga empieza con los dispositivos autorizados');
+    assert.doesNotMatch(r2, /clear-history/);
+    const rs = await fetch(`${base}/storage?f=0&t=16777216&fr=20600&v1=20565&hu=372`, { headers: { 'X-Sync-Token': TOK } });
+    assert.equal(rs.status, 200);
+    const dm = await getDoc('/telemetry/mikrotik_storage');
+    assert.equal(dm.v1_rules, 20565);
+    assert.match(dm.disk_cleanup, /pasada 1, regla 1\/78/);
+    assert.ok(Date.parse(dm.disk_relief_at) > Date.now() - 60_000);
+    assert.doesNotMatch(await sync('00:00:50'), /reglas repetidas/, 'espera a que el router recupere el espacio');
+    ok('7. Tras un reinicio revisa el disco antes de recargar y programa la limpieza de las reglas repetidas');
   } finally { srv.close(); }
   setTimeout(() => process.exit(process.exitCode || 0), 200);
 })().catch((e) => { console.error('FALLO', e && e.stack || e); process.exit(1); });
