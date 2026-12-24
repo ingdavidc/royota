@@ -1073,6 +1073,24 @@ router.get('/sync/storage', async (req, res) => {
   return res.send('# ok\n');
 });
 
+// POST /api/mikrotik/sync/bindings-report — Lista real de ip-binding del router (para el panel; 1 cada 10 s como máximo)
+let _lastBindingsReportAt = 0;
+router.post('/sync/bindings-report', async (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let items;
+  try { items = routerHealth.parseBindingsReport(typeof req.body === 'string' ? req.body : ''); } catch (_) { return res.status(400).send('# invalid\n'); }
+  const now = Date.now();
+  if (now - _lastBindingsReportAt < 10_000) return res.send('# ok\n');
+  _lastBindingsReportAt = now;
+  if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    // Sin merge: la lista reemplaza a la anterior (un binding borrado en el router desaparece del panel).
+    // setDoc guarda listas como texto JSON: el panel lee items_json.
+    try { await setDoc('/telemetry/mikrotik_bindings', { items_json: JSON.stringify(items), count: items.length, reported_at: new Date(now).toISOString() }); } catch (e) { console.warn('[RouterHealth] Firestore bindings:', e.message); }
+  }
+  return res.send('# ok\n');
+});
+
 // GET /api/mikrotik/sync/vouchers.rsc — Descargado autónomamente por el MikroTik (Token requerido)
 router.get('/sync/vouchers.rsc', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -1485,10 +1503,13 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   let healthRsc = '';
   try {
     // Tras entregar bindings, asegurar enseguida su salida a internet; si no, cada 10 min (se recupera tras un apagón).
-    if (routerHealth.exemptDue(rscCommands.includes('\n/ip hotspot ip-binding\n'))) healthRsc += '\n' + routerHealth.buildExemptRules();
-    if (routerHealth.storageReportDue()) {
-      healthRsc += '\n' + routerHealth.buildStorageReport(process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com', activeSyncToken);
-    }
+    const touchedBindings = rscCommands.includes('\n/ip hotspot ip-binding\n');
+    if (routerHealth.exemptDue(touchedBindings)) healthRsc += '\n' + routerHealth.buildExemptRules();
+    const healthBase = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
+    const storageDue = routerHealth.storageReportDue();
+    if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);
+    // La lista de dispositivos autorizados va con el reporte y justo después de entregar bindings (el panel la ve enseguida).
+    if (storageDue || touchedBindings) healthRsc += '\n' + routerHealth.buildBindingsReport(healthBase, activeSyncToken);
   } catch (eH) { console.error('[RouterHealth] no se pudo preparar:', eH.message); }
   const fullRsc = (rscCommands + (resyncRsc ? '\n' + resyncRsc : '') + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {

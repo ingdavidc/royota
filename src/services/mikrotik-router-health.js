@@ -89,6 +89,51 @@ function parseStorageReport(q = {}) {
   };
 }
 
+/** RSC de solo lectura que envía la lista de ip-binding del router (una línea por binding: mac|ip|tipo|deshab.|nombre). */
+function buildBindingsReport(apiBase, token) {
+  assertSafe(apiBase, token);
+  return [
+    '# ROYOTA lista de dispositivos autorizados (solo lectura)',
+    ':do {',
+    '  :local d "v1\\n"',
+    '  :foreach b in=[/ip hotspot ip-binding find] do={',
+    '    :if ([:len $d] < 12000) do={',
+    '      :local m ""; :do { :set m [/ip hotspot ip-binding get $b mac-address] } on-error={}',
+    '      :local a ""; :do { :set a [/ip hotspot ip-binding get $b address] } on-error={}',
+    '      :local t ""; :do { :set t [/ip hotspot ip-binding get $b type] } on-error={}',
+    '      :local x ""; :do { :set x [/ip hotspot ip-binding get $b disabled] } on-error={}',
+    '      :local c ""; :do { :set c [/ip hotspot ip-binding get $b comment] } on-error={}',
+    '      :set d ($d . $m . "|" . $a . "|" . $t . "|" . $x . "|" . $c . "\\n")',
+    '    }',
+    '  }',
+    `  /tool fetch url="${apiBase}/api/mikrotik/sync/bindings-report" http-method=post http-header-field="Content-Type:text/plain,X-Sync-Token:${token}" http-data=$d check-certificate=yes output=none`,
+    '} on-error={}',
+  ].join('\n') + '\n';
+}
+
+/** Valida la lista recibida; descarta líneas inválidas. Máximo 200. */
+function parseBindingsReport(body) {
+  const lines = String(body || '').split(/\r?\n/);
+  if (lines[0].trim() !== 'v1') throw new Error('formato desconocido');
+  const items = [];
+  for (const raw of lines.slice(1)) {
+    if (!raw.trim() || items.length >= 200) continue;
+    const parts = raw.split('|');
+    if (parts.length < 5) continue;
+    const mac = parts[0].trim().toUpperCase();
+    const address = parts[1].trim();
+    const type = parts[2].trim().toLowerCase() || 'regular';
+    const disabled = ['true', 'yes'].includes(parts[3].trim().toLowerCase());
+    const comment = parts.slice(4).join('|').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 64);
+    if (mac && !/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) continue;
+    if (address && !/^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/.test(address)) continue;
+    if (!mac && !address) continue;
+    if (!['regular', 'bypassed', 'blocked'].includes(type)) continue;
+    items.push({ mac, address, type, disabled, comment });
+  }
+  return items;
+}
+
 /** RSC que asegura (o retira, si está deshabilitado) las reglas de navegación de los dispositivos autorizados. */
 function buildExemptRules(enabled = exemptEnabled()) {
   if (!enabled) {
@@ -124,6 +169,7 @@ function buildExemptRules(enabled = exemptEnabled()) {
 
 module.exports = {
   storageReportDue, exemptDue, exemptEnabled, buildStorageReport, parseStorageReport, buildExemptRules,
+  buildBindingsReport, parseBindingsReport,
   EXEMPT_PREFIX, MAX_EXEMPT,
   _reset: () => { lastStorageAt = 0; lastExemptAt = 0; },
 };

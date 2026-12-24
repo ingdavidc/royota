@@ -397,6 +397,21 @@
       return db.collection('ip_bindings').doc(String(bindingId)).delete();
     },
 
+    // Lista real que el router reporta por Cloud SYNC (solo lectura; null si aún no hay reporte)
+    getRouterBindings: function() {
+      if (!db) return Promise.resolve(null);
+      return db.collection('telemetry').doc('mikrotik_bindings').get().then(function(d) {
+        if (!d.exists) return null;
+        var data = d.data() || {};
+        var items = [];
+        try { items = JSON.parse(data.items_json || '[]'); } catch (_) { items = []; }
+        return { items: Array.isArray(items) ? items : [], reported_at: data.reported_at || null };
+      }).catch(function(err) {
+        console.warn('[FirebaseDb] Error getRouterBindings:', err);
+        return null;
+      });
+    },
+
     onIpBindingsChange: function(cb) {
       if (!db) return function(){};
       return db.collection('ip_bindings').onSnapshot(function(snap) {

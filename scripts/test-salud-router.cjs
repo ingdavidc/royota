@@ -73,4 +73,38 @@ assert.equal(h.exemptDue(true, t0 + 61_000), true, 'tras entregar bindings se fu
 assert.equal(h.exemptDue(false, t0 + 10 * 60_000 + 61_000), true);
 ok('reporte cada 15 min (el primero al arrancar) y exentos cada 10 min o tras entregar bindings');
 
+// 5. Lista de dispositivos autorizados: solo lectura y validada al recibirla.
+const br = h.buildBindingsReport(API, TOKEN);
+const brCode = br.split('\n').filter((l) => !l.startsWith('#')).join('\n');
+for (const prohibido of [/\badd\b/, /\bremove\b/, /\/system (reboot|reset|script|scheduler)/, /\/import/, /\bdisable\b/, /\benable\b/, /\bmove\b/]) {
+  assert.doesNotMatch(brCode, prohibido, `la lista no debe contener ${prohibido}`);
+}
+assert.doesNotMatch(brCode.replace(/:set /g, ''), /\bset\b/, 'solo :set de variables locales');
+assert.match(br, /\/tool fetch url="https:\/\/royota-bot\.onrender\.com\/api\/mikrotik\/sync\/bindings-report" http-method=post/);
+assert.match(br, /check-certificate=yes output=none/);
+assert.match(br, /\[:len \$d\] < 12000/, 'tope de tamaño');
+assert.throws(() => h.buildBindingsReport('http://x.com', TOKEN));
+assert.throws(() => h.buildBindingsReport(API, 'tok"en; /system reboot'));
+const items = h.parseBindingsReport([
+  'v1',
+  '70:85:6c:ef:7b:32||bypassed|false|AP Ruijie nuevo',
+  'AA:BB:CC:DD:EE:01|192.168.20.248|bypassed|true|TV <b>Restaurante</b>|x',
+  '|192.168.20.9|regular|false|solo IP',
+  'malo|1.2.3.4|bypassed|false|x',
+  'AA:BB:CC:DD:EE:02|999.1|bypassed|false|x',
+  'AA:BB:CC:DD:EE:03||raro|false|x',
+  '||bypassed|false|vacio',
+  'AA:BB:CC:DD:EE:04||bypassed',
+].join('\n'));
+assert.equal(items.length, 3);
+assert.deepEqual(items[0], { mac: '70:85:6C:EF:7B:32', address: '', type: 'bypassed', disabled: false, comment: 'AP Ruijie nuevo' });
+assert.equal(items[1].disabled, true);
+assert.equal(items[1].comment, 'TV bRestaurante/b|x', 'sin < > y conserva el resto');
+assert.equal(items[2].mac, '');
+assert.throws(() => h.parseBindingsReport('hola\nAA:BB:CC:DD:EE:01||bypassed|false|x'));
+const muchos = ['v1'];
+for (let i = 0; i < 250; i++) muchos.push(`AA:BB:CC:DD:${String((i >> 8) & 255).padStart(2, '0')}:${(i & 255).toString(16).padStart(2, '0').toUpperCase()}||bypassed|false|d${i}`);
+assert.equal(h.parseBindingsReport(muchos.join('\n')).length, 200, 'máximo 200');
+ok('la lista de dispositivos es solo lectura, usa TLS verificado y se valida al recibirla');
+
 console.log(`\n${n} grupos de pruebas OK`);

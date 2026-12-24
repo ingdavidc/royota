@@ -2299,13 +2299,63 @@ function handleSaveIpBinding(e) {
   });
 }
 
+// Estado de cada dispositivo según la lista real del router (null = el router aún no ha reportado)
+function routerStatusFor(item) {
+  if (item._routerOnly) return { text: '📡 Solo en el router (no está en este panel)', color: '#ffb84d' };
+  if (item._router === null || item._router === undefined) return null;
+  if (item._router === false) return { text: '⏳ Aún no está en el router', color: '#ffb84d' };
+  if (item._router.disabled) return { text: '⚠️ Desactivado en el router', color: '#ff6b6b' };
+  return { text: '✅ Activo en el router', color: '#3ddc84' };
+}
+
+function appendRouterReportNote(tbody, rep) {
+  var txt;
+  if (!rep || !rep.reported_at) {
+    txt = 'El router aún no ha enviado su lista de dispositivos. Llega sola en unos minutos.';
+  } else {
+    var mins = Math.max(0, Math.round((Date.now() - new Date(rep.reported_at).getTime()) / 60000));
+    txt = 'Lista del router actualizada ' + (mins < 1 ? 'hace menos de 1 minuto' : 'hace ' + mins + (mins === 1 ? ' minuto' : ' minutos')) + '.';
+  }
+  var tr = tbody.insertRow();
+  var c = tr.insertCell();
+  c.colSpan = 6;
+  c.style.cssText = 'text-align:center; padding:10px; font-size:12px; color:#8ba3b8;';
+  c.textContent = txt;
+}
+
 function loadIpBindings() {
   var tbody = document.getElementById('ipBindingsTableBody');
   var badge = document.getElementById('badgeIpBindingCount');
   if (!tbody) return;
 
-  apiFetch('GET', '/api/ip-bindings').then(function(list) {
-    _cachedIpBindings = list || [];
+  // Lista real del router (reportada por Cloud SYNC); si falla, la tabla sigue mostrando la del panel.
+  var routerP = (window.firebaseDb && window.firebaseDb.getRouterBindings)
+    ? window.firebaseDb.getRouterBindings().catch(function() { return null; })
+    : Promise.resolve(null);
+  Promise.all([apiFetch('GET', '/api/ip-bindings'), routerP]).then(function(res) {
+    var list = res[0] || [];
+    var rep = res[1];
+    var routerByMac = {};
+    if (rep && rep.items) {
+      rep.items.forEach(function(r) { if (r && r.mac) routerByMac[String(r.mac).toUpperCase()] = r; });
+    }
+    var panelMacs = {};
+    list.forEach(function(it) {
+      var m = String(it.mac_address || '').toUpperCase();
+      panelMacs[m] = true;
+      it._router = rep ? (routerByMac[m] || false) : null;
+    });
+    var routerOnly = [];
+    if (rep && rep.items) {
+      rep.items.forEach(function(r) {
+        var m = String((r && r.mac) || '').toUpperCase();
+        var key = m || ('IP ' + String((r && r.address) || ''));
+        if (key === 'IP ' || panelMacs[key]) return;
+        panelMacs[key] = true;
+        routerOnly.push({ id: m, mac_address: m, address: r.address || '', type: r.type || 'regular', comment: r.comment || '', _router: r, _routerOnly: true });
+      });
+    }
+    _cachedIpBindings = list.concat(routerOnly);
     if (badge) {
       badge.textContent = _cachedIpBindings.length + (_cachedIpBindings.length === 1 ? ' Dispositivo' : ' Dispositivos');
     }
@@ -2314,6 +2364,7 @@ function loadIpBindings() {
       tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:24px; color:#8ba3b8;">' +
         '📺 No hay dispositivos registrados aún. Ingresa la MAC de un Smart TV o cámara arriba para permitirle navegar libremente sin ficha.' +
         '</td></tr>';
+      appendRouterReportNote(tbody, rep);
       return;
     }
 
@@ -2333,7 +2384,16 @@ function loadIpBindings() {
       var iconSpan = el('span', null, icon);
       iconSpan.style.fontSize = '16px';
       nameTd.appendChild(iconSpan);
-      nameTd.appendChild(el('span', null, item.comment || 'Sin nombre'));
+      var nameBox = document.createElement('span');
+      nameBox.style.cssText = 'display:flex; flex-direction:column; gap:2px;';
+      nameBox.appendChild(el('span', null, item.comment || 'Sin nombre'));
+      var st = routerStatusFor(item);
+      if (st) {
+        var stSpan = el('span', null, st.text);
+        stSpan.style.cssText = 'font-size:11px; font-weight:500; color:' + st.color + ';';
+        nameBox.appendChild(stSpan);
+      }
+      nameTd.appendChild(nameBox);
 
       var macTd = tr.insertCell();
       var macCode = el('code', null, item.mac_address || '');
@@ -2383,11 +2443,14 @@ function loadIpBindings() {
         deleteIpBindingItem(item.id || item.mac_address, item.mac_address, item.comment || '');
       });
 
-      wrap.appendChild(bCopy);
-      wrap.appendChild(bDel);
+      if (item.mac_address) {
+        wrap.appendChild(bCopy);
+        wrap.appendChild(bDel);
+      }
       actTd.appendChild(wrap);
       tbody.appendChild(tr);
     });
+    appendRouterReportNote(tbody, rep);
   }).catch(function(err) {
     console.warn('Error loadIpBindings:', err);
     tbody.textContent = '';
@@ -2421,6 +2484,11 @@ if (window.firebaseDb && window.firebaseDb.onIpBindingsChange) {
     var p = document.getElementById('panelIpBinding');
     if (p && !p.closest('.sec').hidden) {
       loadIpBindings();
+      // El router confirma su lista unos segundos después de recibir el cambio.
+      setTimeout(function() {
+        var p2 = document.getElementById('panelIpBinding');
+        if (p2 && !p2.closest('.sec').hidden) loadIpBindings();
+      }, 20000);
     }
   });
 }
