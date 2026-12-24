@@ -142,4 +142,36 @@ for (const malo of [
 ]) assert.throws(() => buildBindingUpsert({ mac: '70:85:6C:EF:7B:32', type: 'bypassed', address: '', comment: 'ok', ackVar: 'royAckQ', ackId: 'A1', ...malo }));
 ok('la línea de binding apunta a la entrada exacta y rechaza datos sin validar');
 
+// 8. Estado de conexión: solo lectura, TLS verificado y validado al recibirlo.
+const dr = h.buildDevicesReport(API, TOKEN);
+const drCode = dr.split('\n').filter((l) => !l.startsWith('#')).join('\n');
+for (const prohibido of [/\badd\b/, /\bremove\b/, /\/system (reboot|reset|script|scheduler)/, /\/import/, /\bdisable\b/, /\benable\b/, /\bmove\b/]) {
+  assert.doesNotMatch(drCode, prohibido, `el estado no debe contener ${prohibido}`);
+}
+assert.doesNotMatch(drCode.replace(/:set /g, ''), /\bset\b/, 'solo :set de variables locales');
+assert.match(dr, /\/tool fetch url="https:\/\/royota-bot\.onrender\.com\/api\/mikrotik\/sync\/devices-report" http-method=post/);
+assert.match(dr, /check-certificate=yes output=none/);
+assert.match(dr, /\[:len \$d\] < 9000/, 'tope de tamaño');
+assert.match(dr, /:if \(\$n < 20\)/, 'máximo 20 equipos parecidos');
+assert.match(dr, /host-name\] re="\[A-Za-z0-9\._-\]"\]/, 'el nombre que pone el equipo se sanea en el router');
+assert.throws(() => h.buildDevicesReport('http://x.com', TOKEN));
+const dv = h.parseDevicesReport([
+  'v1',
+  'B|70:85:6c:ef:7b:32|192.168.20.57|bridge-hotspot|192.168.20.57|bound|Ruijie-AP|192.168.20.57|false|false',
+  'B|70:85:6C:EF:7B:32|1.1.1.1|x|||||true|true',
+  'B|66:6F:87:FF:D1:94||||waiting||192.168.20.248|true|false',
+  'B|AA:BB:CC:DD:EE:01|999.1.1.1|br<script>|10.0.0.1|BOUND!|a b|x|true|false',
+  'B|malo|1.1.1.1|x|||||true|true',
+  'B|AA:BB:CC:DD:EE:02|1.1.1.1',
+  'N|70:85:6C:EF:7B:33|192.168.20.58|bridge-hotspot|RAP2266',
+  'X|AA:BB:CC:DD:EE:03|1.1.1.1|x|y',
+].join('\n'));
+assert.equal(dv.items.length, 3, 'una fila por MAC y sin líneas inválidas');
+assert.deepEqual(dv.items[0], { mac: '70:85:6C:EF:7B:32', arp_ip: '192.168.20.57', arp_iface: 'bridge-hotspot', lease_ip: '192.168.20.57', lease_status: 'bound', host_name: 'Ruijie-AP', host_ip: '192.168.20.57', bypassed: false, authorized: false });
+assert.equal(dv.items[1].bypassed, true);
+assert.deepEqual([dv.items[2].arp_ip, dv.items[2].arp_iface, dv.items[2].lease_status, dv.items[2].host_name, dv.items[2].host_ip], ['', '', '', '', ''], 'campos inválidos quedan vacíos');
+assert.deepEqual(dv.near, [{ mac: '70:85:6C:EF:7B:33', arp_ip: '192.168.20.58', arp_iface: 'bridge-hotspot', host_name: 'RAP2266' }]);
+assert.throws(() => h.parseDevicesReport('hola'));
+ok('el estado de conexión es solo lectura, usa TLS verificado y se valida al recibirlo');
+
 console.log(`\n${n} grupos de pruebas OK`);

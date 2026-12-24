@@ -153,6 +153,77 @@ function parseBindingsReport(body) {
   return items;
 }
 
+/**
+ * RSC de solo lectura: estado de conexión de cada MAC autorizada (ARP, préstamo DHCP y host del hotspot)
+ * y, para encontrar una MAC mal escrita, hasta 20 equipos conectados del mismo fabricante (OUI) que no están autorizados.
+ */
+function buildDevicesReport(apiBase, token) {
+  assertSafe(apiBase, token);
+  const keepIf = '[A-Za-z0-9._-]';
+  return [
+    '# ROYOTA estado de conexion de los dispositivos autorizados (solo lectura)',
+    ':do {',
+    '  ' + KEEP_FN,
+    '  :local d "v1\\n"; :local macs ","; :local ouis ","',
+    '  :foreach b in=[/ip hotspot ip-binding find] do={',
+    '    :local m ""; :do { :set m [/ip hotspot ip-binding get $b mac-address] } on-error={}',
+    '    :if (([:len $m] = 17) && ([:typeof [:find $macs ("," . $m . ",")]] = "nil") && ([:len $d] < 9000)) do={',
+    '      :set macs ($macs . $m . ",")',
+    '      :local o [:pick $m 0 8]; :if ([:typeof [:find $ouis ("," . $o . ",")]] = "nil") do={ :set ouis ($ouis . $o . ",") }',
+    '      :local ai ""; :local af ""; :local li ""; :local ls ""; :local ln ""; :local hi ""; :local hb ""; :local ha ""',
+    '      :do { :local x [/ip arp find where mac-address=$m]; :if ([:len $x] > 0) do={ :set ai [/ip arp get [:pick $x 0] address]; :set af [$royKeep s=[/ip arp get [:pick $x 0] interface] re="' + keepIf + '"] } } on-error={}',
+    '      :do { :local x [/ip dhcp-server lease find where mac-address=$m]; :if ([:len $x] > 0) do={ :set li [/ip dhcp-server lease get [:pick $x 0] address]; :set ls [$royKeep s=[/ip dhcp-server lease get [:pick $x 0] status] re="[a-z-]"]; :set ln [$royKeep s=[/ip dhcp-server lease get [:pick $x 0] host-name] re="' + keepIf + '"] } } on-error={}',
+    '      :do { :local x [/ip hotspot host find where mac-address=$m]; :if ([:len $x] > 0) do={ :set hi [/ip hotspot host get [:pick $x 0] address]; :set hb [/ip hotspot host get [:pick $x 0] bypassed]; :set ha [/ip hotspot host get [:pick $x 0] authorized] } } on-error={}',
+    '      :set d ($d . "B|" . $m . "|" . $ai . "|" . $af . "|" . $li . "|" . $ls . "|" . $ln . "|" . $hi . "|" . $hb . "|" . $ha . "\\n")',
+    '    }',
+    '  }',
+    '  :local n 0',
+    '  :foreach x in=[/ip arp find] do={',
+    '    :if ($n < 20) do={',
+    '      :local m ""; :do { :set m [/ip arp get $x mac-address] } on-error={}',
+    '      :if (([:len $m] = 17) && ([:typeof [:find $ouis ("," . [:pick $m 0 8] . ",")]] != "nil") && ([:typeof [:find $macs ("," . $m . ",")]] = "nil")) do={',
+    '        :set n ($n + 1)',
+    '        :local ai ""; :local af ""; :local ln ""',
+    '        :do { :set ai [/ip arp get $x address]; :set af [$royKeep s=[/ip arp get $x interface] re="' + keepIf + '"] } on-error={}',
+    '        :do { :local l [/ip dhcp-server lease find where mac-address=$m]; :if ([:len $l] > 0) do={ :set ln [$royKeep s=[/ip dhcp-server lease get [:pick $l 0] host-name] re="' + keepIf + '"] } } on-error={}',
+    '        :set d ($d . "N|" . $m . "|" . $ai . "|" . $af . "|" . $ln . "\\n")',
+    '      }',
+    '    }',
+    '  }',
+    '  /tool fetch url="' + apiBase + '/api/mikrotik/sync/devices-report" http-method=post http-header-field="Content-Type:text/plain,X-Sync-Token:' + token + '" http-data=$d check-certificate=yes output=none',
+    '} on-error={}',
+  ].join('\n') + '\n';
+}
+
+/** Valida el estado de conexión recibido; descarta campos y líneas inválidas. */
+function parseDevicesReport(body) {
+  const lines = String(body || '').split(/\r?\n/);
+  if (lines[0].trim() !== 'v1') throw new Error('formato desconocido');
+  const ip = (v) => { const t = String(v || '').trim(); return /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(t) ? t : ''; };
+  const word = (v, re, max) => { const t = String(v || '').trim(); return re.test(t) ? t.slice(0, max) : ''; };
+  const iface = (v) => word(v, /^[A-Za-z0-9._-]{0,64}$/, 32);
+  const host = (v) => word(v, /^[A-Za-z0-9._-]{0,255}$/, 40);
+  const items = [];
+  const near = [];
+  const seen = new Set();
+  for (const raw of lines.slice(1)) {
+    const p = raw.split('|');
+    const mac = String(p[1] || '').trim().toUpperCase();
+    if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac) || seen.has(p[0] + mac)) continue;
+    if (p[0] === 'B' && p.length === 10 && items.length < 100) {
+      seen.add(p[0] + mac);
+      items.push({
+        mac, arp_ip: ip(p[2]), arp_iface: iface(p[3]), lease_ip: ip(p[4]), lease_status: word(p[5], /^[a-z-]{0,16}$/, 16),
+        host_name: host(p[6]), host_ip: ip(p[7]), bypassed: String(p[8]).trim() === 'true', authorized: String(p[9]).trim() === 'true',
+      });
+    } else if (p[0] === 'N' && p.length === 5 && near.length < 20) {
+      seen.add(p[0] + mac);
+      near.push({ mac, arp_ip: ip(p[2]), arp_iface: iface(p[3]), host_name: host(p[4]) });
+    }
+  }
+  return { items, near };
+}
+
 /** RSC que asegura (o retira, si está deshabilitado) las reglas de navegación de los dispositivos autorizados. */
 function buildExemptRules(enabled = exemptEnabled()) {
   if (!enabled) {
@@ -188,7 +259,7 @@ function buildExemptRules(enabled = exemptEnabled()) {
 
 module.exports = {
   storageReportDue, exemptDue, bindingsReportDue, exemptEnabled, buildStorageReport, parseStorageReport, buildExemptRules,
-  buildBindingsReport, parseBindingsReport,
+  buildBindingsReport, parseBindingsReport, buildDevicesReport, parseDevicesReport,
   EXEMPT_PREFIX, MAX_EXEMPT,
   _reset: () => { lastStorageAt = 0; lastExemptAt = 0; pendingExemptForce = false; lastBindingsAt = 0; pendingBindings = false; },
 };

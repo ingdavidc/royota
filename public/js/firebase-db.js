@@ -416,6 +416,22 @@
       });
     },
 
+    // Estado de conexión de los equipos autorizados que reporta el router (solo lectura; null si aún no hay reporte)
+    getRouterDevices: function() {
+      if (!db) return Promise.resolve(null);
+      return db.collection('telemetry').doc('mikrotik_devices').get().then(function(d) {
+        if (!d.exists) return null;
+        var data = d.data() || {};
+        var items = [], near = [];
+        try { items = JSON.parse(data.items_json || '[]'); } catch (_) { items = []; }
+        try { near = JSON.parse(data.near_json || '[]'); } catch (_) { near = []; }
+        return { items: Array.isArray(items) ? items : [], near: Array.isArray(near) ? near : [], reported_at: data.reported_at || null };
+      }).catch(function(err) {
+        console.warn('[FirebaseDb] Error getRouterDevices:', err);
+        return null;
+      });
+    },
+
     onIpBindingsChange: function(cb) {
       if (!db) return function(){};
       return db.collection('ip_bindings').onSnapshot(function(snap) {

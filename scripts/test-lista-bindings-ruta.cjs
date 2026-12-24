@@ -48,6 +48,19 @@ const ok = (m) => console.log('OK', m);
     const d2 = await getDoc('/telemetry/mikrotik_bindings');
     assert.equal(d2.count, 2, 'dentro de 10 s no reescribe');
     ok('4. El token de reserva también se acepta y la frecuencia queda limitada');
+
+    const urlD = url.replace('/bindings-report', '/devices-report');
+    const postD = async (token, body) => (await fetch(urlD, { method: 'POST', headers: { 'Content-Type': 'text/plain', ...(token ? { 'X-Sync-Token': token } : {}) }, body })).status;
+    const est = 'v1\nB|70:85:6C:EF:7B:32|192.168.20.57|bridge-hotspot|192.168.20.57|bound|Ruijie|192.168.20.57|false|false\nN|70:85:6C:EF:7B:33|192.168.20.58|bridge-hotspot|RAP\n';
+    assert.ok([401, 403].includes(await postD('', est)));
+    assert.equal(await postD(TOK, 'hola'), 400);
+    assert.equal(await getDoc('/telemetry/mikrotik_devices'), null);
+    assert.equal(await postD(TOK, est), 200);
+    const dd = await getDoc('/telemetry/mikrotik_devices');
+    assert.equal(dd.count, 1);
+    assert.equal(JSON.parse(dd.items_json)[0].arp_ip, '192.168.20.57');
+    assert.equal(JSON.parse(dd.near_json)[0].mac, '70:85:6C:EF:7B:33');
+    ok('5. El estado de conexión solo se acepta con el token del router y se guarda validado');
   } finally { srv.close(); }
   setTimeout(() => process.exit(process.exitCode || 0), 200);
 })().catch((e) => { console.error('FALLO', e && e.stack || e); process.exit(1); });

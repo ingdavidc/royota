@@ -2308,6 +2308,32 @@ function routerStatusFor(item) {
   return { text: '✅ Activo en el router', color: '#3ddc84' };
 }
 
+// Conexión actual del equipo según el router (null = sin reporte o equipo que no está en el router)
+function connectionStatusFor(item, dev) {
+  if (!dev) return null;
+  var ip = dev.host_ip || dev.arp_ip || (dev.lease_status === 'bound' ? dev.lease_ip : '');
+  if (!ip) return { text: '⚪ No se ve conectado ahora', color: '#8ba3b8' };
+  if (item.address && ip !== item.address) {
+    return { text: '🟠 Conectado con IP ' + ip + ': este registro pide la IP ' + item.address + ' y no se aplica', color: '#ffb84d' };
+  }
+  if (dev.bypassed) return { text: '🟢 Conectado (IP ' + ip + ') · navega sin PIN', color: '#3ddc84' };
+  if (dev.authorized) return { text: '🟢 Conectado (IP ' + ip + ') · entró con ficha', color: '#3ddc84' };
+  return { text: '🟠 Conectado (IP ' + ip + '), pero el router aún no lo deja pasar', color: '#ffb84d' };
+}
+
+// Equipos del mismo fabricante conectados que no están autorizados (ayuda a detectar una MAC mal escrita)
+function appendNearDevicesNote(tbody, devs) {
+  if (!devs || !devs.near || !devs.near.length) return;
+  var parts = devs.near.slice(0, 10).map(function(n) {
+    return n.mac + (n.arp_ip ? ' (IP ' + n.arp_ip + (n.host_name ? ', ' + n.host_name : '') + ')' : '');
+  });
+  var tr = tbody.insertRow();
+  var c = tr.insertCell();
+  c.colSpan = 6;
+  c.style.cssText = 'text-align:left; padding:10px 16px; font-size:12px; color:#ffb84d;';
+  c.textContent = '🔎 Conectados del mismo fabricante que un equipo autorizado, pero sin autorizar: ' + parts.join(' · ') + '. Si uno es tu equipo, revisa la MAC.';
+}
+
 function appendRouterReportNote(tbody, rep) {
   var txt;
   if (!rep || !rep.reported_at) {
@@ -2332,9 +2358,17 @@ function loadIpBindings() {
   var routerP = (window.firebaseDb && window.firebaseDb.getRouterBindings)
     ? window.firebaseDb.getRouterBindings().catch(function() { return null; })
     : Promise.resolve(null);
-  Promise.all([apiFetch('GET', '/api/ip-bindings'), routerP]).then(function(res) {
+  var devicesP = (window.firebaseDb && window.firebaseDb.getRouterDevices)
+    ? window.firebaseDb.getRouterDevices().catch(function() { return null; })
+    : Promise.resolve(null);
+  Promise.all([apiFetch('GET', '/api/ip-bindings'), routerP, devicesP]).then(function(res) {
     var list = res[0] || [];
     var rep = res[1];
+    var devs = res[2];
+    var devByMac = {};
+    if (devs && devs.items) {
+      devs.items.forEach(function(d) { if (d && d.mac) devByMac[String(d.mac).toUpperCase()] = d; });
+    }
     // Cada registro del router es la pareja MAC + IP (la misma MAC puede tener varios, con distinta IP).
     var keyOf = function(mac, addr) { return String(mac || '').toUpperCase() + '|' + String(addr || '').trim(); };
     var routerByKey = {};
@@ -2401,6 +2435,12 @@ function loadIpBindings() {
         stSpan.style.cssText = 'font-size:11px; font-weight:500; color:' + st.color + ';';
         nameBox.appendChild(stSpan);
       }
+      var cn = (item._router && item.mac_address) ? connectionStatusFor(item, devByMac[String(item.mac_address).toUpperCase()]) : null;
+      if (cn) {
+        var cnSpan = el('span', null, cn.text);
+        cnSpan.style.cssText = 'font-size:11px; font-weight:500; color:' + cn.color + ';';
+        nameBox.appendChild(cnSpan);
+      }
       nameTd.appendChild(nameBox);
 
       var macTd = tr.insertCell();
@@ -2458,6 +2498,7 @@ function loadIpBindings() {
       actTd.appendChild(wrap);
       tbody.appendChild(tr);
     });
+    appendNearDevicesNote(tbody, devs);
     appendRouterReportNote(tbody, rep);
   }).catch(function(err) {
     console.warn('Error loadIpBindings:', err);
