@@ -388,7 +388,11 @@
         bindingData.created_at = new Date().toISOString();
         if (bindingData.is_active === undefined) bindingData.is_active = 1;
         if (!bindingData.type) bindingData.type = 'bypassed';
-        return db.collection('ip_bindings').add(bindingData);
+        // Mismo id que usa el servidor (la MAC): un solo documento por equipo, sin filas repetidas.
+        var macId = String(bindingData.mac_address || '').trim().toUpperCase().replace(/-/g, ':');
+        if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(macId)) return db.collection('ip_bindings').add(bindingData);
+        bindingData.mac_address = macId;
+        return db.collection('ip_bindings').doc(macId).set(bindingData, { merge: true }).then(function() { return { id: macId }; });
       }
     },
 

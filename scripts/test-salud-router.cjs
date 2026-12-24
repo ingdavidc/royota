@@ -107,4 +107,39 @@ for (let i = 0; i < 250; i++) muchos.push(`AA:BB:CC:DD:${String((i >> 8) & 255).
 assert.equal(h.parseBindingsReport(muchos.join('\n')).length, 200, 'máximo 200');
 ok('la lista de dispositivos es solo lectura, usa TLS verificado y se valida al recibirla');
 
+// 6. Una entrega de bindings repetida (p. ej. sin ACK) no dispara scripts en cada SYNC.
+h._reset();
+const t1 = 2_000_000_000_000;
+assert.equal(h.exemptDue(false, t1), true);
+assert.equal(h.exemptDue(true, t1 + 5_000), false, 'forzado dentro de 30 s: queda pendiente');
+assert.equal(h.exemptDue(false, t1 + 20_000), false);
+assert.equal(h.exemptDue(false, t1 + 30_000), true, 'el pendiente sale a los 30 s sin otro forzado');
+assert.equal(h.exemptDue(false, t1 + 40_000), false, 'sin pendiente vuelve a cada 10 min');
+assert.equal(h.bindingsReportDue(false, true, t1), true, 'va con el reporte de memoria');
+assert.equal(h.bindingsReportDue(true, false, t1 + 15_000), false, 'tras bindings: máximo 1 por minuto');
+assert.equal(h.bindingsReportDue(false, false, t1 + 45_000), false);
+assert.equal(h.bindingsReportDue(false, false, t1 + 60_000), true, 'el pendiente sale al minuto');
+assert.equal(h.bindingsReportDue(false, false, t1 + 200_000), false, 'sin cambios no se repite');
+let envios = 0;
+for (let s = 0; s < 3600; s += 5) if (h.bindingsReportDue(true, false, t1 + 300_000 + s * 1000)) envios++;
+assert.ok(envios <= 61, `una entrega repetida cada 5 s durante 1 h genera como máximo 61 listas (hubo ${envios})`);
+ok('una entrega repetida no dispara la lista ni los exentos en cada SYNC');
+
+// 7. Línea de binding exacta: no toca otras entradas de la misma MAC y confirma solo la entrada exacta.
+const { buildBindingUpsert } = require('../src/services/mikrotik-binding-line');
+const conIp = buildBindingUpsert({ mac: '70:85:6C:EF:7B:32', type: 'bypassed', address: '192.168.20.10', comment: 'AP RIO', ackVar: 'royAckQ', ackId: 'BIND_70856CEF7B32' });
+assert.match(conIp, /find where mac-address="70:85:6C:EF:7B:32" and address="192\.168\.20\.10"\]/);
+assert.match(conIp, /set \$royBf type=bypassed comment="AP RIO"/);
+assert.doesNotMatch(conIp, /set \[find mac-address=/, 'ya no cambia todas las entradas de la MAC');
+assert.doesNotMatch(conIp, /remove/);
+assert.match(conIp, /:if \(\[:len \[\/ip hotspot ip-binding find where mac-address="70:85:6C:EF:7B:32" and address="192\.168\.20\.10"\]\] > 0\) do=\{ :set royAckQ \(\$royAckQ \. "BIND_70856CEF7B32,"\) \}/);
+const sinIp = buildBindingUpsert({ mac: '70:85:6C:EF:7B:32', type: 'blocked', address: '', comment: 'AP RIO', ackVar: 'royAckB', ackId: '17' });
+assert.match(sinIp, /find where mac-address="70:85:6C:EF:7B:32" and !address\]/);
+assert.match(sinIp, /add mac-address="70:85:6C:EF:7B:32" type=blocked comment="AP RIO" server=all/);
+assert.doesNotMatch(sinIp, / address="/, "sin cláusula de IP");
+for (const malo of [
+  { mac: '70:85:6c:ef:7b:32' }, { type: 'otro' }, { address: '1.2.3' }, { ackVar: 'x' }, { ackId: 'a b' }, { comment: 'x"; /system reboot' },
+]) assert.throws(() => buildBindingUpsert({ mac: '70:85:6C:EF:7B:32', type: 'bypassed', address: '', comment: 'ok', ackVar: 'royAckQ', ackId: 'A1', ...malo }));
+ok('la línea de binding apunta a la entrada exacta y rechaza datos sin validar');
+
 console.log(`\n${n} grupos de pruebas OK`);

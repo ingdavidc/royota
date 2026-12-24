@@ -16,6 +16,8 @@ const EXEMPT_EVERY_MS = 10 * 60_000;
 const MAX_EXEMPT = 60;
 const EXEMPT_PREFIX = 'ROYOTA exento ';
 
+const EXEMPT_FORCED_GAP_MS = 30 * 1000;
+const BINDINGS_FORCED_GAP_MS = 60 * 1000;
 let lastStorageAt = 0;
 let lastExemptAt = 0;
 
@@ -27,9 +29,26 @@ function storageReportDue(now = Date.now()) {
   return true;
 }
 
+// Tras entregar bindings se fuerza, pero como máximo cada 30 s: si una entrega se repite (p. ej. sin ACK),
+// no se reenvía el script en cada SYNC. Un forzado que cae dentro de la ventana queda pendiente y sale después.
+let pendingExemptForce = false;
 function exemptDue(force = false, now = Date.now()) {
-  if (!force && now - lastExemptAt < EXEMPT_EVERY_MS) return false;
+  if (force) pendingExemptForce = true;
+  const gap = pendingExemptForce ? EXEMPT_FORCED_GAP_MS : EXEMPT_EVERY_MS;
+  if (now - lastExemptAt < gap) return false;
   lastExemptAt = now;
+  pendingExemptForce = false;
+  return true;
+}
+
+// La lista de dispositivos va con cada reporte de memoria y, tras entregar bindings, como máximo una vez por minuto.
+let lastBindingsAt = 0;
+let pendingBindings = false;
+function bindingsReportDue(touched = false, storageDue = false, now = Date.now()) {
+  if (touched) pendingBindings = true;
+  if (!storageDue && !(pendingBindings && now - lastBindingsAt >= BINDINGS_FORCED_GAP_MS)) return false;
+  lastBindingsAt = now;
+  pendingBindings = false;
   return true;
 }
 
@@ -168,8 +187,8 @@ function buildExemptRules(enabled = exemptEnabled()) {
 }
 
 module.exports = {
-  storageReportDue, exemptDue, exemptEnabled, buildStorageReport, parseStorageReport, buildExemptRules,
+  storageReportDue, exemptDue, bindingsReportDue, exemptEnabled, buildStorageReport, parseStorageReport, buildExemptRules,
   buildBindingsReport, parseBindingsReport,
   EXEMPT_PREFIX, MAX_EXEMPT,
-  _reset: () => { lastStorageAt = 0; lastExemptAt = 0; },
+  _reset: () => { lastStorageAt = 0; lastExemptAt = 0; pendingExemptForce = false; lastBindingsAt = 0; pendingBindings = false; },
 };

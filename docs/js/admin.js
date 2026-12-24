@@ -2335,27 +2335,35 @@ function loadIpBindings() {
   Promise.all([apiFetch('GET', '/api/ip-bindings'), routerP]).then(function(res) {
     var list = res[0] || [];
     var rep = res[1];
-    var routerByMac = {};
+    // Cada registro del router es la pareja MAC + IP (la misma MAC puede tener varios, con distinta IP).
+    var keyOf = function(mac, addr) { return String(mac || '').toUpperCase() + '|' + String(addr || '').trim(); };
+    var routerByKey = {};
     if (rep && rep.items) {
-      rep.items.forEach(function(r) { if (r && r.mac) routerByMac[String(r.mac).toUpperCase()] = r; });
+      rep.items.forEach(function(r) { if (r) routerByKey[keyOf(r.mac, r.address)] = r; });
     }
-    var panelMacs = {};
+    var seen = {};
+    var panelList = [];
     list.forEach(function(it) {
-      var m = String(it.mac_address || '').toUpperCase();
-      panelMacs[m] = true;
-      it._router = rep ? (routerByMac[m] || false) : null;
+      var k = keyOf(it.mac_address, it.address);
+      if (seen[k]) { seen[k]._dupIds.push(it.id); return; } // documentos repetidos: una sola fila
+      it._dupIds = [];
+      seen[k] = it;
+      it._router = rep ? (routerByKey[k] || false) : null;
+      panelList.push(it);
     });
     var routerOnly = [];
     if (rep && rep.items) {
       rep.items.forEach(function(r) {
-        var m = String((r && r.mac) || '').toUpperCase();
-        var key = m || ('IP ' + String((r && r.address) || ''));
-        if (key === 'IP ' || panelMacs[key]) return;
-        panelMacs[key] = true;
-        routerOnly.push({ id: m, mac_address: m, address: r.address || '', type: r.type || 'regular', comment: r.comment || '', _router: r, _routerOnly: true });
+        if (!r) return;
+        var k = keyOf(r.mac, r.address);
+        if (k === '|' || seen[k]) return;
+        var m = String(r.mac || '').toUpperCase();
+        var item = { id: m, mac_address: m, address: r.address || '', type: r.type || 'regular', comment: r.comment || '', _router: r, _routerOnly: true, _dupIds: [] };
+        seen[k] = item;
+        routerOnly.push(item);
       });
     }
-    _cachedIpBindings = list.concat(routerOnly);
+    _cachedIpBindings = panelList.concat(routerOnly);
     if (badge) {
       badge.textContent = _cachedIpBindings.length + (_cachedIpBindings.length === 1 ? ' Dispositivo' : ' Dispositivos');
     }
@@ -2464,11 +2472,26 @@ function loadIpBindings() {
 
 function deleteIpBindingItem(id, mac, comment) {
   var name = comment || mac;
-  if (!confirm('¿Deseas eliminar el IP Binding para "' + name + '"?\n\nEl dispositivo dejará de tener bypass de internet libre y volverá a solicitar ficha de acceso.')) {
+  var macU = String(mac || '').toUpperCase();
+  // El router quita TODOS los registros de esa MAC: se avisa y se borran también sus otros documentos del panel.
+  var same = (_cachedIpBindings || []).filter(function(x) { return String(x.mac_address || '').toUpperCase() === macU; });
+  var extra = same.length > 1
+    ? '\n\nAtención: esta MAC tiene ' + same.length + ' registros (con distinta IP). Se quitarán todos del router y del panel.'
+    : '';
+  if (!confirm('¿Deseas eliminar el IP Binding para "' + name + '"?\n\nEl dispositivo dejará de tener bypass de internet libre y volverá a solicitar ficha de acceso.' + extra)) {
     return;
   }
+  var otherIds = [];
+  same.forEach(function(x) {
+    if (!x._routerOnly && x.id && x.id !== id) otherIds.push(x.id);
+    (x._dupIds || []).forEach(function(d) { if (d && d !== id) otherIds.push(d); });
+  });
 
   apiFetch('DELETE', '/api/ip-bindings/' + encodeURIComponent(id) + '?mac=' + encodeURIComponent(mac)).then(function() {
+    if (otherIds.length && window.firebaseDb && window.firebaseDb.deleteIpBinding) {
+      return Promise.all(otherIds.map(function(d) { return window.firebaseDb.deleteIpBinding(d).catch(function() {}); }));
+    }
+  }).then(function() {
     toast('🗑️ Dispositivo eliminado. Remoción enviada a MikroTik en vivo (3 seg).', 'ok');
     loadIpBindings();
     var removeCmd = '/ip hotspot ip-binding remove [find mac-address="' + mac + '"]';

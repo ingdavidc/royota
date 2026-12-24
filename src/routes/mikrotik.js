@@ -29,6 +29,7 @@ const paymentAccess = require('../services/mikrotik-payment-access');
 const etapa5 = require('../services/mikrotik-etapa5');
 const canalb = require('../services/mikrotik-canalb');
 const routerHealth = require('../services/mikrotik-router-health');
+const { buildBindingUpsert } = require('../services/mikrotik-binding-line');
 const { timingSafeEqualStr } = require('../utils/helpers');
 const { hasServiceAccount, isFirestoreQuotaBackoffActive } = require('../services/firestore-client');
 const {
@@ -1314,9 +1315,11 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         if (!REGEX_MAC.test(cleanMac)) continue;
         const cleanType = ['bypassed', 'blocked', 'regular'].includes(op.bind_type) ? op.bind_type : 'bypassed';
         const cleanAddr = (op.address && REGEX_IPV4.test(String(op.address).trim())) ? String(op.address).trim() : '';
-        const addrClause = cleanAddr ? ` address="${cleanAddr}"` : '';
         const commClean = sanitizeRouterOsStr(op.comment, 'Dispositivo Exento', 64);
-        bindingLines.push(`:do { :do { add mac-address="${cleanMac}" type=${cleanType}${addrClause} comment="${commClean}" server=all } on-error={ set [find mac-address="${cleanMac}"] type=${cleanType}${addrClause} comment="${commClean}" }; :if ([:len [/ip hotspot ip-binding find where mac-address="${cleanMac}"]] > 0) do={ :set royAckQ ($royAckQ . "${op.op_id},") } } on-error={}`);
+        // Solo la entrada exacta (MAC + IP, o MAC sin IP): otra entrada de la misma MAC no bloquea el ACK.
+        let upsertLine;
+        try { upsertLine = buildBindingUpsert({ mac: cleanMac, type: cleanType, address: cleanAddr, comment: commClean, ackVar: 'royAckQ', ackId: op.op_id }); } catch (_) { continue; }
+        bindingLines.push(upsertLine);
         ackQueueIds.push(op.op_id);
         handledMacs.add(cleanMac);
         markInFlight(_inFlightSync.queue, op.op_id);
@@ -1387,10 +1390,11 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
         if (!REGEX_MAC.test(cleanMac)) return;
         const cleanType = ['bypassed', 'blocked', 'regular'].includes(b.type) ? b.type : 'bypassed';
         const cleanAddr = (b.address && REGEX_IPV4.test(String(b.address).trim())) ? String(b.address).trim() : '';
-        const addrClause = cleanAddr ? ` address="${cleanAddr}"` : '';
         const commClean = sanitizeRouterOsStr(b.comment, 'Royota Cloud', 64);
 
-        lines.push(`:do { :do { add mac-address="${cleanMac}" type=${cleanType}${addrClause} comment="${commClean}" server=all } on-error={ set [find mac-address="${cleanMac}"] type=${cleanType}${addrClause} comment="${commClean}" }; :if ([:len [/ip hotspot ip-binding find where mac-address="${cleanMac}"]] > 0) do={ :set royAckB ($royAckB . "${b.id},") } } on-error={}`);
+        let upsertLine;
+        try { upsertLine = buildBindingUpsert({ mac: cleanMac, type: cleanType, address: cleanAddr, comment: commClean, ackVar: 'royAckB', ackId: String(b.id) }); } catch (_) { return; }
+        lines.push(upsertLine);
         ackBindings.push(b.id);
         ackBindingMacs.push(`${b.id}:${cleanMac}`);
         markInFlight(_inFlightSync.bindings, b.id);
@@ -1509,7 +1513,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     const storageDue = routerHealth.storageReportDue();
     if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);
     // La lista de dispositivos autorizados va con el reporte y justo después de entregar bindings (el panel la ve enseguida).
-    if (storageDue || touchedBindings) healthRsc += '\n' + routerHealth.buildBindingsReport(healthBase, activeSyncToken);
+    if (routerHealth.bindingsReportDue(touchedBindings, storageDue)) healthRsc += '\n' + routerHealth.buildBindingsReport(healthBase, activeSyncToken);
   } catch (eH) { console.error('[RouterHealth] no se pudo preparar:', eH.message); }
   const fullRsc = (rscCommands + (resyncRsc ? '\n' + resyncRsc : '') + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {
