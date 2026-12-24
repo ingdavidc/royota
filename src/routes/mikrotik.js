@@ -51,6 +51,7 @@ const {
 } = require('../services/firestore-store');
 const { createRebootResync } = require('../services/mikrotik-reboot-resync');
 const { createDiskRecovery, parseStep, DISTINCT_RULES } = require('../services/mikrotik-disk-recovery');
+const { createFilterBackup, parseReport, parseRestored } = require('../services/mikrotik-filter-backup');
 
 const router = Router();
 
@@ -71,6 +72,9 @@ const rebootResync = createRebootResync({
 
 // Disco lleno del router: libera espacio y quita las reglas repetidas que vuelven con la configuración vieja.
 const diskRecovery = createDiskRecovery({ log: (m) => console.log(m) });
+
+// Con el disco lleno, un apagón puede borrar las reglas del cortafuegos: hay una copia en la nube y se reponen solas.
+const filterBackup = createFilterBackup({ getDoc, setDoc, log: (m) => console.log(m) });
 
 let _profilesNeedSync = false;
 let _hardeningAction = null; // 'apply' | 'confirm' | null
@@ -1078,7 +1082,7 @@ router.get('/sync/storage', async (req, res) => {
   if (now - _lastStorageReportAt < 60_000) return res.send('# ok\n');
   _lastStorageReportAt = now;
   diskRecovery.observe(report, now);
-  const doc = { ...report, ...diskRecovery.summary(), reported_at: new Date(now).toISOString() };
+  const doc = { ...report, ...diskRecovery.summary(), ...filterBackup.summary(), reported_at: new Date(now).toISOString() };
   console.log('[RouterHealth] memoria:', JSON.stringify(doc));
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     try { await setDoc('/telemetry/mikrotik_storage', doc, { merge: true }); } catch (e) { console.warn('[RouterHealth] Firestore:', e.message); }
@@ -1096,11 +1100,35 @@ router.get('/sync/disk-step', async (req, res) => {
   let step;
   try { step = parseStep(req.query); } catch (_) { return res.status(400).send('# invalid\n'); }
   diskRecovery.onStep(step);
+  if (step.n > DISTINCT_RULES) filterBackup.release();
   const now = Date.now();
   if (step.n > DISTINCT_RULES && now - _lastDiskStepSavedAt >= 60_000 && hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     _lastDiskStepSavedAt = now;
     try { await setDoc('/telemetry/mikrotik_storage', { ...diskRecovery.summary(), v1_rules: step.n - Math.max(step.r, 0), free_hdd: step.f, disk_step_at: new Date(now).toISOString() }, { merge: true }); } catch (e) { console.warn('[Disco] Firestore:', e.message); }
   }
+  return res.send('# ok\n');
+});
+
+// POST /api/mikrotik/sync/filter-report — Reglas fijas del cortafuegos: copia diaria y comparación tras un arranque (solo lectura en el router)
+router.post('/sync/filter-report', async (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let list = null;
+  try { list = parseReport(typeof req.body === 'string' ? req.body : ''); } catch (e) { filterBackup.onInvalid(e.message); }
+  if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    try {
+      if (list) await filterBackup.onReport(list);
+      await setDoc('/telemetry/mikrotik_storage', filterBackup.summary(), { merge: true });
+    } catch (e) { console.warn('[Reglas] Firestore:', e.message); }
+  }
+  return res.send('# ok\n');
+});
+
+// GET /api/mikrotik/sync/filter-restored — Resultado de reponer las reglas que borró un apagón (la comparación siguiente guarda el resumen)
+router.get('/sync/filter-restored', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  try { filterBackup.onRestored(parseRestored(req.query)); } catch (_) { return res.status(400).send('# invalid\n'); }
   return res.send('# ok\n');
 });
 
@@ -1193,9 +1221,10 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     try {
       rebooted = await rebootResync.observe(uptime);
-      if (rebooted) { routerHealth.forceStorageReport(); diskRecovery.onReboot(); }
-      // Recién arrancado, la recarga espera el resultado de la revisión del disco (máximo 2 min).
-      if (!diskRecovery.holdReload()) resyncRsc = await rebootResync.nextChunk();
+      if (rebooted) { routerHealth.forceStorageReport(); diskRecovery.onReboot(); filterBackup.onReboot(); }
+      await filterBackup.load();
+      // Recién arrancado, la recarga espera el resultado de la revisión del disco y de las reglas (máximo 2 min).
+      if (!diskRecovery.holdReload() && !filterBackup.busy()) resyncRsc = await rebootResync.nextChunk();
     } catch (eR) { console.error('[Recarga] error:', eR.message); }
   }
   let diskRsc = '';
@@ -1585,7 +1614,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     if (touchedBindings) _touchedPending = true;
     // Una cosa pesada por SYNC: con las reglas viejas repetidas estas consultas se acumulan sin terminar, así que van después
     // de la limpieza del disco; y no viajan con una tanda de recarga, para que la respuesta no pase de 64 KB.
-    const libre = !diskRecovery.busy() && !resyncRsc;
+    const libre = !diskRecovery.busy() && !filterBackup.busy() && !resyncRsc;
     const touched = libre && _touchedPending;
     if (libre) _touchedPending = false;
     if (libre && routerHealth.exemptDue(touched)) healthRsc += '\n' + buildEquipmentRules() + '\n' + routerHealth.buildExemptRules();
@@ -1599,6 +1628,9 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
       healthRsc += '\n' + routerHealth.buildBindingsReport(healthBase, activeSyncToken);
       healthRsc += '\n' + routerHealth.buildDevicesReport(healthBase, activeSyncToken);
     }
+    filterBackup.onCommands(rscCommands).catch((e) => console.warn('[Reglas] Firestore:', e.message));
+    const reglasRsc = filterBackup.nextRsc({ apiBase: healthBase, token: activeSyncToken, ready: !diskRecovery.busy() && !resyncRsc, idle: libre && !healthRsc && !rscCommands });
+    if (reglasRsc) healthRsc += '\n' + reglasRsc;
   } catch (eH) { console.error('[RouterHealth] no se pudo preparar:', eH.message); }
   const fullRsc = ((diskRsc ? diskRsc + '\n' : '') + rscCommands + (resyncRsc ? '\n' + resyncRsc : '') + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {

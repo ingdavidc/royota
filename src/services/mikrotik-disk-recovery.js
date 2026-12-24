@@ -43,8 +43,12 @@ const MAX_SESSIONS = 3;
 const NO_SPACE_TRIES = 3;
 // Qué pasó con el historial de la consola en el paso.
 const RELIEF = { NOT_NEEDED: 0, DONE: 1, DENIED: 2, FAILED: 3 };
-// Páginas de fábrica que ROYOTA no usa: la de anuncios (solo si un perfil tiene "advertise") y el esquema XML de WISPr. Una por vez.
-const SPARE_FILES = ['radvert.html', 'xml/WISPAccessGatewayParam.xsd'];
+// Archivos que ROYOTA no usa, uno por vez: la página de anuncios (solo sirve si un perfil tiene "advertise"), el esquema XML de
+// WISPr y el respaldo que el router guardó antes de configurarse en noviembre. Las demás páginas xml/ las piden los iPhone.
+const SPARE_FILES = ['hotspot/radvert.html', 'hotspot/xml/WISPAccessGatewayParam.xsd', 'auto-before-reset.backup'];
+const NUDGES = 5; // cambios de prueba para que el router vuelva a intentar guardar
+
+const NUDGE = 'ROYOTA guardar';
 
 const enabled = () => String(process.env.ENABLE_DISK_RECOVERY || 'true').toLowerCase() !== 'false';
 const FREE = '[/system resource get free-hdd-space]';
@@ -69,9 +73,11 @@ function buildStep({ apiBase, token, force = false }) {
       `      :local w 0; :while (($h = ${RELIEF.DONE}) && ($w < 15) && (${FREE} < ${MIN_SPACE})) do={ :delay 2s; :set w ($w + 1) }`,
       '      :local v 0; :do { :set v [:len [/ip hotspot user profile find where advertise=yes]] } on-error={ :set v 1 }',
       `      :foreach z in={${SPARE_FILES.map((x) => `"${x}"`).join(';')}} do={ :if ((${FREE} < ${MIN_SPACE}) && ($v = 0)) do={`,
-      '        :local i [/file find where name=("flash/hotspot/" . $z) or name=("hotspot/" . $z)]',
+      '        :local i [/file find where name=("flash/" . $z) or name=$z]',
       `        :if ([:len $i] = 1) do={ :do { /file remove $i; :set a ($a + 1); :set w 0; :while (($w < 10) && (${FREE} < ${MIN_SPACE})) do={ :delay 2s; :set w ($w + 1) } } on-error={} }`,
       '      } }',
+      // El router solo reintenta guardar cuando algo cambia: se agrega y se quita una regla deshabilitada.
+      `      :local g 0; :while (($g < ${NUDGES}) && (${FREE} < ${MIN_SPACE})) do={ :do { ${F} add chain=royota-guardar action=accept disabled=yes comment="${NUDGE}"; ${F} remove [find where comment="${NUDGE}"] } on-error={}; :set g ($g + 1); :delay 2s }`,
       '    }',
     ]),
     `    :local f [${F} find where chain="royota-checkout-filter" and dynamic=no and comment~"^${RULE_PREFIX}([1-9]|[1-6][0-9]|7[0-8])\\$"]`,
@@ -182,7 +188,7 @@ function createDiskRecovery({ log = () => {}, now: clock = Date.now } = {}) {
   /** Resumen para el reporte guardado en Firestore. */
   const summary = () => ({
     disk_relief_at: st.lastReliefAt ? new Date(st.lastReliefAt).toISOString() : '',
-    disk_relief: st.relief ? ['', 'historial liberado', 'el router negó liberar el historial', 'falló'][st.relief] + (st.files ? `; páginas sin uso quitadas: ${st.files}` : '') : '',
+    disk_relief: st.relief ? ['', 'historial liberado', 'el router negó liberar el historial', 'falló'][st.relief] + (st.files ? `; archivos sin uso quitados: ${st.files}` : '') : '',
     disk_sched_policies: st.policies,
     disk_cleanup: st.active && st.left ? `faltan ${st.left} repetidas${st.force ? ', solo en memoria' : ''}` : '',
   });

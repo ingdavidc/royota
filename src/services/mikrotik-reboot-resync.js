@@ -14,6 +14,7 @@ const { buildBindingUpsert, REGEX_MAC, REGEX_IPV4, TYPES } = require('./mikrotik
 const BOOT_DOC = '/telemetry/mikrotik_boot';
 const SECOND_PASS_MS = 10 * 60_000;
 const BOOT_TOLERANCE_MS = 120_000;
+const SILENCE_MS = 15_000; // un arranque siempre deja al menos este silencio entre dos SYNC
 const CHUNK = 80;
 const REGEX_CODE = /^[A-Z0-9][A-Z0-9_-]{2,23}$/;
 const REGEX_DUR = /^[1-9]\d{0,5}[mhd]$/;
@@ -31,7 +32,7 @@ function parseUptimeSec(raw) {
 }
 
 function createState() {
-  return { loaded: false, bootAt: null, passes: [], lines: null, loading: false, passNo: 0, bindings: [] };
+  return { loaded: false, bootAt: null, passes: [], lines: null, loading: false, passNo: 0, bindings: [], lastUp: null, seenAt: 0 };
 }
 
 const removeLines = (code) => [
@@ -124,12 +125,17 @@ function createRebootResync(deps) {
     if (up === null) return false;
     await load();
     const bootAt = now - up * 1000;
+    // Dos apagones seguidos caen dentro de la tolerancia: se notan porque el tiempo encendido retrocede después de un silencio.
+    const again = st.lastUp !== null && up + 15 < st.lastUp && now - st.seenAt >= SILENCE_MS;
+    st.lastUp = up;
+    st.seenAt = now;
     if (st.bootAt === null) {
       st.bootAt = bootAt;
       deps.setDoc(BOOT_DOC, { boot_at: new Date(bootAt).toISOString(), seen_at: new Date(now).toISOString() }, { merge: true }).catch(() => {});
       return false;
     }
-    if (bootAt - st.bootAt <= BOOT_TOLERANCE_MS) return false;
+    if (bootAt - st.bootAt <= BOOT_TOLERANCE_MS && !again) return false;
+    const before = bootAt - st.bootAt < SECOND_PASS_MS ? st.bindings : [];
     st.bootAt = bootAt;
     st.passes = [now, now + SECOND_PASS_MS];
     st.lines = null;
@@ -138,6 +144,7 @@ function createRebootResync(deps) {
     st.bindings = [];
     if (deps.getRouterBindings) {
       try { st.bindings = (await deps.getRouterBindings()) || []; } catch (_) { st.bindings = []; }
+      if (before.length > st.bindings.length) st.bindings = before; // en el segundo apagón, el router pudo alcanzar a reportar su lista vieja
     }
     log(`[Recarga] reinicio del router detectado (arranque ${new Date(bootAt).toISOString()}); recargando fichas`);
     deps.setDoc(BOOT_DOC, { boot_at: new Date(bootAt).toISOString(), detected_at: new Date(now).toISOString(), resync_pending: true }, { merge: true }).catch(() => {});

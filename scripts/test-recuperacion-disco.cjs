@@ -23,24 +23,26 @@ const quieto = { log: () => {}, now: () => T0 };
   for (let i = 1; i <= 78; i++) assert.ok(re.test(`ROYOTA checkout drop v1 ${i}`));
   for (const c of ['ROYOTA checkout drop v1 0', 'ROYOTA checkout drop v1 79', 'ROYOTA checkout drop v1 178', 'ROYOTA checkout drop v1 7x', 'ROYOTA checkout drop v2 7', 'ROYOTA exento 7', 'x ROYOTA checkout drop v1 7']) assert.ok(!re.test(c), c);
   for (const s of [x, m]) {
-    assert.equal((s.match(/ filter remove /g) || []).length, 1, 'un solo borrado de reglas');
+    assert.equal((s.match(/ filter remove /g) || []).length, s === x ? 2 : 1, 'un solo borrado de reglas, además de la regla de prueba');
     assert.match(s, /\/ip firewall filter remove \$x; :set r \[:len \$x\]/, 'borra solo las copias reunidas');
     assert.match(s, /find where chain="royota-checkout-filter" and dynamic=no and comment~/, 'solo reglas de esa cadena');
     assert.match(s, /:while \(\(\$d < 78\) && \(\$p < \$n\) && \(\$p < 600\)\)/, 'busca la primera copia de cada una de las 78');
     assert.match(s, /:if \(\$d = 78\) do=\{ :set x \(\$x, \[:pick \$f \$p \(\$p \+ \$b\)\]\) \}/, 'solo con las 78 vistas toma lo que sigue');
     assert.match(s, /\(\$up - \$royotaDisco\) < 4m\)\) do=\{ :error "otro paso en curso" \}/, 'dos pasos no se enciman');
     assert.match(s, /\n {2}:set royotaDisco ""\n\} on-error=\{\}\n$/, 'suelta el candado también si algo falla');
-    assert.doesNotMatch(s, /reboot|shutdown|reset-configuration|reset-html|\/user |password|\.backup| set \[|\/system (script|scheduler) (add|set|remove)/i, 'no reinicia ni toca usuarios, respaldos o programadores');
+    assert.doesNotMatch(s, /reboot|shutdown|reset-configuration|reset-html|\/user |password| set \[|\/system (script|scheduler) (add|set|remove)/i, 'no reinicia ni toca usuarios o programadores'); assert.deepEqual(s.match(/[\w-]+\.backup/g), s === x ? ['auto-before-reset.backup'] : null, 'ningún otro respaldo');
     assert.match(s, /disk-step\?n=" \. \$n \. "&r=" \. \$r \. "&f=" \. \[\/system resource get free-hdd-space\] \. "&h=" \. \$h \. "&a=" \. \$a \. "&p=" \. \$q\) http-header-field="X-Sync-Token:clave-de-prueba-123456" check-certificate=yes output=none/, 'informa el resultado con TLS');
     assert.ok(!s.includes('token='), 'la clave no va en la dirección');
     for (const [a, b] of [['{', '}'], ['[', ']'], ['(', ')']]) { const t = s.replace(/"(\\.|[^"\\])*"/g, ''); assert.equal(t.split(a).length, t.split(b).length, `${a}${b} equilibrados`); }
   }
   assert.match(x, /:if \(\[\/system resource get free-hdd-space\] < 163840\) do=\{\n\s+:onerror m in=\{ \/console clear-history; :set h 1 \}/, 'libera el historial solo si falta espacio');
   assert.match(x, /:while \(\(\$h = 1\) && \(\$w < 15\) && \(\[\/system resource get free-hdd-space\] < 163840\)\) do=\{ :delay 2s;/, 'espera el espacio, máximo 30 s');
-  assert.deepEqual(d.SPARE_FILES, ['radvert.html', 'xml/WISPAccessGatewayParam.xsd'], 'solo dos páginas de fábrica que ROYOTA no usa');
+  assert.deepEqual(d.SPARE_FILES, ['hotspot/radvert.html', 'hotspot/xml/WISPAccessGatewayParam.xsd', 'auto-before-reset.backup'], 'solo dos páginas de fábrica y el respaldo de antes de configurar el router');
   assert.equal((x.match(/\/file remove/g) || []).length, 1); assert.doesNotMatch(m, /\/file/, 'en memoria no quita archivos');
-  assert.match(x, /:foreach z in=\{"radvert\.html";"xml\/WISPAccessGatewayParam\.xsd"\} do=\{ :if \(\(\[\/system resource get free-hdd-space\] < 163840\) && \(\$v = 0\)\) do=\{/, 'una por vez, solo si todavía falta espacio y ningún perfil muestra anuncios');
-  assert.match(x, /find where name=\("flash\/hotspot\/" \. \$z\) or name=\("hotspot\/" \. \$z\)\]\n\s+:if \(\[:len \$i\] = 1\) do=\{ :do \{ \/file remove \$i;/, 'por su nombre exacto');
+  assert.match(x, /:local i \[\/file find where name=\("flash\/" \. \$z\) or name=\$z\]/, 'busca el archivo por su nombre exacto');
+  assert.match(x, /:while \(\(\$g < 5\) && \(\[\/system resource get free-hdd-space\] < 163840\)\) do=\{ :do \{ \/ip firewall filter add chain=royota-guardar action=accept disabled=yes comment="ROYOTA guardar"; \/ip firewall filter remove \[find where comment="ROYOTA guardar"\] \}/, 'hace reintentar el guardado con una regla deshabilitada que quita enseguida'); assert.doesNotMatch(m, /ROYOTA guardar/);
+  assert.match(x, /:foreach z in=\{"hotspot\/radvert\.html";"hotspot\/xml\/WISPAccessGatewayParam\.xsd";"auto-before-reset\.backup"\} do=\{ :if \(\(\[\/system resource get free-hdd-space\] < 163840\) && \(\$v = 0\)\) do=\{/, 'una por vez, solo si todavía falta espacio y ningún perfil muestra anuncios');
+  assert.match(x, /find where name=\("flash\/" \. \$z\) or name=\$z\]\n\s+:if \(\[:len \$i\] = 1\) do=\{ :do \{ \/file remove \$i;/, 'por su nombre exacto');
   assert.ok(x.indexOf('clear-history') < x.indexOf('/file remove') && x.indexOf('/file remove') < x.indexOf('filter remove'), 'primero el historial, después la página y al final las reglas');
   assert.match(x, /:if \(\(\$n > 78\) && \(\$s >= 163840\)\) do=\{/, 'sin espacio para guardar no borra ninguna regla');
   assert.match(x, /:local b 600; :if \(\$s > 524288\) do=\{ :set b 1200 \}; :if \(\$s > 1048576\) do=\{ :set b 1800 \}/, 'tandas según el espacio libre'); assert.match(m, /:local b 1800; *\n/, 'en memoria el espacio no limita la tanda');
@@ -102,7 +104,7 @@ const quieto = { log: () => {}, now: () => T0 };
   assert.ok(soloMemoria(r.nextRsc(envio, t)), 'a los tres intentos limpia en memoria'); r.onStep({ n: 20_535, r: 600, f: 0, h: 0, p: 10 }); assert.match(r.summary().disk_cleanup, /faltan 19857 repetidas, solo en memoria/);
   r.onReboot(t); assert.ok(!soloMemoria(r.nextRsc(envio, t)), 'en el siguiente arranque vuelve a intentar guardar');
   const g = d.createDiskRecovery(quieto); g.nextRsc(envio, T0); g.onStep({ n: 20_535, r: 600, f: 192_512, h: d.RELIEF.DENIED, a: 1, p: 3 }); assert.ok(!soloMemoria(g.nextRsc(envio, T0 + 5_000)), 'con permisos limitados consigue el espacio de otra forma y sigue guardando');
-  assert.equal(g.summary().disk_relief, 'el router negó liberar el historial; páginas sin uso quitadas: 1'); assert.equal(g.summary().disk_sched_policies, 3);
+  assert.equal(g.summary().disk_relief, 'el router negó liberar el historial; archivos sin uso quitados: 1'); assert.equal(g.summary().disk_sched_policies, 3);
   const h = d.createDiskRecovery(quieto); h.nextRsc(envio, T0); h.onStep({ n: 20_535, r: 0, f: 100_000, h: 1 }); h.nextRsc(envio, T0 + 5_000); h.onStep({ n: 20_535, r: 600, f: 300_000, h: 1 }); assert.equal(h._state.noSpace, 0); assert.ok(!soloMemoria(h.nextRsc(envio, T0 + 10_000)), 'si consigue espacio sigue guardando');
   ok('sin espacio limpia solo en memoria, y vuelve a intentar guardar en el siguiente arranque');
 }

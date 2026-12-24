@@ -160,5 +160,22 @@ const T0 = Date.parse('2026-12-24T00:00:00Z');
   ok('si no puede leer la lista de dispositivos, recarga las fichas igual');
 }
 
+{
+  // Dos apagones con menos de 2 minutos entre un arranque y el otro.
+  const f = fakeDeps(); let lista = [1, 2, 3].map((i) => ({ mac: `AA:BB:CC:DD:EE:0${i}`, address: '', type: 'bypassed', disabled: false, comment: `E${i}` }));
+  f.deps.getRouterBindings = async () => lista.slice();
+  const rr = createRebootResync(f.deps);
+  assert.equal(await rr.observe('04:00:00', T0), false);
+  assert.equal(await rr.observe('00:00:40', T0 + 120_000), true, 'primer arranque');
+  assert.equal(await rr.observe('00:01:10', T0 + 150_000), false);
+  assert.equal(await rr.observe('00:00:50', T0 + 152_000), false, 'un SYNC que llega tarde no es otro arranque');
+  assert.equal(await rr.observe('00:01:15', T0 + 155_000), false);
+  lista = lista.slice(0, 1); // el router alcanzó a reportar la lista de su configuración vieja
+  assert.equal(await rr.observe('00:00:35', T0 + 195_000), true, 'segundo arranque, 80 segundos después');
+  assert.equal(rr._state.bindings.length, 3, 'conserva la lista completa del primer apagón');
+  assert.equal(await rr.observe('00:00:40', T0 + 200_000), false);
+  ok('dos apagones seguidos cuentan como dos arranques');
+}
+
 console.log(`\n${n} grupos de pruebas OK`);
 })().catch((e) => { console.error(e); process.exit(1); });
