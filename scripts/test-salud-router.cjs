@@ -140,6 +140,9 @@ assert.doesNotMatch(sinIp, / address="/, "sin cláusula de IP");
 for (const malo of [
   { mac: '70:85:6c:ef:7b:32' }, { type: 'otro' }, { address: '1.2.3' }, { ackVar: 'x' }, { ackId: 'a b' }, { comment: 'x"; /system reboot' },
 ]) assert.throws(() => buildBindingUpsert({ mac: '70:85:6C:EF:7B:32', type: 'bypassed', address: '', comment: 'ok', ackVar: 'royAckQ', ackId: 'A1', ...malo }));
+const sinAck = buildBindingUpsert({ mac: '70:85:6C:EF:7B:32', type: 'bypassed', address: '', comment: 'AP RIO', ackVar: null });
+assert.doesNotMatch(sinAck, /royAck/, 'sin variable de ACK no confirma nada');
+assert.match(sinAck, /\} on-error=\{\}$/);
 ok('la línea de binding apunta a la entrada exacta y rechaza datos sin validar');
 
 // 8. Estado de conexión: solo lectura, TLS verificado y validado al recibirlo.

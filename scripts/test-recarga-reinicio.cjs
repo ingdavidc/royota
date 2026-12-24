@@ -119,5 +119,46 @@ const T0 = Date.parse('2026-12-24T00:00:00Z');
   ok('si Firestore falla, reintenta al minuto sin perder la recarga');
 }
 
+{
+  // 6. Tras un reinicio también vuelve a crear los dispositivos autorizados de la última lista.
+  const f = fakeDeps({ bootDoc: { boot_at: new Date(T0 - 3600_000).toISOString() } });
+  let lecturas = 0;
+  const lista = [
+    { mac: '70:85:6c:ef:7b:32', address: '', type: 'bypassed', disabled: false, comment: 'AP RIO' },
+    { mac: '70:85:6C:EF:7B:32', address: '192.168.20.3', type: 'bypassed', disabled: false, comment: 'AP "Zona" [Rio]' },
+    { mac: '70:85:6C:EF:7B:32', address: '', type: 'bypassed', disabled: false, comment: 'repetido' },
+    { mac: 'AA:BB:CC:DD:EE:01', address: '192.168.20.9', type: 'blocked', disabled: true, comment: 'desactivado' },
+    { mac: '', address: '192.168.20.250', type: 'bypassed', disabled: false, comment: 'sin MAC' },
+    { mac: 'AA:BB:CC:DD:EE:02', address: '10.0.0.0/24', type: 'bypassed', disabled: false, comment: 'rango' },
+  ];
+  f.deps.getRouterBindings = async () => { lecturas++; return lista.slice(); };
+  const rr = createRebootResync(f.deps);
+  assert.equal(await rr.observe('04:00:00', T0 - 1_000), false, 'mismo arranque');
+  assert.equal(lecturas, 0, 'sin reinicio no lee la lista');
+  assert.equal(await rr.observe('00:00:30', T0 + 60_000), true);
+  assert.equal(lecturas, 1, 'la lista se guarda al detectar el reinicio');
+  lista.length = 0; // después el router reporta su configuración vieja: no afecta a la recarga
+  const c1 = await rr.nextChunk(T0 + 61_000);
+  const bl = c1.split('\n').filter((l) => l.includes('/ip hotspot ip-binding'));
+  assert.equal(bl.length, 2, 'una línea por pareja MAC + IP válida; sin desactivados, sin MAC ni rangos');
+  assert.match(bl[0], /mac-address="70:85:6C:EF:7B:32" and !address/);
+  assert.match(bl[1], /mac-address="70:85:6C:EF:7B:32" and address="192\.168\.20\.3"/);
+  assert.match(bl[1], /comment="AP Zona Rio"/, 'nombre saneado');
+  for (const l of bl) assert.doesNotMatch(l, /remove|royAck/, 'no borra ni confirma');
+  assert.ok(c1.indexOf('ip-binding') < c1.indexOf('password='), 'los dispositivos van antes que las fichas');
+  ok('tras un reinicio también vuelve a crear los dispositivos de la última lista, sin borrar ni confirmar');
+}
+{
+  // 7. Si no puede leer la lista de dispositivos, recarga las fichas igual.
+  const f = fakeDeps({ bootDoc: { boot_at: new Date(T0 - 3600_000).toISOString() } });
+  f.deps.getRouterBindings = async () => { throw new Error('cuota'); };
+  const rr = createRebootResync(f.deps);
+  assert.equal(await rr.observe('00:01:00', T0), true);
+  const c = await rr.nextChunk(T0 + 1_000);
+  assert.ok(c.includes('password='));
+  assert.doesNotMatch(c, /ip-binding/);
+  ok('si no puede leer la lista de dispositivos, recarga las fichas igual');
+}
+
 console.log(`\n${n} grupos de pruebas OK`);
 })().catch((e) => { console.error(e); process.exit(1); });

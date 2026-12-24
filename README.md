@@ -124,3 +124,10 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
   - la baja de las fichas `expired` y `revoked`.
 
   La pasada se repite a los 10 minutos. Si falla la lectura de Firestore, reintenta al minuto. Pruebas: `node scripts/test-recarga-reinicio.cjs`.
+- **Dispositivos autorizados tras un reinicio.** Si el router no pudo guardar su configuración, al reiniciar también pierde los ip-binding agregados después.
+  - Al detectar el reinicio, el servidor guarda en memoria la última lista que reportó el router (`telemetry/mikrotik_bindings`). Lo hace en ese momento, antes de que el router reporte la lista de su configuración vieja.
+  - En cada pasada, antes de las fichas, envía una línea por cada pareja MAC + IP. La línea crea la entrada exacta si falta o ajusta su tipo y su nombre (`buildBindingUpsert` sin ACK).
+  - Omite los desactivados, los que no tienen MAC y los rangos de IP.
+  - No borra nada. Un binding que volvió con la configuración vieja, aunque se hubiera quitado después, sigue ahí y se quita desde el panel.
+  - Esas líneas cuentan como entrega de bindings, así que las reglas de exentos y la lista se rehacen enseguida.
+  - Si no se puede leer la lista, recarga las fichas igual. Laboratorio CHR: `buildBindingLines` restaura los registros sobre una configuración vieja y repetirlo no duplica.

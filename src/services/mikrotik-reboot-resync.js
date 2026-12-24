@@ -9,6 +9,7 @@
  * detectar el reinicio y 10 min después. Las fichas activas se recrean solo con el tiempo que les queda.
  */
 const { buildVerifiedCreate } = require('./mikrotik-verified-create');
+const { buildBindingUpsert, REGEX_MAC, REGEX_IPV4, TYPES } = require('./mikrotik-binding-line');
 
 const BOOT_DOC = '/telemetry/mikrotik_boot';
 const SECOND_PASS_MS = 10 * 60_000;
@@ -30,7 +31,7 @@ function parseUptimeSec(raw) {
 }
 
 function createState() {
-  return { loaded: false, bootAt: null, passes: [], lines: null, loading: false, passNo: 0 };
+  return { loaded: false, bootAt: null, passes: [], lines: null, loading: false, passNo: 0, bindings: [] };
 }
 
 const removeLines = (code) => [
@@ -80,6 +81,33 @@ function buildResyncLines(vouchers, deps, now = Date.now()) {
 /**
  * Recarga tras reinicio. deps: { getDoc, setDoc, runQuery, getPlansLive, isExpired, resolveProfile, log }.
  */
+const MAX_BINDINGS = 100;
+const COMMENT_BAD = /["$\\[\]{};\r\n\t\x00-\x1f\x7f]/g;
+const cleanComment = (c) => String(c || '').replace(COMMENT_BAD, ' ').replace(/\s+/g, ' ').trim().slice(0, 64) || 'Dispositivo Exento';
+
+/**
+ * Altas de los ip-binding que el router tenía antes de reiniciarse (última lista reportada).
+ * Solo crea o ajusta la entrada exacta (MAC + IP, o MAC sin IP); no borra nada ni confirma (sin ACK).
+ * Omite los desactivados, los que no tienen MAC y los datos inválidos.
+ */
+function buildBindingLines(items) {
+  const out = [];
+  const seen = new Set();
+  for (const b of Array.isArray(items) ? items : []) {
+    if (!b || b.disabled) continue;
+    const mac = String(b.mac || '').trim().toUpperCase();
+    const address = String(b.address || '').trim();
+    const type = String(b.type || '').trim();
+    if (!REGEX_MAC.test(mac) || (address && !REGEX_IPV4.test(address)) || !TYPES.includes(type)) continue;
+    const key = mac + '|' + address;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try { out.push(buildBindingUpsert({ mac, type, address, comment: cleanComment(b.comment), ackVar: null })); } catch (_) { continue; }
+    if (out.length >= MAX_BINDINGS) break;
+  }
+  return out;
+}
+
 function createRebootResync(deps) {
   const st = createState();
   const log = deps.log || (() => {});
@@ -106,6 +134,11 @@ function createRebootResync(deps) {
     st.passes = [now, now + SECOND_PASS_MS];
     st.lines = null;
     st.passNo = 0;
+    // La lista de dispositivos se guarda ahora, antes de que el router reporte la de su configuración vieja.
+    st.bindings = [];
+    if (deps.getRouterBindings) {
+      try { st.bindings = (await deps.getRouterBindings()) || []; } catch (_) { st.bindings = []; }
+    }
     log(`[Recarga] reinicio del router detectado (arranque ${new Date(bootAt).toISOString()}); recargando fichas`);
     deps.setDoc(BOOT_DOC, { boot_at: new Date(bootAt).toISOString(), detected_at: new Date(now).toISOString(), resync_pending: true }, { merge: true }).catch(() => {});
     return true;
@@ -126,9 +159,10 @@ function createRebootResync(deps) {
       try {
         const { vouchers, plansById } = await loadVouchers();
         const r = buildResyncLines(vouchers, { isExpired: deps.isExpired, resolveProfile: deps.resolveProfile, plansById }, now);
-        st.lines = r.lines;
+        const bl = buildBindingLines(st.bindings);
+        st.lines = bl.concat(r.lines);
         st.passNo += 1;
-        log(`[Recarga] pasada ${st.passNo}: ${r.creates} altas, ${r.removes} bajas, ${r.skipped} omitidas`);
+        log(`[Recarga] pasada ${st.passNo}: ${bl.length} dispositivos, ${r.creates} altas, ${r.removes} bajas, ${r.skipped} omitidas`);
       } catch (e) {
         log(`[Recarga] no se pudo preparar: ${e.message}`);
         st.passes[0] = now + 60_000; // reintento en 1 min
@@ -147,4 +181,4 @@ function createRebootResync(deps) {
   return { observe, nextChunk, _state: st };
 }
 
-module.exports = { parseUptimeSec, buildResyncLines, createRebootResync, CHUNK, SECOND_PASS_MS };
+module.exports = { parseUptimeSec, buildResyncLines, buildBindingLines, createRebootResync, CHUNK, SECOND_PASS_MS };

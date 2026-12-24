@@ -58,6 +58,12 @@ const rebootResync = createRebootResync({
   getPlansLive: () => getPlansLive({ db: getDb() }),
   isExpired: isVoucherExpiredSSOT,
   resolveProfile: resolveEffectiveProfileName,
+  // Última lista de ip-binding que reportó el router (se vuelve a crear tras un reinicio).
+  getRouterBindings: async () => {
+    const d = await getDoc('/telemetry/mikrotik_bindings');
+    if (!d || !d.items_json) return [];
+    try { const items = JSON.parse(d.items_json); return Array.isArray(items) ? items : []; } catch (_) { return []; }
+  },
   log: (m) => console.log(m),
 });
 
@@ -1526,7 +1532,8 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   let healthRsc = '';
   try {
     // Tras entregar bindings, asegurar enseguida su salida a internet; si no, cada 10 min (se recupera tras un apagón).
-    const touchedBindings = rscCommands.includes('\n/ip hotspot ip-binding\n');
+    // También cuenta la recarga tras un reinicio: así las reglas de exentos y la lista se rehacen enseguida.
+    const touchedBindings = rscCommands.includes('\n/ip hotspot ip-binding\n') || resyncRsc.includes('/ip hotspot ip-binding add');
     if (routerHealth.exemptDue(touchedBindings)) healthRsc += '\n' + routerHealth.buildExemptRules();
     const healthBase = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
     const storageDue = routerHealth.storageReportDue();
