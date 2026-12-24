@@ -50,7 +50,7 @@ const {
   isVoucherExpiredSSOT,
 } = require('../services/firestore-store');
 const { createRebootResync } = require('../services/mikrotik-reboot-resync');
-const { createDiskRecovery } = require('../services/mikrotik-disk-recovery');
+const { createDiskRecovery, parseStep, DISTINCT_RULES } = require('../services/mikrotik-disk-recovery');
 
 const router = Router();
 
@@ -1086,6 +1086,24 @@ router.get('/sync/storage', async (req, res) => {
   return res.send('# ok\n');
 });
 
+let _touchedPending = false; // se tocaron bindings en un SYNC que no podía llevar las reglas de los equipos
+
+// GET /api/mikrotik/sync/disk-step — Resultado de un paso de limpieza del disco (el siguiente sale en el próximo SYNC)
+let _lastDiskStepSavedAt = 0;
+router.get('/sync/disk-step', async (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let step;
+  try { step = parseStep(req.query); } catch (_) { return res.status(400).send('# invalid\n'); }
+  diskRecovery.onStep(step);
+  const now = Date.now();
+  if (step.n > DISTINCT_RULES && now - _lastDiskStepSavedAt >= 60_000 && hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    _lastDiskStepSavedAt = now;
+    try { await setDoc('/telemetry/mikrotik_storage', { ...diskRecovery.summary(), v1_rules: step.n - Math.max(step.r, 0), free_hdd: step.f, disk_step_at: new Date(now).toISOString() }, { merge: true }); } catch (e) { console.warn('[Disco] Firestore:', e.message); }
+  }
+  return res.send('# ok\n');
+});
+
 // POST /api/mikrotik/sync/bindings-report — Lista real de ip-binding del router (para el panel; 1 cada 10 s como máximo)
 let _lastBindingsReportAt = 0;
 router.post('/sync/bindings-report', async (req, res) => {
@@ -1175,13 +1193,14 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     try {
       rebooted = await rebootResync.observe(uptime);
-      if (rebooted) routerHealth.forceStorageReport();
-      // En el primer SYNC tras un reinicio va antes la revisión del disco; la recarga empieza en el siguiente (5 s).
-      if (!(rebooted && diskRecovery.onReboot())) resyncRsc = await rebootResync.nextChunk();
+      if (rebooted) { routerHealth.forceStorageReport(); diskRecovery.onReboot(); }
+      // Recién arrancado, la recarga espera el resultado de la revisión del disco (máximo 2 min).
+      if (!diskRecovery.holdReload()) resyncRsc = await rebootResync.nextChunk();
     } catch (eR) { console.error('[Recarga] error:', eR.message); }
   }
-  const diskRsc = diskRecovery.nextRsc();
-  if (diskRecovery.takeReportRequest()) routerHealth.forceStorageReport(); // al terminar una pasada, confirmar enseguida
+  let diskRsc = '';
+  try { diskRsc = diskRecovery.nextRsc({ apiBase: process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com', token: activeSyncToken }); } catch (eD) { console.error('[Disco] no se pudo preparar:', eD.message); }
+  if (diskRecovery.takeDone()) routerHealth.forceAfterCleanup(); // reglas de los equipos y reportes, enseguida
   let migProbeRsc = '';
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();
@@ -1563,14 +1582,20 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     // Tras entregar bindings, asegurar enseguida su salida a internet; si no, cada 10 min (se recupera tras un apagón).
     // También cuenta la recarga tras un reinicio: así las reglas de exentos y la lista se rehacen enseguida.
     const touchedBindings = rscCommands.includes('\n/ip hotspot ip-binding\n') || resyncRsc.includes('/ip hotspot ip-binding add');
-    if (routerHealth.exemptDue(touchedBindings)) healthRsc += '\n' + buildEquipmentRules() + '\n' + routerHealth.buildExemptRules();
+    if (touchedBindings) _touchedPending = true;
+    // Una cosa pesada por SYNC: con las reglas viejas repetidas estas consultas se acumulan sin terminar, así que van después
+    // de la limpieza del disco; y no viajan con una tanda de recarga, para que la respuesta no pase de 64 KB.
+    const libre = !diskRecovery.busy() && !resyncRsc;
+    const touched = libre && _touchedPending;
+    if (libre) _touchedPending = false;
+    if (libre && routerHealth.exemptDue(touched)) healthRsc += '\n' + buildEquipmentRules() + '\n' + routerHealth.buildExemptRules();
     const healthBase = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
-    const storageDue = routerHealth.storageReportDue();
+    const storageDue = libre && routerHealth.storageReportDue();
     if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);
-    if (routerHealth.diskReportDue()) healthRsc += '\n' + routerHealth.buildDiskReport(healthBase, activeSyncToken);
+    if (libre && routerHealth.diskReportDue()) healthRsc += '\n' + routerHealth.buildDiskReport(healthBase, activeSyncToken);
     // La lista de dispositivos autorizados va con el reporte y justo después de entregar bindings (el panel la ve enseguida).
     // Recién reiniciado, el router tiene la lista vieja: no se pide hasta recargar la buena.
-    if (routerHealth.bindingsReportDue(touchedBindings, storageDue && !rebooted)) {
+    if (libre && routerHealth.bindingsReportDue(touched, storageDue && !rebooted)) {
       healthRsc += '\n' + routerHealth.buildBindingsReport(healthBase, activeSyncToken);
       healthRsc += '\n' + routerHealth.buildDevicesReport(healthBase, activeSyncToken);
     }

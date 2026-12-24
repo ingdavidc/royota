@@ -8,100 +8,128 @@ const d = require('../src/services/mikrotik-disk-recovery');
 let n = 0;
 const ok = (m) => { n++; console.log('OK', m); };
 const T0 = Date.parse('2026-12-24T04:00:00Z');
-const rep = (free, v1) => ({ free_hdd: free, v1_rules: v1 });
-const esTanda = (x) => /borrar reglas repetidas/.test(x);
-const tandasPara = (v1) => Math.ceil((v1 - d.DISTINCT_RULES) / d.BATCH) + 1;
+const API = 'https://royota-bot.onrender.com';
+const TOK = 'clave-de-prueba-123456';
+const envio = { apiBase: API, token: TOK };
+const paso = (x) => /^# ROYOTA disco: paso de limpieza/.test(x);
+const soloMemoria = (x) => /^# ROYOTA disco: paso de limpieza \(solo en memoria\)/.test(x);
+const quieto = { log: () => {}, now: () => T0 };
 
 // 1. Lo que se envía al router.
 {
-  const r = d.buildRelief();
-  const lineas = r.trim().split('\n').slice(1);
-  assert.equal(lineas.length, 2);
-  for (const l of lineas) assert.match(l, /^:do \{ :if \(\[\/system resource get free-hdd-space\] < 163840\) do=\{ .* \} on-error=\{\}$/, 'cada paso solo si falta espacio, y un fallo no detiene el resto');
-  assert.match(lineas[0], /\/console clear-history/);
-  assert.match(lineas[1], /find where name="auto-before-reset\.backup" or name="flash\/auto-before-reset\.backup"\]; :if \(\[:len \$b\] = 1\) do=\{ \/file remove \$b;/, 'borra solo el respaldo automático viejo, por su nombre exacto');
-  assert.equal((r.match(/\/file remove/g) || []).length, 1);
-  assert.equal((r.match(/:while \(\(\$w < 15\) && \(\[\/system resource get free-hdd-space\] < 163840\)\) do=\{ :delay 2s; :set w \(\$w \+ 1\) \}/g) || []).length, 2, 'espera el espacio, máximo 30 s en cada paso');
-  const b = d.buildDedupe(5);
-  const re = b.match(/and dynamic=no and comment~"([^"]+)"\]/)[1].replace('\\$', '$');
-  const v1 = new RegExp(re);
-  for (let i = 1; i <= 78; i++) assert.ok(v1.test(`ROYOTA checkout drop v1 ${i}`));
-  for (const x of ['ROYOTA checkout drop v1 0', 'ROYOTA checkout drop v1 79', 'ROYOTA checkout drop v1 178', 'ROYOTA checkout drop v1 7x', 'ROYOTA checkout drop v2 7', 'ROYOTA exento 7', 'x ROYOTA checkout drop v1 7']) assert.ok(!v1.test(x), x);
-  assert.match(b, /:foreach i in=\[:pick \$f 0 78\][^\n]*:set d \(\$d \+ 1\)/, 'comprueba que las 78 primeras sean distintas');
-  assert.match(b, /:if \(\$d = 78\) do=\{ \/ip firewall filter remove \[:pick \$f 78 678\] \} else=\{/, 'entonces todas las demás son copias: borra las más viejas, seguidas');
-  assert.match(b, /comment="ROYOTA checkout drop v1 5"\]\n\s+:if \(\[:len \$f\] > 1\) do=\{ \/ip firewall filter remove \[:pick \$f 1 600\] \}/, 'si no, solo copias de una regla, conservando la primera');
-  assert.match(b, /^[^\n]*\n:do \{\n  :if \(\[\/system resource get free-hdd-space\] < 163840\) do=\{ :error "sin espacio/, 'sin espacio para guardar no borra ninguna regla');
-  assert.equal((b.match(/ remove /g) || []).length, 2);
-  assert.equal((b.match(/chain="royota-checkout-filter" and dynamic=no/g) || []).length, 2);
-  for (const bad of [0, 79, 1.5, '1"', null, NaN]) assert.throws(() => d.buildDedupe(bad));
-  for (const x of [r, b]) assert.doesNotMatch(x, /reboot|shutdown|reset-configuration|\/user |password|token/i, 'no reinicia ni toca credenciales');
-  assert.doesNotMatch(b, /\/file/);
-  ok('consigue espacio solo si falta y borra solo copias repetidas de las 78 reglas viejas');
+  const x = d.buildStep(envio);
+  const m = d.buildStep({ ...envio, force: true });
+  const re = new RegExp(x.match(/and dynamic=no and comment~"([^"]+)"\]/)[1].replace('\\$', '$'));
+  for (let i = 1; i <= 78; i++) assert.ok(re.test(`ROYOTA checkout drop v1 ${i}`));
+  for (const c of ['ROYOTA checkout drop v1 0', 'ROYOTA checkout drop v1 79', 'ROYOTA checkout drop v1 178', 'ROYOTA checkout drop v1 7x', 'ROYOTA checkout drop v2 7', 'ROYOTA exento 7', 'x ROYOTA checkout drop v1 7']) assert.ok(!re.test(c), c);
+  for (const s of [x, m]) {
+    assert.equal((s.match(/ filter remove /g) || []).length, 1, 'un solo borrado de reglas');
+    assert.match(s, /\/ip firewall filter remove \$x; :set r \[:len \$x\]/, 'borra solo las copias reunidas');
+    assert.match(s, /find where chain="royota-checkout-filter" and dynamic=no and comment~/, 'solo reglas de esa cadena');
+    assert.match(s, /:while \(\(\$d < 78\) && \(\$p < \$n\) && \(\$p < 600\)\)/, 'busca la primera copia de cada una de las 78');
+    assert.match(s, /:if \(\$d = 78\) do=\{ :set x \(\$x, \[:pick \$f \$p \(\$p \+ \$b\)\]\) \}/, 'solo con las 78 vistas toma lo que sigue');
+    assert.match(s, /\(\$up - \$royotaDisco\) < 4m\)\) do=\{ :error "otro paso en curso" \}/, 'dos pasos no se enciman');
+    assert.match(s, /\n {2}:set royotaDisco ""\n\} on-error=\{\}\n$/, 'suelta el candado también si algo falla');
+    assert.doesNotMatch(s, /reboot|shutdown|reset-configuration|reset-html|\/user |password|\.backup| set \[|\/system (script|scheduler) (add|set|remove)/i, 'no reinicia ni toca usuarios, respaldos o programadores');
+    assert.match(s, /disk-step\?n=" \. \$n \. "&r=" \. \$r \. "&f=" \. \[\/system resource get free-hdd-space\] \. "&h=" \. \$h \. "&a=" \. \$a \. "&p=" \. \$q\) http-header-field="X-Sync-Token:clave-de-prueba-123456" check-certificate=yes output=none/, 'informa el resultado con TLS');
+    assert.ok(!s.includes('token='), 'la clave no va en la dirección');
+    for (const [a, b] of [['{', '}'], ['[', ']'], ['(', ')']]) { const t = s.replace(/"(\\.|[^"\\])*"/g, ''); assert.equal(t.split(a).length, t.split(b).length, `${a}${b} equilibrados`); }
+  }
+  assert.match(x, /:if \(\[\/system resource get free-hdd-space\] < 163840\) do=\{\n\s+:onerror m in=\{ \/console clear-history; :set h 1 \}/, 'libera el historial solo si falta espacio');
+  assert.match(x, /:while \(\(\$h = 1\) && \(\$w < 15\) && \(\[\/system resource get free-hdd-space\] < 163840\)\) do=\{ :delay 2s;/, 'espera el espacio, máximo 30 s');
+  assert.deepEqual(d.SPARE_FILES, ['radvert.html', 'xml/WISPAccessGatewayParam.xsd'], 'solo dos páginas de fábrica que ROYOTA no usa');
+  assert.equal((x.match(/\/file remove/g) || []).length, 1); assert.doesNotMatch(m, /\/file/, 'en memoria no quita archivos');
+  assert.match(x, /:foreach z in=\{"radvert\.html";"xml\/WISPAccessGatewayParam\.xsd"\} do=\{ :if \(\(\[\/system resource get free-hdd-space\] < 163840\) && \(\$v = 0\)\) do=\{/, 'una por vez, solo si todavía falta espacio y ningún perfil muestra anuncios');
+  assert.match(x, /find where name=\("flash\/hotspot\/" \. \$z\) or name=\("hotspot\/" \. \$z\)\]\n\s+:if \(\[:len \$i\] = 1\) do=\{ :do \{ \/file remove \$i;/, 'por su nombre exacto');
+  assert.ok(x.indexOf('clear-history') < x.indexOf('/file remove') && x.indexOf('/file remove') < x.indexOf('filter remove'), 'primero el historial, después la página y al final las reglas');
+  assert.match(x, /:if \(\(\$n > 78\) && \(\$s >= 163840\)\) do=\{/, 'sin espacio para guardar no borra ninguna regla');
+  assert.match(x, /:local b 600; :if \(\$s > 524288\) do=\{ :set b 1200 \}; :if \(\$s > 1048576\) do=\{ :set b 1800 \}/, 'tandas según el espacio libre'); assert.match(m, /:local b 1800; *\n/, 'en memoria el espacio no limita la tanda');
+  assert.doesNotMatch(m, /clear-history/); assert.match(m, /:if \(\(\$n > 78\)\) do=\{/, 'solo en memoria: borra aunque falte espacio');
+  for (const mala of [{ apiBase: 'http://x.co', token: TOK }, { apiBase: API, token: 'a b' }, { apiBase: API, token: '' }, { apiBase: 'https://x.co/"', token: TOK }]) assert.throws(() => d.buildStep(mala));
+  ok('cada paso libera espacio solo si falta y borra solo copias repetidas de las 78 reglas viejas');
 }
-// 2. Espacio.
+// 2. Resultado que envía el router.
 {
-  const r = d.createDiskRecovery();
-  assert.equal(r.nextRsc(T0), '', 'sin reporte no envía nada');
-  r.observe(rep(5_000_000, 78), T0); assert.equal(r.nextRsc(T0), '', 'con espacio no envía nada');
-  r.observe(rep(null, null), T0); assert.equal(r.nextRsc(T0), '', 'un reporte incompleto no dispara nada');
-  r.observe(rep(d.MIN_SPACE, 78), T0); assert.equal(r.nextRsc(T0), '');
-  r.observe(rep(0, 78), T0); const x = r.nextRsc(T0 + 5_000); assert.match(x, /espacio inicial/); assert.ok(!esTanda(x), 'sin reinicio no manda tandas'); assert.equal(r.nextRsc(T0 + 10_000), '', 'una sola vez');
-  r.observe(rep(0, 78), T0 + 15 * 60_000); assert.equal(r.nextRsc(T0 + 15 * 60_000), '', 'no insiste antes de 6 h');
-  r.observe(rep(0, 78), T0 + 7 * 3600_000); assert.match(r.nextRsc(T0 + 7 * 3600_000), /espacio inicial/);
-  assert.equal(r.summary().disk_relief_at, new Date(T0 + 7 * 3600_000).toISOString());
-  ok('con el disco lleno busca espacio una vez cada 6 h como máximo');
+  assert.deepEqual(d.parseStep({ n: '20535', r: '600', f: '315392', h: '1', a: '0', p: '10' }), { n: 20535, r: 600, f: 315392, h: 1, a: 0, p: 10 });
+  assert.deepEqual(d.parseStep({ n: '78' }), { n: 78, r: -1, f: null, h: null, a: 0, p: null });
+  assert.equal(d.parseStep({ n: '78', r: '-1', p: '-1' }).p, null); assert.equal(d.parseStep({ n: '78', h: '9' }).h, null);
+  for (const mal of [{}, { n: '' }, { n: '-1' }, { n: 'x' }, { n: '1.5' }, { n: '9'.repeat(13) }, { n: ['1', '2'] }]) assert.throws(() => d.parseStep(mal), JSON.stringify(mal));
+  ok('valida el resultado de cada paso');
 }
-// 3. Reinicio con la configuración vieja.
+// 3. Un router sano: un solo paso y todo sigue normal.
 {
-  const r = d.createDiskRecovery();
-  assert.equal(r.onReboot(), true);
-  const x = r.nextRsc(T0); assert.match(x, /espacio inicial/); assert.ok(x.indexOf('espacio inicial') < x.indexOf('borrar reglas repetidas') && esTanda(x), 'tras un reinicio, primero el espacio y una tanda');
-  r.observe(rep(270_336, 19_965), T0 + 5_000);
-  assert.equal(r.summary().disk_cleanup, `pasada 1, faltan ${tandasPara(19_965)} tandas`);
-  assert.equal(r.nextRsc(T0 + 10_000), '', 'el primer minuto es para recargar fichas y dispositivos');
-  const seen = []; let t = T0 + d.RELIEF_SETTLE_MS; let pedidos = 0;
-  for (let i = 0; i < 400; i++) { const y = r.nextRsc(t); if (y) { assert.ok(esTanda(y)); seen.push(t); } if (r.takeReportRequest()) { pedidos++; assert.ok(y, 'el reporte sale con la última tanda'); } t += 5_000; }
-  assert.equal(seen.length, tandasPara(19_965)); assert.equal(pedidos, 1, 'pide el reporte una sola vez, al terminar');
-  for (let i = 1; i < seen.length; i++) assert.ok(seen[i] - seen[i - 1] >= d.BATCH_GAP_MS, 'tandas separadas');
-  r.observe(rep(4_300_000, 78), t); assert.equal(r.nextRsc(t), ''); assert.equal(r._state.passes, 0); assert.equal(r.summary().disk_cleanup, '');
-  ok(`tras un reinicio con 20.565 reglas consigue espacio, espera y limpia en ${seen.length} tandas separadas`);
+  const r = d.createDiskRecovery(quieto);
+  assert.equal(r.busy(T0), true, 'al arrancar el servidor todavía no se sabe cómo está el router');
+  assert.ok(paso(r.nextRsc(envio, T0))); assert.equal(r.nextRsc(envio, T0 + 5_000), '', 'espera el resultado');
+  r.onStep({ n: 78, r: 0, f: 4_100_000, h: 0, p: 10 });
+  assert.equal(r.busy(T0 + 6_000), false); assert.equal(r.takeDone(), true); assert.equal(r.takeDone(), false, 'avisa una sola vez');
+  assert.equal(r.nextRsc(envio, T0 + 10_000), ''); assert.equal(r.summary().disk_cleanup, ''); assert.equal(r.summary().disk_relief, ''); assert.equal(r.summary().disk_sched_policies, 10);
+  r.observe({ free_hdd: 4_100_000, v1_rules: 78 }, T0 + 60_000); r.observe({ free_hdd: null, v1_rules: null }, T0 + 60_000); r.observe(null); assert.equal(r.nextRsc(envio, T0 + 61_000), '', 'con todo en orden no envía nada más');
+  ok('con el router sano envía un solo paso');
 }
-// 4. No insiste sin fin; vuelve a intentar al liberar espacio o en el siguiente reinicio.
+// 4. Limpieza completa: cada resultado pide el siguiente paso; mientras tanto, nada pesado.
 {
-  const r = d.createDiskRecovery(); let t = T0; let tandas = 0;
-  r.observe(rep(0, 9_000), t); r.nextRsc(t); t += d.RELIEF_SETTLE_MS;
-  for (let k = 0; k < 6; k++) { r.observe(rep(5_000, 9_000), t); for (let i = 0; i < 40; i++) { if (r.nextRsc(t)) tandas++; t += d.BATCH_GAP_MS; } }
-  assert.equal(tandas, tandasPara(9_000) * d.MAX_PASSES, 'como máximo 3 pasadas si no hay dónde guardar');
-  t = T0 + 7 * 3600_000; r.observe(rep(5_000, 9_000), t); assert.ok(!esTanda(r.nextRsc(t))); assert.ok(esTanda(r.nextRsc(t + d.RELIEF_SETTLE_MS)), 'a las 6 h busca espacio e intenta de nuevo');
-  r.onReboot(); assert.ok(esTanda(r.nextRsc(t + 3600_000))); r.observe(rep(5_000_000, 9_000), t + 3600_000); assert.ok(esTanda(r.nextRsc(t + 3600_000 + d.RELIEF_SETTLE_MS)));
-  ok('máximo 3 pasadas por cada vez que se busca espacio');
+  const r = d.createDiskRecovery(quieto); r.onReboot(T0);
+  assert.equal(r.holdReload(T0), true, 'la recarga espera el primer resultado');
+  let v = 20_535; let t = T0; let pasos = 0;
+  while (r.busy(t) && pasos < 100) {
+    assert.ok(paso(r.nextRsc(envio, t)), 'el siguiente paso sale en el SYNC que sigue al resultado');
+    pasos++; t += 30_000; const b = v > 78 ? Math.min(600, v - 78) : 0; r.onStep({ n: v, r: b, f: 300_000, h: pasos === 1 ? 1 : 0, p: 10 }); v -= b;
+    if (pasos === 1) { assert.equal(r.holdReload(t), false); assert.equal(r.summary().disk_cleanup, 'faltan 19857 repetidas'); assert.equal(r.summary().disk_relief, 'historial liberado'); }
+    t += 5_000;
+  }
+  assert.equal(v, 78); assert.equal(pasos, Math.ceil((20_535 - 78) / 600) + 1); assert.equal(r.takeDone(), true); assert.equal(r.nextRsc(envio, t), '');
+  assert.equal(r.summary().disk_relief, 'historial liberado', 'recuerda qué pasó con el historial');
+  ok(`limpia 20.535 reglas en ${pasos} pasos seguidos`);
 }
-// 5. Un reporte en medio de la limpieza no la reinicia, y uno sin repetidas la termina.
+// 5. Pasos o resultados que se pierden.
 {
-  const r = d.createDiskRecovery(); r.observe(rep(5_000_000, 20_565), T0); let t = T0;
-  for (let i = 0; i < 10; i++) { assert.ok(esTanda(r.nextRsc(t))); t += d.BATCH_GAP_MS; }
-  r.observe(rep(5_000_000, 14_000), t); assert.equal(r._state.left, tandasPara(20_565) - 10); assert.equal(r._state.passes, 1);
-  r.observe(rep(5_000_000, 78), t); assert.equal(r.nextRsc(t), '', 'sin repetidas no envía más');
-  ok('un reporte a mitad de la limpieza la deja continuar, y uno limpio la termina');
+  const r = d.createDiskRecovery(quieto); r.onReboot(T0);
+  assert.ok(paso(r.nextRsc(envio, T0))); assert.equal(r.nextRsc(envio, T0 + d.RESEND_MS - 1), ''); assert.ok(paso(r.nextRsc(envio, T0 + d.RESEND_MS)), 'sin resultado se repite');
+  assert.equal(r.holdReload(T0 + d.RELOAD_HOLD_MS - 1), true); assert.equal(r.holdReload(T0 + d.RELOAD_HOLD_MS), false, 'la recarga no espera más de 2 min');
+  assert.equal(r.busy(T0 + d.NO_RESULT_MS - 1), true); assert.equal(r.busy(T0 + d.NO_RESULT_MS), false, 'sin ningún resultado, lo demás sigue a los 10 min');
+  assert.ok(paso(r.nextRsc(envio, T0 + d.NO_RESULT_MS + 60_000)), 'y los pasos se siguen intentando');
+  let t = T0 + d.NO_RESULT_MS + 61_000; r.onStep({ n: 5_000, r: 600, f: 300_000 }); assert.equal(r.busy(t), true, 'con repetidas confirmadas vuelve a esperar');
+  assert.ok(paso(r.nextRsc(envio, t))); assert.equal(r.nextRsc(envio, t + d.RESEND_NEXT_MS - 1), '', 'un paso puede tardar más de un minuto'); assert.ok(paso(r.nextRsc(envio, t + d.RESEND_NEXT_MS)));
+  assert.equal(r.nextRsc(envio, T0 + d.MAX_ACTIVE_MS + 1), ''); assert.equal(r.busy(T0 + d.MAX_ACTIVE_MS + 1), false, 'máximo una hora'); assert.equal(r.takeDone(), true);
+  r.onStep({ n: 4_000, r: 0, f: 0 }); assert.equal(r.nextRsc(envio, T0 + d.MAX_ACTIVE_MS + 2), '', 'un resultado atrasado no reactiva nada');
+  ok('repite lo que se pierde y no detiene lo demás sin necesidad');
 }
-// 6. Interruptor.
+// 6. Sin espacio para guardar.
+{
+  const r = d.createDiskRecovery(quieto); let t = T0;
+  for (let i = 1; i <= d.NO_SPACE_TRIES; i++) { const x = r.nextRsc(envio, t); assert.ok(paso(x) && !soloMemoria(x), `intento ${i}`); r.onStep({ n: 20_535, r: 0, f: 0, h: 1, p: 10 }); t += 40_000; }
+  assert.ok(soloMemoria(r.nextRsc(envio, t)), 'a los tres intentos limpia en memoria'); r.onStep({ n: 20_535, r: 600, f: 0, h: 0, p: 10 }); assert.match(r.summary().disk_cleanup, /faltan 19857 repetidas, solo en memoria/);
+  r.onReboot(t); assert.ok(!soloMemoria(r.nextRsc(envio, t)), 'en el siguiente arranque vuelve a intentar guardar');
+  const g = d.createDiskRecovery(quieto); g.nextRsc(envio, T0); g.onStep({ n: 20_535, r: 600, f: 192_512, h: d.RELIEF.DENIED, a: 1, p: 3 }); assert.ok(!soloMemoria(g.nextRsc(envio, T0 + 5_000)), 'con permisos limitados consigue el espacio de otra forma y sigue guardando');
+  assert.equal(g.summary().disk_relief, 'el router negó liberar el historial; páginas sin uso quitadas: 1'); assert.equal(g.summary().disk_sched_policies, 3);
+  const h = d.createDiskRecovery(quieto); h.nextRsc(envio, T0); h.onStep({ n: 20_535, r: 0, f: 100_000, h: 1 }); h.nextRsc(envio, T0 + 5_000); h.onStep({ n: 20_535, r: 600, f: 300_000, h: 1 }); assert.equal(h._state.noSpace, 0); assert.ok(!soloMemoria(h.nextRsc(envio, T0 + 10_000)), 'si consigue espacio sigue guardando');
+  ok('sin espacio limpia solo en memoria, y vuelve a intentar guardar en el siguiente arranque');
+}
+// 7. Reportes de memoria periódicos.
+{
+  const r = d.createDiskRecovery(quieto); const sano = (t) => { r.nextRsc(envio, t); r.onStep({ n: 78, r: 0, f: 5_000_000 }); r.takeDone(); }; sano(T0);
+  let t = T0 + 3_600_000; r.observe({ free_hdd: 0, v1_rules: 78 }, t); assert.equal(r.busy(t), false, 'liberó el historial hace menos de 6 h');
+  t = T0 + d.RELIEF_EVERY_MS; r.observe({ free_hdd: 0, v1_rules: 78 }, t); assert.ok(paso(r.nextRsc(envio, t)), 'con el disco lleno lo intenta cada 6 h'); r.onStep({ n: 78, r: 0, f: 0, h: 1 }); r.observe({ free_hdd: 0, v1_rules: 78 }, t + 60_000); assert.equal(r.nextRsc(envio, t + 60_000), '');
+  r.observe({ free_hdd: d.MIN_SPACE, v1_rules: 78 }, t + 2 * d.RELIEF_EVERY_MS); assert.equal(r.nextRsc(envio, t + 2 * d.RELIEF_EVERY_MS), '', 'con 160 KB o más no hace falta');
+  for (let i = 0; i < d.MAX_SESSIONS; i++) { r.observe({ free_hdd: 0, v1_rules: 9_000 }, t); assert.equal(r.busy(t), true); sano(t); }
+  r.observe({ free_hdd: 0, v1_rules: 9_000 }, t); assert.equal(r.busy(t), false, 'máximo 3 limpiezas por arranque'); r.onReboot(t); assert.equal(r.busy(t), true, 'un reinicio empieza de nuevo');
+  ok('un reporte con repetidas reinicia la limpieza, sin insistir sin fin');
+}
+// 8. Interruptor.
 {
   process.env.ENABLE_DISK_RECOVERY = 'false';
-  const r = d.createDiskRecovery(); assert.equal(r.onReboot(), false); r.observe(rep(0, 20_565), T0); assert.equal(r.nextRsc(T0 + 3600_000), '');
+  const r = d.createDiskRecovery(quieto); r.onReboot(T0); r.observe({ free_hdd: 0, v1_rules: 20_535 }, T0);
+  assert.equal(r.nextRsc(envio, T0), ''); assert.equal(r.busy(T0), false); assert.equal(r.holdReload(T0), false);
   delete process.env.ENABLE_DISK_RECOVERY;
   ok('ENABLE_DISK_RECOVERY=false lo apaga');
 }
-// 7. Conexión con el SYNC.
+// 9. Integración en la ruta.
 {
-  const src = fs.readFileSync(path.join(__dirname, '../src/routes/mikrotik.js'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(src, /diskRecovery\.observe\(report, now\);/);
-  assert.match(src, /rebooted = await rebootResync\.observe\(uptime\);\n\s+if \(rebooted\) routerHealth\.forceStorageReport\(\);/);
-  assert.match(src, /if \(!\(rebooted && diskRecovery\.onReboot\(\)\)\) resyncRsc = await rebootResync\.nextChunk\(\);/);
-  assert.match(src, /const diskRsc = diskRecovery\.nextRsc\(\);\n\s+if \(diskRecovery\.takeReportRequest\(\)\) routerHealth\.forceStorageReport\(\);/, 'al terminar una pasada se pide el reporte');
-  assert.match(src, /bindingsReportDue\(touchedBindings, storageDue && !rebooted\)/, 'recién reiniciado no reporta la lista vieja de dispositivos');
-  assert.match(src, /const fullRsc = \(\(diskRsc \? diskRsc \+ '\\n' : ''\) \+ rscCommands/, 'la revisión del disco va primero');
-  const h = require('../src/services/mikrotik-router-health'); h._reset();
-  assert.equal(h.storageReportDue(T0), true); assert.equal(h.storageReportDue(T0 + 60_000), false); h.forceStorageReport(); assert.equal(h.storageReportDue(T0 + 65_000), true);
-  ok('el reporte sale enseguida tras un reinicio y la revisión del disco va antes que la recarga');
+  const src = fs.readFileSync(path.join(__dirname, '../src/routes/mikrotik.js'), 'utf8');
+  assert.match(src, /const fullRsc = \(\(diskRsc \? [^;]*rscCommands/, 'el paso del disco va de primero');
+  assert.match(src, /router\.get\('\/sync\/disk-step', async \(req, res\) => \{\s+res\.setHeader\('Content-Type', 'text\/plain'\);\s+if \(!verifySyncToken\(req\)\) return res\.status\(403\)/, 'el resultado exige la clave del SYNC');
+  for (const f of ['routerHealth.exemptDue(', 'routerHealth.storageReportDue(', 'routerHealth.diskReportDue(', 'routerHealth.bindingsReportDue(']) assert.ok(src.includes('libre && ' + f), `${f} espera a que termine la limpieza`);
+  ok('la ruta envía el paso primero y nada pesado mientras limpia');
 }
-console.log(`${n} grupos de pruebas OK`);
+console.log(`\n${n} grupos OK`);

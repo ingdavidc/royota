@@ -25,6 +25,8 @@ const exemptEnabled = () => String(process.env.ENABLE_EXEMPT_FIREWALL || 'true')
 
 // Tras un reinicio del router el reporte sale en el siguiente SYNC, sin esperar los 15 min.
 function forceStorageReport() { lastStorageAt = 0; }
+// Al terminar la limpieza del disco: reglas de los equipos autorizados y reportes en el mismo SYNC.
+function forceAfterCleanup() { lastStorageAt = 0; lastExemptAt = 0; }
 
 function storageReportDue(now = Date.now()) {
   if (now - lastStorageAt < STORAGE_EVERY_MS) return false;
@@ -355,7 +357,7 @@ function buildExemptRules(enabled = exemptEnabled()) {
 
 module.exports = {
   forceStorageReport,
-  storageReportDue, exemptDue, bindingsReportDue, exemptEnabled, buildStorageReport, parseStorageReport, buildExemptRules,
+  storageReportDue, forceAfterCleanup, exemptDue, bindingsReportDue, exemptEnabled, buildStorageReport, parseStorageReport, buildExemptRules,
   buildBindingsReport, parseBindingsReport, buildDevicesReport, parseDevicesReport,
   diskReportDue, buildDiskReport, parseDiskReport,
   EXEMPT_PREFIX, MAX_EXEMPT,
