@@ -107,17 +107,19 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
   - El panel guarda un documento por MAC, con el mismo id que usa el servidor. La tabla muestra una fila por cada pareja MAC + IP y oculta los documentos repetidos. Al borrar, avisa si la MAC tiene varios registros, porque el router los quita todos, y borra también los otros documentos de esa MAC.
 - **Estado de conexión de los equipos autorizados.** El router envía este reporte junto con la lista de dispositivos, por `POST /api/mikrotik/sync/devices-report`. El script es de solo lectura.
   - Por cada MAC de ip-binding, una sola vez aunque tenga varios registros, informa:
-    - la IP y la interfaz que ve en ARP;
-    - el préstamo DHCP: IP, estado y nombre del equipo;
-    - si el hotspot lo trata como `bypassed` o `authorized`.
-  - Además informa hasta 20 equipos que el router ve en ARP con el mismo fabricante (los primeros 3 bytes de la MAC) que alguna MAC autorizada, pero que no están autorizados. Sirve para detectar una MAC mal escrita.
-  - El nombre que pone el equipo y la interfaz se sanean en el router y otra vez en el servidor. El servidor guarda el resultado en `telemetry/mikrotik_devices`, en los campos de texto JSON `items_json` y `near_json`.
-  - El panel muestra el estado en cada fila:
+    - la IP, la interfaz y el estado que ve en ARP;
+    - el préstamo DHCP: IP, estado, nombre del equipo, si es dinámico y la última señal (`last-seen`);
+    - el host del hotspot: IP, `bypassed`, `authorized` y tiempo sin tráfico;
+    - si tiene su regla `ROYOTA exento` y cuántos paquetes ha dejado pasar.
+  - Además informa los servidores DHCP con sus rangos, el hotspot, las reservas DHCP y hasta 20 equipos que el router ve en ARP con el mismo fabricante (los primeros 3 bytes de la MAC) que alguna MAC autorizada, pero que no están autorizados. Esto último sirve para detectar una MAC mal escrita.
+  - Los nombres se sanean en el router y otra vez en el servidor. El servidor guarda el resultado en `telemetry/mikrotik_devices`, en los campos de texto JSON `items_json`, `near_json` y `net_json`.
+  - El panel solo dice «Conectado» si el hotspot tiene activo el equipo o si su ARP está en `reachable`. El ARP y el préstamo DHCP duran horas después de que el equipo se va, así que por sí solos no cuentan. En cada fila muestra:
     - «Conectado · navega sin PIN»;
-    - «Conectado con IP X: este registro pide la IP Y y no se aplica»: con IP, el binding solo aplica si coinciden la MAC y la IP;
-    - «Conectado, pero el router aún no lo deja pasar»;
-    - «No se ve conectado ahora».
+    - «Conectado · entró con ficha»;
+    - «Conectado con la IP X, pero este registro pide la Y», porque un registro con IP solo aplica si coinciden la MAC y la IP;
+    - «No está conectado ahora», con la última señal si se conoce.
   - Los equipos parecidos aparecen en una nota debajo de la tabla. Pruebas: `node scripts/test-salud-router.cjs` y, con el emulador, `node scripts/test-lista-bindings-ruta.cjs`.
+- **Uso del disco.** Al arrancar el servidor y luego cada 6 horas, el router envía a `POST /api/mikrotik/sync/disk-report` la lista de archivos con su tamaño, los paquetes instalados, las funciones que escriben en flash y los últimos avisos del disco. El script es de solo lectura y no envía el contenido de los archivos. El resultado queda en `telemetry/mikrotik_disk`.
 - Pruebas: `node scripts/test-salud-router.cjs`. El laboratorio CHR aplica los scripts reales con el disco virtual desechable.
 - **Recarga de fichas tras un reinicio del router.** Si el router no pudo guardar su configuración (por ejemplo, con la flash llena), al reiniciar vuelve a una copia vieja: pierde las fichas creadas después y recupera las que ya se habían quitado. Por eso, en cada SYNC el servidor calcula la hora de arranque del router a partir del uptime y la guarda en `telemetry/mikrotik_boot`. Si esa hora avanza más de 2 minutos, el router se reinició. Entonces el servidor reenvía, en tandas de 80 líneas, dos cosas:
   - el alta idempotente de las fichas vigentes (`available`, `sold` y `active` sin vencer). Las activas se recrean solo con el tiempo que les queda, y las fichas que ya existen en el router no se modifican;

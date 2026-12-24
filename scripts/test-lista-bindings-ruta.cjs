@@ -61,6 +61,19 @@ const ok = (m) => console.log('OK', m);
     assert.equal(JSON.parse(dd.items_json)[0].arp_ip, '192.168.20.57');
     assert.equal(JSON.parse(dd.near_json)[0].mac, '70:85:6C:EF:7B:33');
     ok('5. El estado de conexión solo se acepta con el token del router y se guarda validado');
+
+    const urlK = url.replace('/bindings-report', '/disk-report');
+    const postK = async (token, body) => (await fetch(urlK, { method: 'POST', headers: { 'Content-Type': 'text/plain', ...(token ? { 'X-Sync-Token': token } : {}) }, body })).status;
+    const disco = 'v1\nF|flash/viejo.backup|24825|.backup file|2026-11-01 10:00:00\nP|routeros|7.25.1|12000000|false\nX|certificados|2\n';
+    assert.ok([401, 403].includes(await postK('', disco)));
+    assert.equal(await postK(TOK, 'hola'), 400);
+    assert.equal(await getDoc('/telemetry/mikrotik_disk'), null);
+    assert.equal(await postK(TOK, disco), 200);
+    const dk = await getDoc('/telemetry/mikrotik_disk');
+    assert.equal(JSON.parse(dk.files_json)[0].name, 'flash/viejo.backup');
+    assert.equal(JSON.parse(dk.packages_json)[0].name, 'routeros');
+    assert.equal(JSON.parse(dk.info_json).certificados, '2');
+    ok('6. El uso del disco solo se acepta con el token del router y se guarda validado');
   } finally { srv.close(); }
   setTimeout(() => process.exit(process.exitCode || 0), 200);
 })().catch((e) => { console.error('FALLO', e && e.stack || e); process.exit(1); });

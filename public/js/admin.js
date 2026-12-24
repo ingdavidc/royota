@@ -2311,14 +2311,35 @@ function routerStatusFor(item) {
 // Conexión actual del equipo según el router (null = sin reporte o equipo que no está en el router)
 function connectionStatusFor(item, dev) {
   if (!dev) return null;
-  var ip = dev.host_ip || dev.arp_ip || (dev.lease_status === 'bound' ? dev.lease_ip : '');
-  if (!ip) return { text: '⚪ No se ve conectado ahora', color: '#8ba3b8' };
-  if (item.address && ip !== item.address) {
-    return { text: '🟠 Conectado con IP ' + ip + ': este registro pide la IP ' + item.address + ' y no se aplica', color: '#ffb84d' };
+  // El router recuerda la última IP de un equipo (ARP y DHCP) horas después de que se va.
+  // Solo está conectado si el hotspot lo tiene activo o si responde en la red en ese momento.
+  var ip = dev.host_ip || (dev.arp_status === 'reachable' ? dev.arp_ip : '');
+  if (!ip) {
+    var seen = dev.lease_seen && dev.lease_seen !== 'never' ? routerDurationText(dev.lease_seen) : '';
+    return { text: '⚪ No está conectado ahora' + (seen ? ' · última señal hace ' + seen : ''), color: '#8ba3b8' };
   }
+  if (item.type === 'blocked') return { text: '🔴 Conectado (IP ' + ip + ') · bloqueado', color: '#ff6b6b' };
   if (dev.bypassed) return { text: '🟢 Conectado (IP ' + ip + ') · navega sin PIN', color: '#3ddc84' };
   if (dev.authorized) return { text: '🟢 Conectado (IP ' + ip + ') · entró con ficha', color: '#3ddc84' };
-  return { text: '🟠 Conectado (IP ' + ip + '), pero el router aún no lo deja pasar', color: '#ffb84d' };
+  if (item.address && ip !== item.address) {
+    return { text: '🟠 Conectado con la IP ' + ip + ', pero este registro pide la ' + item.address + ': el router le pide ficha', color: '#ffb84d' };
+  }
+  return { text: '🟠 Conectado (IP ' + ip + '), pero el router todavía le pide ficha', color: '#ffb84d' };
+}
+
+// Duración de RouterOS ("1d2h3m4s" o "02:03:04") en palabras, con la unidad más grande.
+function routerDurationText(t) {
+  t = String(t || '');
+  var u = /^(?:(\d+)w)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(t);
+  var c = /^(?:(\d+)w)?(?:(\d+)d)?(\d+):(\d+):(\d+)$/.exec(t);
+  var m = t && (u || c);
+  if (!m) return '';
+  var s = (m[1] || 0) * 604800 + (m[2] || 0) * 86400 + (m[3] || 0) * 3600 + (m[4] || 0) * 60 + (m[5] || 0) * 1;
+  var say = function(n, one, many) { return n + ' ' + (n === 1 ? one : many); };
+  if (s < 60) return 'menos de 1 minuto';
+  if (s < 3600) return say(Math.floor(s / 60), 'minuto', 'minutos');
+  if (s < 86400) return say(Math.floor(s / 3600), 'hora', 'horas');
+  return say(Math.floor(s / 86400), 'día', 'días');
 }
 
 // Equipos del mismo fabricante conectados que no están autorizados (ayuda a detectar una MAC mal escrita)

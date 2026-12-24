@@ -1111,8 +1111,26 @@ router.post('/sync/devices-report', async (req, res) => {
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
     // setDoc guarda listas como texto JSON: el panel lee items_json y near_json.
     try {
-      await setDoc('/telemetry/mikrotik_devices', { items_json: JSON.stringify(rep.items), near_json: JSON.stringify(rep.near), count: rep.items.length, reported_at: new Date(now).toISOString() });
+      await setDoc('/telemetry/mikrotik_devices', { items_json: JSON.stringify(rep.items), near_json: JSON.stringify(rep.near), net_json: JSON.stringify(rep.net), count: rep.items.length, reported_at: new Date(now).toISOString() });
     } catch (e) { console.warn('[RouterHealth] Firestore dispositivos:', e.message); }
+  }
+  return res.send('# ok\n');
+});
+
+// POST /api/mikrotik/sync/disk-report — Qué ocupa el disco del router (solo lectura; 1 cada 60 s como máximo)
+let _lastDiskReportAt = 0;
+router.post('/sync/disk-report', async (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let rep;
+  try { rep = routerHealth.parseDiskReport(typeof req.body === 'string' ? req.body : ''); } catch (_) { return res.status(400).send('# invalid\n'); }
+  const now = Date.now();
+  if (now - _lastDiskReportAt < 60_000) return res.send('# ok\n');
+  _lastDiskReportAt = now;
+  if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    try {
+      await setDoc('/telemetry/mikrotik_disk', { files_json: JSON.stringify(rep.files), packages_json: JSON.stringify(rep.packages), info_json: JSON.stringify(rep.info), log_json: JSON.stringify(rep.log), reported_at: new Date(now).toISOString() });
+    } catch (e) { console.warn('[RouterHealth] Firestore disco:', e.message); }
   }
   return res.send('# ok\n');
 });
@@ -1538,6 +1556,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     const healthBase = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
     const storageDue = routerHealth.storageReportDue();
     if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);
+    if (routerHealth.diskReportDue()) healthRsc += '\n' + routerHealth.buildDiskReport(healthBase, activeSyncToken);
     // La lista de dispositivos autorizados va con el reporte y justo después de entregar bindings (el panel la ve enseguida).
     if (routerHealth.bindingsReportDue(touchedBindings, storageDue)) {
       healthRsc += '\n' + routerHealth.buildBindingsReport(healthBase, activeSyncToken);

@@ -156,7 +156,7 @@ assert.match(dr, /\/tool fetch url="https:\/\/royota-bot\.onrender\.com\/api\/mi
 assert.match(dr, /check-certificate=yes output=none/);
 assert.match(dr, /\[:len \$d\] < 9000/, 'tope de tamaño');
 assert.match(dr, /:if \(\$n < 20\)/, 'máximo 20 equipos parecidos');
-assert.match(dr, /host-name\] re="\[A-Za-z0-9\._-\]"\]/, 'el nombre que pone el equipo se sanea en el router');
+assert.match(dr, /s=\[:tostr \[\/ip dhcp-server lease get \$x host-name\]\] re="\[A-Za-z0-9\._-\]"\]/, 'el nombre que pone el equipo se sanea en el router');
 assert.throws(() => h.buildDevicesReport('http://x.com', TOKEN));
 const dv = h.parseDevicesReport([
   'v1',
@@ -176,5 +176,62 @@ assert.deepEqual([dv.items[2].arp_ip, dv.items[2].arp_iface, dv.items[2].lease_s
 assert.deepEqual(dv.near, [{ mac: '70:85:6C:EF:7B:33', arp_ip: '192.168.20.58', arp_iface: 'bridge-hotspot', host_name: 'RAP2266' }]);
 assert.throws(() => h.parseDevicesReport('hola'));
 ok('el estado de conexión es solo lectura, usa TLS verificado y se valida al recibirlo');
+
+// 9. Estado v2: presencia real y datos del DHCP.
+const d2 = h.parseDevicesReport([
+  'v2',
+  'B|70:85:6C:EF:7B:32|192.168.23.250|bridge-hotspot|192.168.23.250|bound|RAP62-OD|192.168.23.250|true|false|reachable|true|57s|00:00:01|1|31',
+  'B|50:F4:EB:69:61:86|192.168.20.8|bridge-hotspot|192.168.20.8|bound||||false|stale|false|5h3m2s||1|900',
+  'B|AA:BB:CC:DD:EE:04|1.1.1.1|x|||||true|true',
+  'D|dhcp-hotspot|bridge-hotspot|01:00:00|192.168.20.10-192.168.23.250|false',
+  'D|malo;|x|1h|$(rm)|false',
+  'H|hotspot1|bridge-hotspot|pool-hotspot|1|5m|none',
+  'K|74:08:AA:0A:68:5A|192.168.20.2|waiting|false',
+  'K|74:08:AA:0A:68:5A|192.168.20.3|waiting|false',
+].join('\n'));
+assert.equal(d2.items.length, 2, 'en v2 se exige el ancho completo');
+assert.deepEqual([d2.items[0].arp_status, d2.items[0].lease_dynamic, d2.items[0].lease_seen, d2.items[0].host_idle, d2.items[0].exempt_rule, d2.items[0].exempt_packets], ['reachable', true, '57s', '00:00:01', 1, 31]);
+assert.deepEqual(d2.net.dhcp[0], { name: 'dhcp-hotspot', iface: 'bridge-hotspot', lease_time: '01:00:00', ranges: '192.168.20.10-192.168.23.250', disabled: false });
+assert.deepEqual([d2.net.dhcp[1].name, d2.net.dhcp[1].ranges], ['', ''], 'texto inesperado queda vacío');
+assert.deepEqual(d2.net.hotspot[0], { name: 'hotspot1', iface: 'bridge-hotspot', pool: 'pool-hotspot', per_mac: '1', idle: '5m', keepalive: 'none' });
+assert.deepEqual(d2.net.static_leases, [{ mac: '74:08:AA:0A:68:5A', ip: '192.168.20.2', status: 'waiting', disabled: false }]);
+ok('el estado v2 trae presencia real y la configuración del DHCP, validados');
+
+// 10. El panel no llama conectado a un equipo que solo dejó rastro en el ARP o en el DHCP.
+const adminJs = require('fs').readFileSync(require('path').join(__dirname, '../public/js/admin.js'), 'utf8');
+const corte = (name) => { const i = adminJs.indexOf(`function ${name}(`); return adminJs.slice(i, adminJs.indexOf('\n}\n', i) + 3); };
+const { estado, dura } = new Function(`${corte('connectionStatusFor')}\n${corte('routerDurationText')}\nreturn { estado: connectionStatusFor, dura: routerDurationText };`)();
+const [apRio, cel] = d2.items;
+assert.equal(estado({ address: '192.168.20.8', type: 'bypassed' }, cel).text, '⚪ No está conectado ahora · última señal hace 5 horas');
+assert.equal(estado({ address: '', type: 'bypassed' }, apRio).text, '🟢 Conectado (IP 192.168.23.250) · navega sin PIN');
+assert.equal(estado({ address: '192.168.20.3', type: 'bypassed' }, apRio).text, '🟢 Conectado (IP 192.168.23.250) · navega sin PIN', 'exento por MAC aunque este registro pida otra IP');
+assert.match(estado({ address: '192.168.20.4', type: 'bypassed' }, { host_ip: '192.168.23.240', bypassed: false, authorized: false }).text, /pero este registro pide la 192\.168\.20\.4: el router le pide ficha/);
+assert.match(estado({ address: '', type: 'bypassed' }, { arp_ip: '1.1.1.1', arp_status: 'stale', lease_status: 'bound', lease_ip: '1.1.1.1' }).text, /^⚪ No está conectado ahora$/);
+assert.match(estado({ address: '', type: 'blocked' }, apRio).text, /bloqueado$/);
+assert.equal(estado({ address: '' }, undefined), null);
+assert.deepEqual(['40s', '1m5s', '02:00:00', '1d3h', '2w1d', 'never', ''].map(dura), ['menos de 1 minuto', '1 minuto', '2 horas', '1 día', '15 días', '', '']);
+ok('el panel solo dice conectado con presencia real y muestra la última señal');
+
+// 11. Detalle del disco: solo lectura, TLS verificado y validado al recibirlo.
+const dk = h.buildDiskReport(API, TOKEN);
+const dkCode = dk.split('\n').filter((l) => !l.startsWith('#')).join('\n');
+for (const prohibido of [/\badd\b/, /\bremove\b/, /\/system (reboot|reset)/, /\/import/, /\bdisable\b/, /\benable\b/, /\buninstall\b/, /\bapply-changes\b/, /contents/, /get \$i source/]) {
+  assert.doesNotMatch(dkCode, prohibido, `el detalle del disco no debe contener ${prohibido}`);
+}
+assert.doesNotMatch(dkCode.replace(/:set /g, ''), /\bset\b/, 'solo :set de variables locales');
+assert.match(dk, /disk-report" http-method=post .*check-certificate=yes output=none/);
+const dp = h.parseDiskReport(['v1', 'F|flash/x.backup|24825|.backup file|2026-11-01 10:00:00', 'F|mal<script>|x|a|b', 'P|routeros|7.25.1|12000000|false', 'X|certificados|2', 'X|MALO|2', 'L|2026-12-23 21:22:49|could not save <b>x</b>'].join('\n'));
+assert.deepEqual(dp.files[0], { name: 'flash/x.backup', size: 24825, type: '.backup file', time: '2026-11-01 10:00:00' });
+assert.equal(dp.files[1].name, 'malscript');
+assert.deepEqual(dp.packages, [{ name: 'routeros', version: '7.25.1', size: '12000000', disabled: false }]);
+assert.deepEqual(dp.info, { certificados: '2' });
+assert.doesNotMatch(dp.log[0].message, /[<>]/);
+assert.throws(() => h.parseDiskReport('v1\n'));
+assert.throws(() => h.parseDiskReport('hola'));
+h._reset();
+assert.equal(h.diskReportDue(10 * 3600_000), true);
+assert.equal(h.diskReportDue(15 * 3600_000), false, 'como máximo cada 6 h');
+assert.equal(h.diskReportDue(16 * 3600_000), true);
+ok('el detalle del disco es solo lectura y se valida al recibirlo');
 
 console.log(`\n${n} grupos de pruebas OK`);
