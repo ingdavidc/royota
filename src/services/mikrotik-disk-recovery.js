@@ -12,9 +12,11 @@
  *  - Mientras no haya espacio, las repetidas se dejan quietas: así no se pierde la oportunidad de ese arranque.
  *
  * Qué hace:
- *  1) Espacio inicial, si hay menos de 160 KB: libera el historial de la consola (solo si el script tiene el permiso
- *     "policy") y, si no alcanza, borra "auto-before-reset.backup", el respaldo automático de cuando se configuró el router.
- *     Va en el primer SYNC tras un reinicio, antes de recargar nada; sin reinicio, como máximo cada 6 h.
+ *  1) Espacio inicial, si hay menos de 160 KB: libera el historial de la consola (la lista de comandos escritos en la
+ *     terminal), con lo que el router compacta su configuración. Si no alcanza, borra "auto-before-reset.backup", el
+ *     respaldo automático de cuando se configuró el router. Va en el primer SYNC tras un reinicio, antes de recargar nada;
+ *     sin reinicio, como máximo cada 6 h. Cuentan los permisos del programador "cloud-sync-scheduler", no los del script:
+ *     el instalador lo crea con todos. Con uno limitado a read,write,test el router niega los dos pasos.
  *  2) Reglas v1 repetidas: una primera tanda en ese mismo SYNC y el resto según el reporte de memoria, hasta dejar una
  *     copia de cada una.
  * El router lo comprueba todo antes de actuar: con espacio y sin repetidas no hace nada.
