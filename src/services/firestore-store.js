@@ -804,6 +804,23 @@ async function enqueuePlanPoolRefill(plan, countNeeded) {
   return created;
 }
 
+/**
+ * Fichas disponibles de la reserva en línea. Se filtran por estado: las vendidas se acumulan y, si ocupan el límite de lectura,
+ * el servidor deja de ver las que están listas y crea otras seis en el router por cada venta.
+ */
+const availablePoolVouchers = () => runQuery({
+  from: [{ collectionId: 'vouchers' }],
+  where: {
+    compositeFilter: {
+      op: 'AND',
+      filters: [['pool_type', 'bot_pool'], ['status', 'available']].map(([fieldPath, stringValue]) => ({
+        fieldFilter: { field: { fieldPath }, op: 'EQUAL', value: { stringValue } },
+      })),
+    },
+  },
+  limit: 120,
+});
+
 async function ensurePoolsStocked({ force = false, db = null } = {}) {
   if (!hasServiceAccount()) return { botCreated: 0 };
 
@@ -816,17 +833,7 @@ async function ensurePoolsStocked({ force = false, db = null } = {}) {
   try {
     const [plans, poolVouchers] = await Promise.all([
       getPlansLive({ db }),
-      runQuery({
-        from: [{ collectionId: 'vouchers' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'pool_type' },
-            op: 'EQUAL',
-            value: { stringValue: 'bot_pool' },
-          },
-        },
-        limit: 120,
-      }),
+      availablePoolVouchers(),
     ]);
 
     for (const plan of plans) {
@@ -1032,17 +1039,7 @@ async function claimBotPoolVoucherSSOT({
 
   if (hasServiceAccount()) {
     try {
-      const poolVouchers = await runQuery({
-        from: [{ collectionId: 'vouchers' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'pool_type' },
-            op: 'EQUAL',
-            value: { stringValue: 'bot_pool' },
-          },
-        },
-        limit: 80,
-      });
+      const poolVouchers = await availablePoolVouchers();
 
       const candidates = poolVouchers
         .filter((v) => v.status === 'available' && String(v.plan_id) === String(plan.id))
