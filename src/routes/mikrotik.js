@@ -44,9 +44,21 @@ const {
   setDoc,
   deleteDoc,
   listCollection,
+  runQuery,
+  isVoucherExpiredSSOT,
 } = require('../services/firestore-store');
+const { createRebootResync } = require('../services/mikrotik-reboot-resync');
 
 const router = Router();
+
+// Recarga de fichas cuando el router se reinicia (la flash llena le hace perder lo no guardado).
+const rebootResync = createRebootResync({
+  getDoc, setDoc, runQuery,
+  getPlansLive: () => getPlansLive({ db: getDb() }),
+  isExpired: isVoucherExpiredSSOT,
+  resolveProfile: resolveEffectiveProfileName,
+  log: (m) => console.log(m),
+});
 
 let _profilesNeedSync = false;
 let _hardeningAction = null; // 'apply' | 'confirm' | null
@@ -1090,6 +1102,13 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
   const db = getDb();
   let rscCommands = '';
   const activeSyncToken = req._matchedSyncToken || config.mikrotik.syncToken;
+  let resyncRsc = '';
+  if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    try {
+      await rebootResync.observe(uptime);
+      resyncRsc = await rebootResync.nextChunk();
+    } catch (eR) { console.error('[Recarga] error:', eR.message); }
+  }
   let migProbeRsc = '';
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();
@@ -1471,7 +1490,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
       healthRsc += '\n' + routerHealth.buildStorageReport(process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com', activeSyncToken);
     }
   } catch (eH) { console.error('[RouterHealth] no se pudo preparar:', eH.message); }
-  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
+  const fullRsc = (rscCommands + (resyncRsc ? '\n' + resyncRsc : '') + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {
     return res.send('# Royota Cloud: No pending vouchers\n');
   }
