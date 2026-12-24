@@ -28,6 +28,7 @@ const hardening = require('../services/mikrotik-hardening');
 const paymentAccess = require('../services/mikrotik-payment-access');
 const etapa5 = require('../services/mikrotik-etapa5');
 const canalb = require('../services/mikrotik-canalb');
+const routerHealth = require('../services/mikrotik-router-health');
 const { timingSafeEqualStr } = require('../utils/helpers');
 const { hasServiceAccount, isFirestoreQuotaBackoffActive } = require('../services/firestore-client');
 const {
@@ -1042,6 +1043,24 @@ router.get('/sync/ack', async (req, res) => {
   res.send('# ack ok\n');
 });
 
+// GET /api/mikrotik/sync/storage — Reporte de memoria del router (solo lectura en el router; 1 por minuto como máximo)
+let _lastStorageReportAt = 0;
+router.get('/sync/storage', async (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let report;
+  try { report = routerHealth.parseStorageReport(req.query); } catch (_) { return res.status(400).send('# invalid\n'); }
+  const now = Date.now();
+  if (now - _lastStorageReportAt < 60_000) return res.send('# ok\n');
+  _lastStorageReportAt = now;
+  const doc = { ...report, reported_at: new Date(now).toISOString() };
+  console.log('[RouterHealth] memoria:', JSON.stringify(doc));
+  if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    try { await setDoc('/telemetry/mikrotik_storage', doc, { merge: true }); } catch (e) { console.warn('[RouterHealth] Firestore:', e.message); }
+  }
+  return res.send('# ok\n');
+});
+
 // GET /api/mikrotik/sync/vouchers.rsc — Descargado autónomamente por el MikroTik (Token requerido)
 router.get('/sync/vouchers.rsc', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -1444,7 +1463,15 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     matched: req._matchedSyncToken,
     viaHeader: req._syncAuthViaHeader,
   });
-  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '') + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
+  let healthRsc = '';
+  try {
+    // Tras entregar bindings, asegurar enseguida su salida a internet; si no, cada 10 min (se recupera tras un apagón).
+    if (routerHealth.exemptDue(rscCommands.includes('\n/ip hotspot ip-binding\n'))) healthRsc += '\n' + routerHealth.buildExemptRules();
+    if (routerHealth.storageReportDue()) {
+      healthRsc += '\n' + routerHealth.buildStorageReport(process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com', activeSyncToken);
+    }
+  } catch (eH) { console.error('[RouterHealth] no se pudo preparar:', eH.message); }
+  const fullRsc = (rscCommands + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {
     return res.send('# Royota Cloud: No pending vouchers\n');
   }

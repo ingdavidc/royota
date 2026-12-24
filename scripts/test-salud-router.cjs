@@ -1,0 +1,76 @@
+'use strict';
+// Pruebas del reporte de memoria (solo lectura) y de las reglas de dispositivos autorizados.
+const assert = require('node:assert/strict');
+const h = require('../src/services/mikrotik-router-health');
+
+const API = 'https://royota-bot.onrender.com';
+const TOKEN = 'token-de-prueba-0123456789abcdefghij';
+let n = 0;
+const ok = (m) => { n++; console.log('OK', m); };
+
+// 1. Reporte de memoria: solo lectura.
+const rep = h.buildStorageReport(API, TOKEN);
+const sinComentarios = rep.split('\n').filter((l) => !l.startsWith('#')).join('\n');
+for (const prohibido of [/\badd\b/, /\bremove\b/, /\/system (reboot|reset|script|scheduler)/, /\/import/, /\bdisable\b/, /\benable\b/, /\bmove\b/]) {
+  assert.doesNotMatch(sinComentarios, prohibido, `el reporte no debe contener ${prohibido}`);
+}
+assert.doesNotMatch(sinComentarios.replace(/:set /g, ''), /\bset\b/, 'solo :set de variables locales');
+assert.match(rep, /\/tool fetch url=\("https:\/\/royota-bot\.onrender\.com\/api\/mikrotik\/sync\/storage\?f=/);
+assert.match(rep, /check-certificate=yes output=none/);
+assert.match(rep, /^:do \{/m);
+assert.match(rep, /\} on-error=\{\}\n$/);
+ok('el reporte de memoria es solo lectura, va por TLS verificado y no rompe el SYNC si falla');
+
+assert.throws(() => h.buildStorageReport('http://x.com', TOKEN));
+assert.throws(() => h.buildStorageReport(API + '/ruta', TOKEN));
+assert.throws(() => h.buildStorageReport(API, 'con espacio y "comillas"'));
+ok('rechaza URL sin https, con ruta o token con caracteres peligrosos');
+
+// 2. Validación del reporte recibido.
+const p = h.parseStorageReport({ f: '0', t: '16777216', ws: '123', nf: '30', sf: '9000', fr: '108', v1: '78', bh: '1', ex: '0', ib: '3', hu: '510', le: '12', lt: '2026-12-23 17:15:28', big: 'hotspot/login.html:25000,"x"<y>' });
+assert.equal(p.free_hdd, 0);
+assert.equal(p.total_hdd, 16777216);
+assert.equal(p.filter_rules, 108);
+assert.equal(p.v1_rules, 78);
+assert.equal(p.save_errors_in_log, 12);
+assert.equal(p.last_save_error, '20261223171528');
+assert.equal(p.big_files, 'hotspot/login.html:25000,xy');
+const q = h.parseStorageReport({ f: '-1', t: '100', fr: 'abc', le: '1e9' });
+assert.equal(q.free_hdd, null);
+assert.equal(q.filter_rules, null);
+assert.equal(q.save_errors_in_log, null);
+assert.throws(() => h.parseStorageReport({}));
+ok('el servidor solo guarda números y texto saneado');
+
+// 3. Reglas de dispositivos autorizados.
+const ex = h.buildExemptRules(true);
+assert.match(ex, /:if \(\[:len \[\/interface find where name="bridge-hotspot"\]\] != 1\) do=\{ :error/);
+assert.match(ex, /:if \(\[:len \[\/interface list find where name="WAN"\]\] != 1\) do=\{ :error/);
+assert.match(ex, /find where type="bypassed" and disabled=no/);
+assert.match(ex, /\[:len \[find where comment=\$c\]\] = 0/, 'idempotente por comentario exacto');
+assert.doesNotMatch(ex, /comment=\$c and disabled=no/, 'sin disabled=no en la comprobación (evita duplicar)');
+assert.match(ex, /< 60\)\) do=\{/, 'tope de 60 reglas');
+assert.match(ex, /add chain=forward action=accept in-interface=bridge-hotspot out-interface-list=WAN src-mac-address=\$mac comment=\$c place-before=\$first/);
+assert.doesNotMatch(ex, /action=drop|out-interface=ether2|chain=input/, 'no toca otras reglas');
+assert.match(ex, /:pick \[get \$r comment\] 14 31/, 'extrae la MAC del comentario');
+assert.match(ex, /mac-address=\$mac and type="bypassed" and disabled=no\]\] = 0\) do=\{ remove \$r \}/, 'retira reglas sin binding');
+ok('las reglas de exentos solo aceptan salida a WAN, son idempotentes, tienen tope y se limpian');
+
+const off = h.buildExemptRules(false);
+assert.equal(off.trim().split('\n').length, 2);
+assert.match(off, /remove \[find where comment~"\^ROYOTA exento "\]/);
+ok('ENABLE_EXEMPT_FIREWALL=false retira todas las reglas de exentos');
+
+// 4. Frecuencias.
+h._reset();
+const t0 = 1_000_000_000_000;
+assert.equal(h.storageReportDue(t0), true);
+assert.equal(h.storageReportDue(t0 + 5_000), false);
+assert.equal(h.storageReportDue(t0 + 15 * 60_000), true);
+assert.equal(h.exemptDue(false, t0), true);
+assert.equal(h.exemptDue(false, t0 + 60_000), false);
+assert.equal(h.exemptDue(true, t0 + 61_000), true, 'tras entregar bindings se fuerza');
+assert.equal(h.exemptDue(false, t0 + 10 * 60_000 + 61_000), true);
+ok('reporte cada 15 min (el primero al arrancar) y exentos cada 10 min o tras entregar bindings');
+
+console.log(`\n${n} grupos de pruebas OK`);
