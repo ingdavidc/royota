@@ -2299,6 +2299,19 @@ function handleSaveIpBinding(e) {
   });
 }
 
+// El router agrega solo un registro por MAC ("ROYOTA MAC ...") a cada equipo que tiene uno con IP.
+// Es el mismo equipo: no se muestra en otra fila.
+function isMacTwin(r, items) {
+  if (r.address || !/^ROYOTA MAC /.test(r.comment || '')) return false;
+  var mac = String(r.mac || '').toUpperCase();
+  return items.some(function(o) { return o && o !== r && o.address && String(o.mac || '').toUpperCase() === mac; });
+}
+
+// IP que el router le reserva a este equipo en el DHCP ('' si no tiene reserva)
+function reservedIpFor(dev) {
+  return (dev && dev.lease_dynamic === false && dev.lease_ip) ? dev.lease_ip : '';
+}
+
 // Estado de cada dispositivo según la lista real del router (null = el router aún no ha reportado)
 function routerStatusFor(item) {
   if (item._routerOnly) return { text: '📡 Solo en el router (no está en este panel)', color: '#ffb84d' };
@@ -2411,7 +2424,7 @@ function loadIpBindings() {
       rep.items.forEach(function(r) {
         if (!r) return;
         var k = keyOf(r.mac, r.address);
-        if (k === '|' || seen[k]) return;
+        if (k === '|' || seen[k] || isMacTwin(r, rep.items)) return;
         var m = String(r.mac || '').toUpperCase();
         var item = { id: m, mac_address: m, address: r.address || '', type: r.type || 'regular', comment: r.comment || '', _router: r, _routerOnly: true, _dupIds: [] };
         seen[k] = item;
@@ -2469,8 +2482,9 @@ function loadIpBindings() {
       macCode.style.cssText = 'background:rgba(0,0,0,0.4); padding:3px 8px; border-radius:6px; color:#00d4ff; font-weight:700; letter-spacing:0.5px;';
       macTd.appendChild(macCode);
 
-      var ipTd = td(tr, item.address || 'Dinámica (DHCP)');
-      ipTd.style.color = item.address ? '#e0e9f0' : '#8ba3b8';
+      var reserved = item.type === 'bypassed' ? reservedIpFor(devByMac[String(item.mac_address || '').toUpperCase()]) : '';
+      var ipTd = td(tr, (reserved && reserved !== item.address) ? reserved + ' (reservada)' : (item.address || 'Dinámica (DHCP)'));
+      ipTd.style.color = (reserved || item.address) ? '#e0e9f0' : '#8ba3b8';
       ipTd.style.fontFamily = 'monospace';
 
       var tpTd = tr.insertCell();

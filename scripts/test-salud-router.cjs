@@ -198,7 +198,7 @@ assert.deepEqual(d2.net.static_leases, [{ mac: '74:08:AA:0A:68:5A', ip: '192.168
 ok('el estado v2 trae presencia real y la configuración del DHCP, validados');
 
 // 10. El panel no llama conectado a un equipo que solo dejó rastro en el ARP o en el DHCP.
-const adminJs = require('fs').readFileSync(require('path').join(__dirname, '../public/js/admin.js'), 'utf8');
+const adminJs = require('fs').readFileSync(require('path').join(__dirname, '../public/js/admin.js'), 'utf8').replace(/\r\n/g, '\n');
 const corte = (name) => { const i = adminJs.indexOf(`function ${name}(`); return adminJs.slice(i, adminJs.indexOf('\n}\n', i) + 3); };
 const { estado, dura } = new Function(`${corte('connectionStatusFor')}\n${corte('routerDurationText')}\nreturn { estado: connectionStatusFor, dura: routerDurationText };`)();
 const [apRio, cel] = d2.items;
@@ -233,5 +233,46 @@ assert.equal(h.diskReportDue(10 * 3600_000), true);
 assert.equal(h.diskReportDue(15 * 3600_000), false, 'como máximo cada 6 h');
 assert.equal(h.diskReportDue(16 * 3600_000), true);
 ok('el detalle del disco es solo lectura y se valida al recibirlo');
+
+// 12. Rango de equipos: exención por MAC, IP reservada y rango de clientes.
+const eq = require('../src/services/mikrotik-equipment-range');
+const er = eq.buildEquipmentRules(true);
+const erCode = er.split('\n').filter((l) => !l.startsWith('#')).join('\n');
+for (const prohibido of [/\/system/, /\/import/, /\/tool/, /\/ip firewall/, /\/ip route/, /\/interface/, /\/user/, /\bdisable\b/, /\benable\b/, /make-static/]) {
+  assert.doesNotMatch(erCode, prohibido, `el rango de equipos no debe contener ${prohibido}`);
+}
+const escrituras = erCode.match(/\/ip [a-z-]+(?: [a-z-]+)? (?:add|set|remove) [^;}\n]*/g);
+assert.equal(escrituras.length, 6, 'solo seis escrituras: ' + JSON.stringify(escrituras));
+assert.match(er, /ip-binding remove \$b \}/);
+assert.match(er, /find where comment~"\^ROYOTA MAC "\] do=\{/, 'solo borra sus propios registros gemelos');
+assert.match(er, /lease find where dynamic=no and comment~"\^ROYOTA equipo "\] do=\{/, 'solo borra sus propias reservas');
+assert.match(er, /lease find where mac-address=\$m and dynamic=no\]\] = 0\) do=\{/, 'respeta las reservas hechas a mano');
+assert.ok(er.indexOf('lease add mac-address=$m') < er.indexOf('lease remove [find where mac-address=$m and dynamic=yes]'), 'crea la reserva antes de quitar el préstamo dinámico');
+assert.match(er, /:for i from=2 to=20 do=/);
+assert.match(er, /\$x <= 192\.168\.20\.20\).*:set x 192\.168\.20\.21; :set ch true/);
+assert.match(er, /address~"\^192\.168\.20\.1\/"/, 'exige que la red sea la esperada');
+const eOff = eq.buildEquipmentRules(false);
+assert.doesNotMatch(eOff, /\badd\b|\bset\b/);
+assert.equal((eOff.match(/remove \[find where [^\]]*comment~"\^ROYOTA (MAC|equipo) "\]/g) || []).length, 2);
+const flagPrev = process.env.ENABLE_EQUIPMENT_RANGE;
+process.env.ENABLE_EQUIPMENT_RANGE = 'false'; assert.equal(eq.buildEquipmentRules(), eOff);
+delete process.env.ENABLE_EQUIPMENT_RANGE; assert.equal(eq.buildEquipmentRules(), er);
+if (flagPrev !== undefined) process.env.ENABLE_EQUIPMENT_RANGE = flagPrev;
+ok('el rango de equipos solo escribe bindings, reservas y el inicio del rango de clientes, y solo borra lo propio');
+
+// 13. El panel muestra una fila por equipo y su IP reservada.
+const { gemelo, reservada } = new Function(`${corte('isMacTwin')}\n${corte('reservedIpFor')}\nreturn { gemelo: isMacTwin, reservada: reservedIpFor };`)();
+const lista = [
+  { mac: 'AA:BB:CC:DD:EE:04', address: '192.168.20.4', comment: 'Tablet' },
+  { mac: 'aa:bb:cc:dd:ee:04', address: '', comment: 'ROYOTA MAC Tablet' },
+  { mac: '70:85:6C:EF:7B:32', address: '', comment: 'AP RIO' },
+  { mac: 'AA:BB:CC:DD:EE:05', address: '', comment: 'ROYOTA MAC suelto' },
+];
+assert.deepEqual(lista.map((r) => gemelo(r, lista)), [false, true, false, false]);
+assert.equal(reservada({ lease_ip: '192.168.20.5', lease_dynamic: false }), '192.168.20.5');
+assert.equal(reservada({ lease_ip: '192.168.23.242', lease_dynamic: true }), '');
+assert.equal(reservada({ lease_ip: '192.168.23.242' }), '', 'un reporte viejo no dice si es reserva');
+assert.equal(reservada(undefined), '');
+ok('el panel junta el registro por MAC con su equipo y muestra la IP reservada');
 
 console.log(`\n${n} grupos de pruebas OK`);

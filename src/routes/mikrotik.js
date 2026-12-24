@@ -29,6 +29,7 @@ const paymentAccess = require('../services/mikrotik-payment-access');
 const etapa5 = require('../services/mikrotik-etapa5');
 const canalb = require('../services/mikrotik-canalb');
 const routerHealth = require('../services/mikrotik-router-health');
+const { buildEquipmentRules } = require('../services/mikrotik-equipment-range');
 const { buildBindingUpsert } = require('../services/mikrotik-binding-line');
 const { timingSafeEqualStr } = require('../utils/helpers');
 const { hasServiceAccount, isFirestoreQuotaBackoffActive } = require('../services/firestore-client');
@@ -1552,7 +1553,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     // Tras entregar bindings, asegurar enseguida su salida a internet; si no, cada 10 min (se recupera tras un apagón).
     // También cuenta la recarga tras un reinicio: así las reglas de exentos y la lista se rehacen enseguida.
     const touchedBindings = rscCommands.includes('\n/ip hotspot ip-binding\n') || resyncRsc.includes('/ip hotspot ip-binding add');
-    if (routerHealth.exemptDue(touchedBindings)) healthRsc += '\n' + routerHealth.buildExemptRules();
+    if (routerHealth.exemptDue(touchedBindings)) healthRsc += '\n' + buildEquipmentRules() + '\n' + routerHealth.buildExemptRules();
     const healthBase = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
     const storageDue = routerHealth.storageReportDue();
     if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);

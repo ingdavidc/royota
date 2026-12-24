@@ -485,11 +485,11 @@
                   IP Fija Asignada <span style="color:#8ba3b8; font-weight:normal;">(Opcional)</span>
                 </label>
                 <input type="text" id="bindIp" class="finput"
-                       placeholder="Ej: 192.168.20.248 (o vacío)"
+                       placeholder="Ej: 192.168.20.6 (o vacío)"
                        maxlength="15"
                        style="font-family: monospace;"
                        oninput="updateRouterosBindingPreview()">
-                <span class="fhint">Dejar vacío para IP dinámica automática por DHCP</span>
+                <span class="fhint">Vacío: el router le reserva la primera IP libre de 192.168.20.2 a 192.168.20.20</span>
               </div>
             </div>
 
@@ -1274,6 +1274,6 @@
 <script src="./js/commercial-lookup.js?v=1"></script>
 <script src="./js/technical-status.js?v=1"></script>
 <script src="./js/finance-ledger.js?v=1"></script>
-<script src="./js/admin.js?v=53"></script>
+<script src="./js/admin.js?v=54"></script>
 </body>
 </html>
