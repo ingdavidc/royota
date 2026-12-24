@@ -68,9 +68,10 @@ const express = require('express');
   pa.acknowledgePaymentAccess('configuration'); r = await trial(MACS.a, refA1); assert.equal(r.status, 503);
   pa.acknowledgePaymentAccess('fasttrack'); r = await trial(MACS.a, refA1); assert.equal(r.status, 503);
   pa.acknowledgePaymentAccess('ready');
-  r = await trial(MACS.a, refA1); let j = await body(r); assert.equal(r.status, 202); assert.ok(j.pending);
+  r = await trial(MACS.a, refA1); let j = await body(r); assert.equal(r.status, 202); assert.ok(j.pending); assert.ok(Date.parse(j.expiresAt) > Date.now());
   const passA1 = (await store.getDoc('/wa_trials/' + encodeURIComponent(MACS.a))).temp_code; await readyPass(passA1);
-  r = await trial(MACS.a, refA1); j = await body(r); assert.equal(r.status, 200); assert.equal(j.code, passA1); assert.ok(Date.parse(j.expiresAt) > Date.now() || true);
+  r = await trial(MACS.a, refA1); j = await body(r); assert.equal(r.status, 200); assert.equal(j.code, passA1);
+  assert.ok(Date.parse(j.expiresAt) > Date.now() && Date.parse(j.expiresAt) <= Date.now() + 300_000, 'el portal solo abre el pago con un vencimiento futuro: ' + j.expiresAt);
   say('OK 1. Sin "ready" real (pendiente, configuración, FastTrack) no se concede cortesía; con "ready" y el router listo, sí');
 
   // 2) Repeticiones y concurrencia: mismo pago = mismo pase y un solo intento consumido; otro pago simultáneo se rechaza.

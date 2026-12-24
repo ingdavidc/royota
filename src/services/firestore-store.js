@@ -1839,7 +1839,8 @@ async function requestTempPaymentPassSSOT({ mac, reference, linkExpiresAt, db = 
     allowed: true,
     tempCode: code,
     ready: Boolean(pass.mikrotik_synced),
-    expiresAt: trial.temp_expires_at || null,
+    // Antes de entrar todavía no hay vencimiento efectivo: se informa el límite de la reserva. El portal exige una fecha futura para abrir el pago.
+    expiresAt: trial.temp_expires_at || trial.pending_deadline_at || null,
     loginConfirmed: Boolean(trial.login_confirmed_at),
   };
 }

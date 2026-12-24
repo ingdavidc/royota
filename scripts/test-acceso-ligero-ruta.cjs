@@ -77,13 +77,14 @@ const MAC = 'AA:BB:CC:11:22:33', REF = 'RYT-AL-1';
 
     assert.equal((await ack('payment_access=ready&pf=ligero')).status, 200);
     const e1 = await estado(); assert.deepEqual([e1.ready, e1.detail], [true, 'ligero']);
-    const p1 = await pide(); assert.equal(p1.status, 202); assert.equal((await p1.json()).pending, true);
+    const p1 = await pide(); assert.equal(p1.status, 202); const j1 = await p1.json(); assert.equal(j1.pending, true); assert.ok(Date.parse(j1.expiresAt) > Date.now());
     const r1 = await sync();
     const m = /hotspot user add name="(P[A-Z0-9]{10})" password="\1" mac-address="AA:BB:CC:11:22:33" profile="royota-checkout"/.exec(r1);
     assert.ok(m, 'el SYNC siguiente crea el usuario temporal');
     assert.match(r1, /comment="ROYOTA checkout filter v2" or comment="ROYOTA checkout filter v1"/);
     assert.equal((await ack(`q=CHECKOUT_${m[1]}&pc=${m[1]}`)).status, 200);
-    const p2 = await pide(); assert.equal(p2.status, 200); assert.equal((await p2.json()).code, m[1]);
+    const p2 = await pide(); assert.equal(p2.status, 200); const j2 = await p2.json(); assert.equal(j2.code, m[1]);
+    assert.ok(Date.parse(j2.expiresAt) > Date.now(), 'el portal exige un vencimiento futuro para abrir el pago: ' + j2.expiresAt);
     ok('4. Con el filtro confirmado, el portal recibe el acceso temporal en el SYNC siguiente');
 
     // Si el router deja de confirmar, a los tres minutos se vuelve a cerrar.
