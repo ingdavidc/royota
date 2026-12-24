@@ -241,13 +241,20 @@ const erCode = er.split('\n').filter((l) => !l.startsWith('#')).join('\n');
 for (const prohibido of [/\/system/, /\/import/, /\/tool/, /\/ip firewall/, /\/ip route/, /\/interface/, /\/user/, /\bdisable\b/, /\benable\b/, /make-static/]) {
   assert.doesNotMatch(erCode, prohibido, `el rango de equipos no debe contener ${prohibido}`);
 }
-const escrituras = erCode.match(/\/ip [a-z-]+(?: [a-z-]+)? (?:add|set|remove) [^;}\n]*/g);
-assert.equal(escrituras.length, 6, 'solo seis escrituras: ' + JSON.stringify(escrituras));
+const escrituras = erCode.match(/\/ip [a-z-]+(?: [a-z-]+)? (?:add|set|unset|remove) /g).sort();
+assert.deepEqual(escrituras, [
+  '/ip dhcp-server lease add ', '/ip dhcp-server lease add ', '/ip dhcp-server lease remove ', '/ip dhcp-server lease remove ', '/ip dhcp-server lease remove ',
+  '/ip dhcp-server lease set ', '/ip dhcp-server lease set ',
+  '/ip hotspot ip-binding add ', '/ip hotspot ip-binding remove ', '/ip pool set ',
+], 'solo escribe reservas, registros por MAC y el rango de clientes');
 assert.match(er, /ip-binding remove \$b \}/);
 assert.match(er, /find where comment~"\^ROYOTA MAC "\] do=\{/, 'solo borra sus propios registros gemelos');
 assert.match(er, /lease find where dynamic=no and comment~"\^ROYOTA equipo "\] do=\{/, 'solo borra sus propias reservas');
-assert.match(er, /lease find where mac-address=\$m and dynamic=no\]\] = 0\) do=\{/, 'respeta las reservas hechas a mano');
-assert.ok(er.indexOf('lease add mac-address=$m') < er.indexOf('lease remove [find where mac-address=$m and dynamic=yes]'), 'crea la reserva antes de quitar el préstamo dinámico');
+assert.match(er, /:local sl \[\/ip dhcp-server lease find where mac-address=\$m and dynamic=no\]\n\s+:if \(\[:len \$sl\] = 0\) do=\{/, 'solo crea una reserva si la MAC no tiene ninguna');
+assert.match(er, /\[:len \$sl\] = 1\) && \(\[:tostr \[\/ip dhcp-server lease get \[:pick \$sl 0\] comment\]\] ~ "\^ROYOTA equipo "\)/, 'solo ajusta sus propias reservas');
+assert.ok(er.indexOf('lease add mac-address=$m') < er.indexOf('lease remove $main'), 'crea la reserva antes de quitar el préstamo dinámico');
+assert.match(er, /address=\$ip client-id=\$cid server=\$sn/, 'la reserva se ata al identificador del equipo');
+assert.match(er, /\$c ~ "\^\[0-9\.\]\+\\\$"/, 'el fin de línea va escapado para RouterOS');
 assert.match(er, /:for i from=2 to=20 do=/);
 assert.match(er, /\$x <= 192\.168\.20\.20\).*:set x 192\.168\.20\.21; :set ch true/);
 assert.match(er, /address~"\^192\.168\.20\.1\/"/, 'exige que la red sea la esperada');

@@ -9,6 +9,8 @@
  *  2) Que tenga una IP reservada del rango de equipos: la de su binding si está libre; si no, la primera libre.
  *     Se crea la reserva y se quita su préstamo dinámico: el equipo sigue con su IP y su internet hasta que renueva,
  *     y ahí toma la reservada (probado en CHR 7.25.1 con un cliente DHCP real).
+ *     La reserva se ata al identificador DHCP del equipo. Los AP Ruijie tienen un monitor ("dhcpmon_discover") que pide
+ *     otra IP con la misma MAC: sin esto, el router rechaza cada renovación del AP y lo obliga a pedir su IP de nuevo.
  *  3) Que el rango de clientes no empiece antes de 192.168.20.21.
  *
  * Nunca toca reservas ni bindings hechos a mano: solo modifica o borra lo que lleva sus propios comentarios.
@@ -88,17 +90,37 @@ function buildEquipmentRules(enabled = equipmentEnabled()) {
     '      :local m [/ip hotspot ip-binding get $b mac-address]',
     `      :if (([:len $m] = 17) && ([:typeof [:find $seen ("," . $m . ",")]] = "nil") && ($n < ${MAX_LEASES_PER_RUN})) do={`,
     '        :set seen ($seen . $m . ",")',
-    '        :if ([:len [/ip dhcp-server lease find where mac-address=$m and dynamic=no]] = 0) do={',
+    // El préstamo propio del equipo es el de la IP que usa ahora; el del monitor de los AP Ruijie solo queda "offered".
+    '        :local cid ""; :local main ""',
+    '        :foreach d in=[/ip dhcp-server lease find where mac-address=$m and server=$sn and dynamic=yes] do={',
+    '          :if (([:len [/ip hotspot host find where mac-address=$m and address=[/ip dhcp-server lease get $d address]]] > 0) || (([:len [:tostr $main]] = 0) && ([/ip dhcp-server lease get $d status] = "bound"))) do={ :set main $d; :set cid [:tostr [/ip dhcp-server lease get $d client-id]] }',
+    '        }',
+    '        :local sl [/ip dhcp-server lease find where mac-address=$m and dynamic=no]',
+    '        :if ([:len $sl] = 0) do={',
     '          :local ip ""',
-    '          :foreach x in=[/ip hotspot ip-binding find where mac-address=$m and type="bypassed" and disabled=no] do={',
-    '            :local w [/ip hotspot ip-binding get $x address]',
-    `            :if (([:len $ip] = 0) && ([:typeof $w] = "ip")) do={ :if (($w >= ${first}) && ($w <= ${last})) do={ :if ([$royFree a=[:tostr $w] m=$m]) do={ :set ip [:tostr $w] } } }`,
-    '          }',
+    // Orden de preferencia: la IP de su binding, la que ya usa y la primera libre.
+    '          :local ops [:toarray ""]',
+    '          :foreach x in=[/ip hotspot ip-binding find where mac-address=$m and type="bypassed" and disabled=no] do={ :set ops ($ops, [:tostr [/ip hotspot ip-binding get $x address]]) }',
+    '          :foreach x in=[/ip hotspot host find where mac-address=$m] do={ :set ops ($ops, [:tostr [/ip hotspot host get $x address]]) }',
+    `          :foreach c in=$ops do={ :if (([:len $ip] = 0) && ($c ~ "^[0-9.]+\\$")) do={ :local w [:toip $c]; :if (($w >= ${first}) && ($w <= ${last})) do={ :if ([$royFree a=$c m=$m]) do={ :set ip $c } } } }`,
     `          :for i from=${FIRST} to=${LAST} do={ :if ([:len $ip] = 0) do={ :local c ("${NET}" . $i); :if ([$royFree a=$c m=$m]) do={ :set ip $c } } }`,
     '          :if ([:len $ip] > 0) do={',
-    `            /ip dhcp-server lease add mac-address=$m address=$ip server=$sn comment=("${LEASE_PREFIX}" . $m)`,
+    `            :if ([:len $cid] > 0) do={ /ip dhcp-server lease add mac-address=$m address=$ip client-id=$cid server=$sn comment=("${LEASE_PREFIX}" . $m) } else={ /ip dhcp-server lease add mac-address=$m address=$ip server=$sn comment=("${LEASE_PREFIX}" . $m) }`,
     '            :set n ($n + 1)',
-    '            /ip dhcp-server lease remove [find where mac-address=$m and dynamic=yes]',
+    '            :if ([:len [:tostr $main]] > 0) do={ /ip dhcp-server lease remove $main }',
+    '          }',
+    '        } else={',
+    // Reserva propia: se ata al identificador con el que el equipo pide su IP.
+    `          :if (([:len $sl] = 1) && ([:tostr [/ip dhcp-server lease get [:pick $sl 0] comment]] ~ "^${LEASE_PREFIX}")) do={`,
+    '            :set sl [:pick $sl 0]',
+    '            :local now [:tostr [/ip dhcp-server lease get $sl client-id]]',
+    '            :if ([:len [:tostr $main]] > 0) do={',
+    '              :if ($cid != $now) do={ /ip dhcp-server lease set $sl client-id=$cid }',
+    '              /ip dhcp-server lease remove $main',
+    '            } else={',
+    '              :set cid [:tostr [/ip dhcp-server lease get $sl active-client-id]]',
+    '              :if (([:len $now] = 0) && ([:len $cid] > 0) && ([/ip dhcp-server lease get $sl status] = "bound")) do={ /ip dhcp-server lease set $sl client-id=$cid }',
+    '            }',
     '          }',
     '        }',
     '      }',
