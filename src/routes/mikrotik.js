@@ -49,9 +49,10 @@ const {
   runQuery,
   isVoucherExpiredSSOT,
 } = require('../services/firestore-store');
-const { createRebootResync } = require('../services/mikrotik-reboot-resync');
+const { createRebootResync, parseUptimeSec } = require('../services/mikrotik-reboot-resync');
 const { createDiskRecovery, parseStep, DISTINCT_RULES } = require('../services/mikrotik-disk-recovery');
 const { createFilterBackup, parseReport, parseRestored } = require('../services/mikrotik-filter-backup');
+const { createLiteAccess } = require('../services/mikrotik-lite-access');
 
 const router = Router();
 
@@ -75,6 +76,9 @@ const diskRecovery = createDiskRecovery({ log: (m) => console.log(m) });
 
 // Con el disco lleno, un apagón puede borrar las reglas del cortafuegos: hay una copia en la nube y se reponen solas.
 const filterBackup = createFilterBackup({ getDoc, setDoc, log: (m) => console.log(m) });
+
+// Comprar en línea desde el WiFi con el disco casi lleno: completa el filtro anterior, que el router ya tiene guardado.
+const liteAccess = createLiteAccess({ log: (m) => console.log(m) });
 
 let _profilesNeedSync = false;
 let _hardeningAction = null; // 'apply' | 'confirm' | null
@@ -919,7 +923,8 @@ router.get('/sync/ack', async (req, res) => {
   const vcRaw = String(req.query.vc || '').trim();
   const pcRaw = String(req.query.pc || '').trim();
   const apRaw = String(req.query.ap || '').trim();
-  paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''));
+  paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''), String(req.query.pf || ''));
+  liteAccess.onAck(paymentAccess.ackStage(req.query.payment_access), paymentAccess.paymentAccessStatus().detail);
   if (req.query.etapa5) etapa5.acknowledgeEtapa5(String(req.query.etapa5));
   if (req.query.canalb) canalb.acknowledgeCanalB(String(req.query.canalb));
   if (req.query.tls) tlsMigration.acknowledge(String(req.query.tls));
@@ -1082,6 +1087,7 @@ router.get('/sync/storage', async (req, res) => {
   if (now - _lastStorageReportAt < 60_000) return res.send('# ok\n');
   _lastStorageReportAt = now;
   diskRecovery.observe(report, now);
+  liteAccess.observe(report, now);
   const doc = { ...report, ...diskRecovery.summary(), ...filterBackup.summary(), reported_at: new Date(now).toISOString() };
   console.log('[RouterHealth] memoria:', JSON.stringify(doc));
   if (hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
@@ -1254,7 +1260,8 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     rscCommands += paymentAccess.buildPaymentAccessInstall(checkoutAckUrl, activeSyncToken) + '\n';
   } else if (process.env.ENABLE_PAYMENT_ACCESS_PROBE === 'true') {
     if (paymentAccess.paymentAccessProbeDue()) {
-      rscCommands += paymentAccess.buildPaymentAccessProbe(checkoutAckUrl, activeSyncToken) + '\n';
+      const completar = liteAccess.due({ uptimeSec: parseUptimeSec(uptime), calm: !diskRsc && !resyncRsc && !diskRecovery.busy() && !filterBackup.busy() });
+      rscCommands += (completar ? paymentAccess.buildLiteInstall : paymentAccess.buildPaymentAccessProbe)(checkoutAckUrl, activeSyncToken) + '\n';
     }
     rscCommands += paymentAccess.buildCheckoutCleanup(checkoutAckUrl, activeSyncToken) + '\n';
   }

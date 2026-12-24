@@ -1,5 +1,7 @@
 'use strict';
 
+const { liteChecks, liteInstallLines, liteEnabled, LITE_JUMP, LITE_PREFIX } = require('./mikrotik-lite-access');
+
 const CHECKOUT_PROFILE = 'royota-checkout';
 const CHECKOUT_TTL_MS = 8 * 60 * 1000;
 const CHECKOUT_EFFECTIVE_SEC = 180;
@@ -12,6 +14,7 @@ let lastSent = 0;
 let lastProbeSent = 0;
 let lastConfirmed = 0;
 let state = 'pending';
+let detail = ''; // qué filtro verificó el router (v2 o ligero) o qué le falta
 let installArmed = false;
 
 // ── Acceso de pago (v2): cortesía + lista PERMITIDA por nombre TLS (SNI) ─────────────────────────────────
@@ -140,12 +143,17 @@ function paymentAccessStatus() {
     ready: state === 'ready' && Date.now() - lastConfirmed < 3 * ACCESS_SYNC_MS,
     state,
     lastConfirmed: lastConfirmed ? new Date(lastConfirmed).toISOString() : null,
+    detail,
   };
 }
 
-function acknowledgePaymentAccess(stage) {
+/** El estado si es uno de los esperados; '' si no. */
+const ackStage = (s) => (ACK_STATES.includes(String(s || '')) ? String(s) : '');
+
+function acknowledgePaymentAccess(stage, what = '') {
   if (!ACK_STATES.includes(stage)) return;
   state = stage;
+  detail = /^[a-z0-9-]{1,20}$/.test(what) ? what : '';
   if (stage === 'ready') lastConfirmed = Date.now();
   // Una instalación confirmada, bloqueada por la configuración del router o retirada deja de reenviarse.
   if (stage !== 'configuration') installArmed = false;
@@ -192,15 +200,8 @@ function paymentAccessProbeDue() {
   return true;
 }
 
-/** Verificación REAL en el router. Deja checkoutState en "ready" solo si TODO coincide con lo esperado. */
-function verificationLines(plan = buildChainRules()) {
-  const chainCheck = (jumpVar, tgtVar, chainA, chainB, total, endComment, endAction, label, table) => [
-    `    :if ([:len $${jumpVar}] != 1) do={ :error "${label} jump unavailable" }`,
-    `    :local ${tgtVar} [/ip firewall ${table} get [:pick $${jumpVar} 0] jump-target]`,
-    `    :if ($${tgtVar} != "${chainA}" && $${tgtVar} != "${chainB}") do={ :error "${label} chain unknown" }`,
-    `    :if ([:len [/ip firewall ${table} find where chain=$${tgtVar} and comment~"^${RULE_PREFIX}" and !disabled]] != ${total}) do={ :error "${label} rules incomplete" }`,
-    `    :if ([:len [/ip firewall ${table} find where chain=$${tgtVar} and comment="${endComment}" and action=${endAction}]] != 1) do={ :error "${label} rules outdated" }`,
-  ];
+/** Requisitos comunes a los dos filtros: puente y hotspot activos, sin FastTrack ni IPv6, y el perfil de cortesía. */
+function baseChecks() {
   return [
     '    :if ([:len [/interface find where name="bridge-hotspot"]] != 1) do={ :error "Hotspot interface unavailable" }',
     '    :if ([:len [/ip hotspot find where interface="bridge-hotspot" and !disabled]] < 1) do={ :error "Hotspot server unavailable" }',
@@ -211,6 +212,20 @@ function verificationLines(plan = buildChainRules()) {
     '    :do { :set royV6 [:len [/ipv6 address find where interface="bridge-hotspot" and global]] } on-error={ :set royV6 0 }',
     '    :if ($royV6 > 0) do={ :set checkoutState "ipv6"; :error "IPv6 enabled on hotspot" }',
     `    :if ([:len [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}" and address-list="${CHECKOUT_PROFILE}" and rate-limit="${CHECKOUT_RATE}" and shared-users=1]] != 1) do={ :error "Checkout profile unavailable" }`,
+  ];
+}
+
+/** Verificación REAL en el router. Deja checkoutState en "ready" solo si TODO coincide con lo esperado. */
+function verificationLines(plan = buildChainRules()) {
+  const chainCheck = (jumpVar, tgtVar, chainA, chainB, total, endComment, endAction, label, table) => [
+    `    :if ([:len $${jumpVar}] != 1) do={ :error "${label} jump unavailable" }`,
+    `    :local ${tgtVar} [/ip firewall ${table} get [:pick $${jumpVar} 0] jump-target]`,
+    `    :if ($${tgtVar} != "${chainA}" && $${tgtVar} != "${chainB}") do={ :error "${label} chain unknown" }`,
+    `    :if ([:len [/ip firewall ${table} find where chain=$${tgtVar} and comment~"^${RULE_PREFIX}" and !disabled]] != ${total}) do={ :error "${label} rules incomplete" }`,
+    `    :if ([:len [/ip firewall ${table} find where chain=$${tgtVar} and comment="${endComment}" and action=${endAction}]] != 1) do={ :error "${label} rules outdated" }`,
+  ];
+  return [
+    ...baseChecks(),
     `    :local royJmp [/ip firewall filter find where comment="${JUMP_COMMENT}" and !disabled and chain="forward" and action=jump and in-interface="bridge-hotspot" and src-address-list="${CHECKOUT_PROFILE}"]`,
     ...chainCheck('royJmp', 'royTgt', FILTER_CHAIN_A, FILTER_CHAIN_B, plan.filterTotal, plan.filterEnd, 'drop', 'Checkout filter', 'filter'),
     `    :if ([:len [/ip firewall filter find where chain="input" and comment~"^${DNS_PREFIX}" and !disabled]] != 3) do={ :error "DNS limit rules incomplete" }`,
@@ -222,20 +237,49 @@ function verificationLines(plan = buildChainRules()) {
   ];
 }
 
-function ackFetch(ackUrl, token, varName = 'checkoutState') {
+function ackFetch(ackUrl, token, varName = 'checkoutState', detailVar = '') {
   const sep = ackUrl.includes('?') ? '&' : '?';
   const hdr = token ? ` http-header-field="X-Sync-Token:${token}"` : '';
-  return `:do { /tool fetch url=("${ackUrl}${sep}payment_access=" . $${varName})${hdr} check-certificate=yes output=none } on-error={}`;
+  return `:do { /tool fetch url=("${ackUrl}${sep}payment_access=" . $${varName}${detailVar ? ` . "&pf=" . $${detailVar}` : ''})${hdr} check-certificate=yes output=none } on-error={}`;
 }
 
+/** Solo lectura: verifica el filtro v2 y, si no está, el ligero (mikrotik-lite-access.js). */
 function buildPaymentAccessProbe(ackUrl, token = '') {
   return [
     ':do {',
     '  :local checkoutState "configuration";',
+    '  :local royPf "requisitos";',
     '  :do {',
     ...verificationLines(),
+    '    :set royPf "v2"',
     '  } on-error={};',
-    `  ${ackFetch(ackUrl, token)};`,
+    ...(liteEnabled() ? [
+      '  :if ($checkoutState = "configuration") do={ :do {',
+      ...baseChecks(),
+      ...liteChecks(CHECKOUT_PROFILE).map((l) => '    ' + l),
+      '  } on-error={} };',
+    ] : []),
+    `  ${ackFetch(ackUrl, token, 'checkoutState', 'royPf')};`,
+    '} on-error={}',
+  ].join('\n');
+}
+
+/** Complemento del filtro ligero: agrega solo lo que falte y termina con la misma verificación. No borra nada. */
+function buildLiteInstall(ackUrl, token = '') {
+  return [
+    ':do {',
+    '  :local checkoutState "configuration";',
+    '  :local royPf "requisitos";',
+    '  :do {',
+    '    :if ([:len [/interface find where name="bridge-hotspot"]] != 1) do={ :error "Hotspot interface unavailable" }',
+    '    :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and !disabled]] > 0) do={ :set checkoutState "fasttrack"; :error "FastTrack enabled" }',
+    ...liteInstallLines(CHECKOUT_PROFILE, CHECKOUT_RATE).map((l) => '    ' + l),
+    '  } on-error={};',
+    '  :if ($checkoutState = "configuration" && $royPf = "requisitos") do={ :do {',
+    ...baseChecks(),
+    ...liteChecks(CHECKOUT_PROFILE).map((l) => '    ' + l),
+    '  } on-error={} };',
+    `  ${ackFetch(ackUrl, token, 'checkoutState', 'royPf')};`,
     '} on-error={}',
   ].join('\n');
 }
@@ -325,6 +369,7 @@ function buildPaymentAccessRollback(ackUrl, token = '') {
     `  :do { /ip firewall filter remove [find where comment~"^${DNS_PREFIX}"] } on-error={}`,
     '  :do { /ip firewall filter remove [find where comment~"^ROYOTA checkout drop v1"] } on-error={}',
     '  :do { /ip firewall filter remove [find where comment="ROYOTA checkout filter v1"] } on-error={}',
+    `  :do { /ip firewall filter remove [find where comment~"^${LITE_PREFIX} "] } on-error={}`,
     `  :foreach royUser in=[/ip hotspot user find where profile="${CHECKOUT_PROFILE}" and comment~"^PAYPOOL CHECKOUT "] do={`,
     '    :local royName [/ip hotspot user get $royUser name]',
     '    :do { /ip hotspot active remove [find where user=$royName] } on-error={}',
@@ -355,7 +400,7 @@ function buildCheckoutUser(op, ackUrl, token = '') {
     `  :local effLimit $remaining`,
     `  :if ($effLimit > ${CHECKOUT_EFFECTIVE_SEC}) do={ :set effLimit ${CHECKOUT_EFFECTIVE_SEC} }`,
     '  :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and !disabled]] > 0) do={ :error "FastTrack enabled" }',
-    `  :if ([:len [/ip firewall filter find where comment="${JUMP_COMMENT}" and !disabled]] != 1) do={ :error "Checkout filter unavailable" }`,
+    `  :if ([:len [/ip firewall filter find where (comment="${JUMP_COMMENT}" or comment="${LITE_JUMP}") and !disabled]] = 0) do={ :error "Checkout filter unavailable" }`,
     `  :if ([:len [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}" and address-list="${CHECKOUT_PROFILE}"]] != 1) do={ :error "Checkout profile unavailable" }`,
     `  :local checkoutUser [/ip hotspot user find where name="${code}"]`,
     '  :if ([:len $checkoutUser] = 0) do={',
@@ -419,9 +464,11 @@ module.exports = {
   paymentAccessStatus,
   armPaymentAccessInstall,
   acknowledgePaymentAccess,
+  ackStage,
   paymentAccessInstallDue,
   paymentAccessProbeDue,
   buildPaymentAccessProbe,
+  buildLiteInstall,
   buildPaymentAccessInstall,
   buildPaymentAccessRollback,
   armPaymentAccessRollback,
