@@ -1181,6 +1181,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     } catch (eR) { console.error('[Recarga] error:', eR.message); }
   }
   const diskRsc = diskRecovery.nextRsc();
+  if (diskRecovery.takeReportRequest()) routerHealth.forceStorageReport(); // al terminar una pasada, confirmar enseguida
   let migProbeRsc = '';
   if (req._syncAuthViaHeader && req.query.mig && req.query.probe) {
     const st = getSettings();

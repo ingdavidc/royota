@@ -5,74 +5,102 @@
  * Causa: una versión vieja del acceso de pago repitió las mismas 78 reglas "ROYOTA checkout drop v1 N" hasta 20.565.
  * Sin espacio, el router no guarda ningún cambio y cada apagón lo devuelve a esa configuración vieja.
  *
- * Reproducido en CHR 7.25.1 (arranque con el disco en 0 y unas 18.000 reglas repetidas):
- *  - Borrar las repetidas con el disco en 0 no libera espacio, y nada de lo que se cambia queda guardado.
- *  - "/console clear-history" (solo borra la lista de comandos escritos en la terminal) libera unos 260 KB y terminan
- *    los errores "could not save". Lo que falló antes sigue sin guardarse hasta un reinicio ordenado.
- *  - Si el router arranca con ese espacio libre, borrar las repetidas sí queda guardado y se recuperan unos 4 MB.
+ * Cómo guarda RouterOS 7 (medido en CHR 7.25.1): la configuración es un diario en archivos de unos 128 KB. Borrar también
+ * escribe, y para recuperar un archivo viejo antes copia a otro lo que sigue vigente. Por eso:
+ *  - Con 160 KB libres o más, cada tanda de borrado queda guardada y deja más espacio que antes. Con 140 KB o menos, el
+ *    disco vuelve a 0 y lo borrado no queda guardado ni aunque después haya espacio: hay que esperar a otro arranque.
+ *  - Mientras no haya espacio, las repetidas se dejan quietas: así no se pierde la oportunidad de ese arranque.
  *
- * Por eso:
- *  1) Con poco espacio se libera el historial de la consola: según el reporte de memoria (como máximo cada 6 h) y
- *     siempre en el primer SYNC tras un reinicio, antes de recargar nada. El router lo comprueba: con espacio no hace nada.
- *  2) Si el reporte trae reglas v1 repetidas (volvió la configuración vieja), se deja una copia de cada una, por tandas.
+ * Qué hace:
+ *  1) Espacio inicial, si hay menos de 160 KB: libera el historial de la consola (solo si el script tiene el permiso
+ *     "policy") y, si no alcanza, borra "auto-before-reset.backup", el respaldo automático de cuando se configuró el router.
+ *     Va en el primer SYNC tras un reinicio, antes de recargar nada; sin reinicio, como máximo cada 6 h.
+ *  2) Reglas v1 repetidas: una primera tanda en ese mismo SYNC y el resto según el reporte de memoria, hasta dejar una
+ *     copia de cada una.
+ * El router lo comprueba todo antes de actuar: con espacio y sin repetidas no hace nada.
  *
- * No reinicia el router, no borra archivos y no toca ninguna otra regla. ENABLE_DISK_RECOVERY=false lo apaga.
+ * No reinicia el router, no borra otros archivos y no toca ninguna otra regla. ENABLE_DISK_RECOVERY=false lo apaga.
  */
 
 const RULE_PREFIX = 'ROYOTA checkout drop v1 ';
+const OLD_BACKUP = 'auto-before-reset.backup';
 const DISTINCT_RULES = 78;
-const LOW_SPACE = 64 * 1024;
+const MIN_SPACE = 160 * 1024;
+const BATCH = 600; // reglas por tanda: más o menos un archivo del diario
 const RELIEF_EVERY_MS = 6 * 60 * 60_000;
-const RELIEF_SETTLE_MS = 60_000; // el router tarda unos segundos en recuperar el espacio antes de poder guardar
-const BATCH_GAP_MS = 20_000;
-const MAX_PER_BATCH = 400;
+const RELIEF_SETTLE_MS = 60_000; // el primer minuto tras un reinicio es para recargar fichas y dispositivos
+const BATCH_GAP_MS = 20_000; // el router tarda unos segundos en recuperar los archivos viejos
 const MAX_PASSES = 3;
 
 const enabled = () => String(process.env.ENABLE_DISK_RECOVERY || 'true').toLowerCase() !== 'false';
+const LOW = `[/system resource get free-hdd-space] < ${MIN_SPACE}`;
 
+/** Consigue el espacio inicial. No hace nada si ya hay suficiente. */
 function buildRelief() {
-  return `# ROYOTA disco: con poco espacio, liberar el historial de la consola\n:do { :if ([/system resource get free-hdd-space] < ${LOW_SPACE}) do={ /console clear-history; :delay 3s } } on-error={}\n`;
+  // El router compacta su configuración solo, en unos segundos: se espera hasta tener el espacio, máximo 30 s.
+  const wait = `:local w 0; :while (($w < 15) && (${LOW})) do={ :delay 2s; :set w ($w + 1) }`;
+  return [
+    '# ROYOTA disco: espacio inicial para poder guardar',
+    `:do { :if (${LOW}) do={ /console clear-history; ${wait} } } on-error={}`,
+    `:do { :if (${LOW}) do={ :local b [/file find where name="${OLD_BACKUP}" or name="flash/${OLD_BACKUP}"]; :if ([:len $b] = 1) do={ /file remove $b; ${wait} } } } on-error={}`,
+  ].join('\n') + '\n';
 }
 
-/** Deja la primera copia de la regla N y borra hasta MAX_PER_BATCH repetidas, solo si son de la cadena esperada. */
-function buildDedupe(index) {
-  const i = Number(index);
-  if (!Number.isInteger(i) || i < 1 || i > DISTINCT_RULES) throw new Error('Índice inválido');
+/**
+ * Una tanda. Si las 78 primeras reglas v1 son distintas entre sí, todas las que siguen son copias: se borran las más
+ * viejas, seguidas. Si no lo fueran, solo se borran las copias de la regla `index` (de 1 a 78).
+ */
+function buildDedupe(index = 1) {
+  const n = Number(index);
+  if (!Number.isInteger(n) || n < 1 || n > DISTINCT_RULES) throw new Error('Índice inválido');
+  const F = '/ip firewall filter';
+  const own = 'chain="royota-checkout-filter" and dynamic=no and comment';
   return [
-    `# ROYOTA disco: reglas repetidas ${i}/${DISTINCT_RULES}`,
+    '# ROYOTA disco: borrar reglas repetidas, solo si hay espacio para guardarlo',
     ':do {',
-    `  :local f [/ip firewall filter find where chain="royota-checkout-filter" and dynamic=no and comment="${RULE_PREFIX}${i}"]`,
-    `  :if ([:len $f] > 1) do={ /ip firewall filter remove [:pick $f 1 ${MAX_PER_BATCH + 1}] }`,
+    `  :if (${LOW}) do={ :error "sin espacio para guardar el borrado" }`,
+    `  :local f [${F} find where ${own}~"^${RULE_PREFIX}([1-9]|[1-6][0-9]|7[0-8])\\$"]`,
+    `  :if ([:len $f] > ${DISTINCT_RULES}) do={`,
+    '    :local k ","; :local d 0',
+    `    :foreach i in=[:pick $f 0 ${DISTINCT_RULES}] do={ :local c ([${F} get $i comment] . ","); :if ([:typeof [:find $k ("," . $c)]] = "nil") do={ :set k ($k . $c); :set d ($d + 1) } }`,
+    `    :if ($d = ${DISTINCT_RULES}) do={ ${F} remove [:pick $f ${DISTINCT_RULES} ${DISTINCT_RULES + BATCH}] } else={`,
+    `      :set f [${F} find where ${own}="${RULE_PREFIX}${n}"]`,
+    `      :if ([:len $f] > 1) do={ ${F} remove [:pick $f 1 ${BATCH}] }`,
+    '    }',
+    '  }',
     '} on-error={}',
   ].join('\n') + '\n';
 }
 
 function createDiskRecovery({ log = () => {} } = {}) {
-  const st = { relief: false, lastReliefAt: 0, next: 0, passes: 0, lastBatchAt: 0 };
+  const st = { relief: false, first: false, lastReliefAt: 0, left: 0, passes: 0, lastBatchAt: 0, wantReport: false };
 
   /** Llamar con cada reporte de memoria válido. */
   function observe(report, now = Date.now()) {
     if (!enabled() || !report) return;
     const free = report.free_hdd;
-    if (free !== null && free !== undefined && free < LOW_SPACE && now - st.lastReliefAt >= RELIEF_EVERY_MS) st.relief = true;
-    const v1 = Number(report.v1_rules);
-    if (Number.isFinite(v1) && v1 > DISTINCT_RULES) {
-      if (st.next === 0 && st.passes < MAX_PASSES) {
-        st.next = 1;
-        st.passes += 1;
-        log(`[Disco] ${v1} reglas v1 (deben ser ${DISTINCT_RULES}); limpieza por tandas, pasada ${st.passes}`);
-      }
-    } else if (report.v1_rules !== null && report.v1_rules !== undefined) {
-      st.passes = 0; // ya no hay repetidas: un reinicio futuro puede volver a limpiar
+    if (free !== null && free !== undefined && free < MIN_SPACE && now - st.lastReliefAt >= RELIEF_EVERY_MS) {
+      st.relief = true;
+      st.passes = 0; // tras conseguir espacio vale la pena intentar de nuevo la limpieza
+    }
+    if (report.v1_rules === null || report.v1_rules === undefined) return;
+    const extra = Number(report.v1_rules) - DISTINCT_RULES;
+    if (!(extra > 0)) { st.left = 0; st.passes = 0; return; } // sin repetidas: un reinicio futuro puede volver a limpiar
+    if (st.left === 0 && st.passes < MAX_PASSES) {
+      st.left = Math.ceil(extra / BATCH) + 1;
+      st.passes += 1;
+      log(`[Disco] ${extra} reglas v1 repetidas; limpieza en ${st.left} tandas, pasada ${st.passes}`);
     }
   }
 
-  /** El router acaba de arrancar: revisar el espacio antes de recargar, y empezar de nuevo la limpieza si hace falta. */
+  /** El router acaba de arrancar: conseguir espacio antes de recargar, y empezar de nuevo la limpieza si hace falta. */
   function onReboot() {
     if (!enabled()) return false;
     st.relief = true;
-    st.next = 0;
+    st.first = true;
+    st.left = 0;
     st.passes = 0;
+    st.wantReport = false;
     return true;
   }
 
@@ -80,23 +108,34 @@ function createDiskRecovery({ log = () => {} } = {}) {
   function nextRsc(now = Date.now()) {
     if (!enabled()) return '';
     if (st.relief) {
+      const first = st.first;
       st.relief = false;
+      st.first = false;
       st.lastReliefAt = now;
-      log('[Disco] revisión del espacio enviada (libera el historial de la consola si falta)');
-      return buildRelief();
+      log(`[Disco] revisión del espacio enviada${first ? ' con una primera tanda' : ''}`);
+      return buildRelief() + (first ? buildDedupe() : '');
     }
-    if (st.next === 0 || now - st.lastBatchAt < BATCH_GAP_MS || now - st.lastReliefAt < RELIEF_SETTLE_MS) return '';
-    const rsc = buildDedupe(st.next);
+    if (st.left === 0 || now - st.lastBatchAt < BATCH_GAP_MS || now - st.lastReliefAt < RELIEF_SETTLE_MS) return '';
     st.lastBatchAt = now;
-    st.next = st.next >= DISTINCT_RULES ? 0 : st.next + 1;
-    if (st.next === 0) log('[Disco] pasada completa; se confirma con el próximo reporte');
-    return rsc;
+    st.left -= 1;
+    if (st.left === 0) {
+      st.wantReport = true;
+      log('[Disco] pasada completa; se confirma con un reporte');
+    }
+    return buildDedupe((st.left % DISTINCT_RULES) + 1);
+  }
+
+  /** true una sola vez al terminar una pasada: conviene pedir ya el reporte de memoria. */
+  function takeReportRequest() {
+    const want = st.wantReport;
+    st.wantReport = false;
+    return want;
   }
 
   /** Resumen para el reporte guardado en Firestore. */
-  const summary = () => ({ disk_relief_at: st.lastReliefAt ? new Date(st.lastReliefAt).toISOString() : '', disk_cleanup: st.next ? `pasada ${st.passes}, regla ${st.next}/${DISTINCT_RULES}` : '' });
+  const summary = () => ({ disk_relief_at: st.lastReliefAt ? new Date(st.lastReliefAt).toISOString() : '', disk_cleanup: st.left ? `pasada ${st.passes}, faltan ${st.left} tandas` : '' });
 
-  return { observe, onReboot, nextRsc, summary, _state: st };
+  return { observe, onReboot, nextRsc, takeReportRequest, summary, _state: st };
 }
 
-module.exports = { createDiskRecovery, buildRelief, buildDedupe, DISTINCT_RULES, LOW_SPACE, BATCH_GAP_MS, RELIEF_SETTLE_MS, RELIEF_EVERY_MS, MAX_PER_BATCH, MAX_PASSES };
+module.exports = { createDiskRecovery, buildRelief, buildDedupe, DISTINCT_RULES, MIN_SPACE, OLD_BACKUP, BATCH, BATCH_GAP_MS, RELIEF_SETTLE_MS, RELIEF_EVERY_MS, MAX_PASSES };
