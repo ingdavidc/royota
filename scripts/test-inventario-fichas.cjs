@@ -65,21 +65,31 @@ async function verifyDashboard() {
     ];
   });
   const window = { salesHistory };
+  let escucha;
   const firestore = {
     collection(name) {
+      assert.equal(name, 'vouchers', 'el inventario solo lee fichas');
       return {
-        get: async () => name === 'vouchers'
-          ? vouchers.map((voucher) => ({ id: voucher.documentId || 'FICHA', data: () => voucher }))
-          : [],
-        where: () => ({ get: async () => ({ empty: true }) })
+        where: (campo, op, valor) => ({
+          onSnapshot(opciones, entrega, falla) {
+            const docs = vouchers.filter((v) => op === '==' && v[campo] === valor).map((v) => ({ id: v.documentId || 'FICHA', data: () => v }));
+            escucha = { opciones, falla, entrega: (fromCache) => entrega({ forEach: (f) => (fromCache ? [] : docs).forEach(f), metadata: { fromCache } }) };
+          }
+        })
       };
     }
   };
   const read = (file) => fs.readFileSync(require.resolve(`../public/js/${file}`), 'utf8');
   vm.runInNewContext(read('firebase-db.js'), { window, firebase: { apps: [{}], firestore: () => firestore } });
-  const data = await window.firebaseDb.getStats();
+  const recibido = [];
+  window.firebaseDb.onAvailableStockChange((stock) => recibido.push(stock));
+  assert.equal(escucha.opciones.includeMetadataChanges, true);
+  // Sin conexión o sin cuota, la escucha entrega una lista vacía desde la memoria: no es «cero fichas», es «sin lectura».
+  escucha.entrega(true); escucha.falla(new Error('Quota exceeded.'));
+  assert.deepEqual(recibido.splice(0), [null, null]);
+  escucha.entrega(false);
+  const data = { vouchers: recibido[0] };
   assert.equal(data.vouchers.available, 444);
-  assert.equal(data.vouchers.sold, 6);
   assert.equal(data.vouchers.available_by_plan.length, 12);
 
   const stockSummary = summarize(stock(data.vouchers.available, data.vouchers.available_by_plan), [], now);

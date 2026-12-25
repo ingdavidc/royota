@@ -183,9 +183,6 @@ function apiFetch(method, url, body) {
     if (url.startsWith('/api/vouchers/batches')) {
       return window.firebaseDb.getBatches();
     }
-    if (url.startsWith('/api/vouchers/stats')) {
-      return window.firebaseDb.getStats();
-    }
     if (url.startsWith('/api/vouchers') && method === 'GET') {
       var filter = {};
       var qIdx = url.indexOf('?');
@@ -290,7 +287,7 @@ var _liveUsedCounts   = { active: 0, sold: 0, expired: 0 };
 var _liveVoucherFilter = 'used_group';
 var _realtimeStarted  = false;
 var _countdownTickId  = null;
-var _availRefreshTimer = null;
+var _liveStock = null;        // fichas disponibles; null = sin lectura reciente
 
 var STATUS_LABELS_MAP = {
   active:    '🟢 En uso',
@@ -469,7 +466,6 @@ function startAdminRealtimeListeners() {
 
   if (window.firebaseDb.onUsedVouchersChange) {
     window.firebaseDb.onUsedVouchersChange(function(payload) {
-      var hadPrevious = (_liveUsedVouchers !== null);
       _liveUsedVouchers = payload.list || [];
       _liveUsedCounts   = payload.counts || { active: 0, sold: 0, expired: 0 };
 
@@ -492,17 +488,16 @@ function startAdminRealtimeListeners() {
         loadVouchers(_vPage);
       }
 
-      // Refrescar disponibles con límite estricto (máx. cada 2 min) para evitar consumo excesivo en Firestore
-      if (hadPrevious && (!window._lastStatsRefreshMs || (Date.now() - window._lastStatsRefreshMs) > 120000)) {
-        clearTimeout(_availRefreshTimer);
-        _availRefreshTimer = setTimeout(function() {
-          window._lastStatsRefreshMs = Date.now();
-          apiFetch('GET', '/api/vouchers/stats').then(function(s) {
-            if (s && s.vouchers) updateInventoryStock(s.vouchers);
-          }).catch(function() { if (window.voucherInventory) window.voucherInventory.setStock(null); });
-        }, 5000);
-      }
     });
+  }
+
+  if (window.firebaseDb.onAvailableStockChange) {
+    window.firebaseDb.onAvailableStockChange(function(stock) {
+      _liveStock = stock;
+      updateInventoryStock(stock);
+    });
+    // Mientras la escucha siga viva, la lectura no envejece aunque no haya cambios.
+    setInterval(function() { if (_liveStock) updateInventoryStock(_liveStock); }, 4 * 60000);
   }
 
   if (window.firebaseDb.onSalesChange) {
@@ -518,25 +513,14 @@ function startAdminRealtimeListeners() {
   }
 }
 
+// Todo el tablero se llena con las escuchas: abrirlo de nuevo no vuelve a leer la base.
 function loadDashboard() {
   startAdminRealtimeListeners();
-  apiFetch('GET', '/api/vouchers/stats').then(function(s) {
-    updateInventoryStock(s.vouchers);
-    setText('st-sold',      s.vouchers.sold);
-    setText('st-active',    s.vouchers.active);
-    setText('st-expired',   s.vouchers.expired);
-    setText('st-today',     fmtMoney(s.revenue.today));
-    setText('st-month',     fmtMoney(s.revenue.month));
-    renderTopPlansTable(s.top_plans);
-  }).catch(function(e) {
-    if (window.voucherInventory) window.voucherInventory.setStock(null);
-    toast(e.error || 'Error cargando stats', 'error');
-  });
 }
 
-function updateInventoryStock(vouchers) {
-  setText('st-available', vouchers.available);
-  if (window.voucherInventory) window.voucherInventory.setStock(vouchers.available, vouchers.available_by_plan);
+function updateInventoryStock(stock) {
+  setText('st-available', stock ? stock.available : undefined);
+  if (window.voucherInventory) window.voucherInventory.setStock(stock ? stock.available : null, stock && stock.available_by_plan);
 }
 
 function setText(id, v) { var e = document.getElementById(id); if(e) e.textContent = v !== undefined ? v : '—'; }
@@ -2600,18 +2584,8 @@ window.deleteIpBindingItem = deleteIpBindingItem;
 /* ── Arranque inicial verificado con Firebase Auth o JWT local ─ */
 function startAdminUi() {
   loadBrandingHeader();
-  if (window.firebaseDb && window.firebaseDb.seedInitialDataIfEmpty) {
-    window.firebaseDb.seedInitialDataIfEmpty().then(function() {
-      loadDashboard();
-      loadPlanFilterDropdown();
-    }).catch(function() {
-      loadDashboard();
-      loadPlanFilterDropdown();
-    });
-  } else {
-    loadDashboard();
-    loadPlanFilterDropdown();
-  }
+  loadDashboard();
+  loadPlanFilterDropdown();
 }
 
 if (typeof firebase !== 'undefined' && firebase.auth) {

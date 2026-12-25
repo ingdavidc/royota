@@ -892,62 +892,41 @@
       });
     },
 
-    // ── Estadísticas (Dashboard) ──────────────────────────────
-    _statsCache: { value: null, ts: 0 },
-    _lastMidnightCleanupMs: 0,
-
-    getStats: function() {
-      var self = this;
-      if (self._statsCache.value && (Date.now() - self._statsCache.ts) < 60000) {
-        return Promise.resolve(self._statsCache.value);
-      }
-      var pCleanup = (typeof self.cleanupMidnightVouchers === 'function') ? self.cleanupMidnightVouchers() : Promise.resolve();
-
-      return pCleanup.then(function() {
-        var pV = db.collection('vouchers').get();
-        var pS = db.collection('sales').get();
-
-        return Promise.all([pV, pS]).then(function(res) {
-          var vSnap = res[0];
-          var sSnap = res[1];
-
-          var nowMs = Date.now();
-          var todayBogotaStr = getBogotaDateStr(new Date(nowMs));
-          var stats = { available: 0, sold: 0, active: 0, expired: 0 };
-          var availableByPlan = new Map();
-          vSnap.forEach(function(d) {
-            var voucher = d.data();
-            var st = getEffectiveVoucherStatus(voucher, nowMs, todayBogotaStr);
-            if (stats[st] !== undefined) stats[st]++;
-            if (st !== 'available') return;
-            var id = voucher.plan_id == null ? '' : String(voucher.plan_id);
-            var name = String(voucher.plan_name || '').trim();
-            var key = id ? 'id:' + id : 'name:' + name;
-            var plan = availableByPlan.get(key) || { name: '', total: 0, bot: 0 };
-            if (!plan.name && name) plan.name = name;
-            plan.total++;
-            if (voucher.pool_type === 'bot_pool' || voucher.batch_id === 'BOT-POOL' ||
-                String(voucher.code || d.id).startsWith('WSP-')) plan.bot++;
-            availableByPlan.set(key, plan);
-          });
-          stats.available_by_plan = Array.from(availableByPlan.values()).map(function (plan) {
-            return { name: plan.name || 'Plan sin identificar', total: plan.total, bot: plan.bot };
-          });
-
-          var salesList = [];
-          sSnap.forEach(function(d) { salesList.push(d.data()); });
-          var metrics = computeSalesMetrics(salesList);
-
-          var result = {
-            vouchers:  stats,
-            revenue:   metrics.revenue,
-            top_plans: metrics.top_plans,
-          };
-          self._statsCache = { value: result, ts: Date.now() };
-          return result;
+    // ── Fichas disponibles por plan (Dashboard) ───────────────
+    // Escucha solo las disponibles: tras la primera lectura, cada cambio cuesta una. Antes el tablero releía todas las fichas y todas
+    // las ventas en cada cambio, y el 25-dic-2026 se agotó la cuota gratuita del día. Entrega null si no hay datos recientes del servidor.
+    onAvailableStockChange: function(cb) {
+      if (!db || typeof cb !== 'function') return function() {};
+      return db.collection('vouchers').where('status', '==', 'available').onSnapshot({ includeMetadataChanges: true }, function(snap) {
+        if (snap.metadata && snap.metadata.fromCache) return cb(null);
+        var total = 0;
+        var byPlan = new Map();
+        snap.forEach(function(d) {
+          var voucher = d.data();
+          var id = voucher.plan_id == null ? '' : String(voucher.plan_id);
+          var name = String(voucher.plan_name || '').trim();
+          var key = id ? 'id:' + id : 'name:' + name;
+          var plan = byPlan.get(key) || { name: '', total: 0, bot: 0 };
+          if (!plan.name && name) plan.name = name;
+          plan.total++;
+          total++;
+          if (voucher.pool_type === 'bot_pool' || voucher.batch_id === 'BOT-POOL' ||
+              String(voucher.code || d.id).startsWith('WSP-')) plan.bot++;
+          byPlan.set(key, plan);
         });
+        cb({
+          available: total,
+          available_by_plan: Array.from(byPlan.values()).map(function(plan) {
+            return { name: plan.name || 'Plan sin identificar', total: plan.total, bot: plan.bot };
+          }),
+        });
+      }, function(err) {
+        console.warn('[FirebaseDb] onAvailableStockChange:', err);
+        cb(null);
       });
     },
+
+    _lastMidnightCleanupMs: 0,
 
     // ── Limpieza estricta de medianoche: fichas activas no pasan de las 12am ──
     cleanupMidnightVouchers: function() {
@@ -1035,29 +1014,6 @@
         return batch.commit();
       });
       return Promise.all([pVouchers, pBatches]);
-    },
-
-    // ── Auto-seed si Firestore está vacío ─────────────────────
-    seedInitialDataIfEmpty: function() {
-      if (!db) return Promise.resolve();
-      return db.collection('plans').get().then(function(snap) {
-        if (snap.empty && auth && auth.currentUser) {
-          var batch = db.batch();
-          DEFAULT_PLANS.forEach(function(p) {
-            var ref = db.collection('plans').doc(p.id);
-            batch.set(ref, Object.assign({}, p, { created_at: new Date().toISOString() }));
-          });
-          return batch.commit();
-        }
-      }).then(function() {
-        return db.collection('settings').doc('general').get();
-      }).then(function(doc) {
-        if (!doc.exists && auth && auth.currentUser) {
-          return db.collection('settings').doc('general').set(DEFAULT_SETTINGS);
-        }
-      }).catch(function(err) {
-        console.warn('[FirebaseDb] Auto-seed:', err);
-      });
     },
 
     // ── Auth Admin (Firebase Auth) ────────────────────────────
