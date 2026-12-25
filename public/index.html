@@ -1341,7 +1341,8 @@
     /* ── 3. Parámetros de redirección MikroTik Hotspot ── */
     function getQueryParam(name) {
       try {
-        var match = window.location.search.match(new RegExp('[?&]' + name + '=([^&]*)'));
+        // El router entrega las direcciones de regreso con «&amp;» en lugar de «&».
+        var match = window.location.search.match(new RegExp('[?&](?:amp;)?' + name + '=([^&]*)'));
         return match ? decodeURIComponent(match[1]) : null;
       } catch (_) { return null; }
     }

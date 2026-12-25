@@ -2,6 +2,7 @@
 /**
  * Compra desde el WiFi de punta a punta en un navegador real: el portal de docs/, las rutas reales del servidor y Firestore simulado.
  * El MikroTik (lee el SYNC, confirma y recibe los formularios de entrada) y Wompi son simulados. No sale nada a internet.
+ * Tras la entrada responde como el router del sitio: con su página y la dirección escrita con «&amp;». PAGINA_ROUTER=<archivo> prueba otra página.
  *   CHROME="C:/…/chrome.exe" firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-portal-pago-wifi.cjs"
  */
 const assert = require('node:assert/strict');
@@ -32,6 +33,9 @@ https.request = function (url, options, cb) { // Wompi simulado: crea el enlace 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAC = 'AA:BB:CC:11:22:33', PORTAL = 'https://royota.dctelematica.com/', ROUTER = 'http://192.168.20.1/login', DOCS = path.join(__dirname, '..', 'docs');
 const ok = (m) => console.log('OK', m);
+// RouterOS 7.25.1 no salta al destino: muestra alogin.html y escribe la dirección con «&amp;», y la versión -esc con %XX (no sirve como enlace).
+const PAGINA = fs.readFileSync(process.env.PAGINA_ROUTER || path.join(__dirname, 'fixtures', 'alogin-router-sitio.html'), 'utf8');
+const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURIComponent(dst).replace(/_/g, '%5F')).split('$(link-orig)').join(dst.replace(/&/g, '&amp;'));
 
 (async () => {
   const express = require('express'), store = require('../src/services/firestore-store');
@@ -65,7 +69,7 @@ const ok = (m) => console.log('OK', m);
   const entrar = (form) => { // respuesta del hotspot al formulario del portal
     const f = new URLSearchParams(form), user = f.get('username'), x = rt.users.get(user); const r = { user, ok: false };
     if (rt.active) r.motivo = 'ya había una sesión'; else if (!x || (x.mac && x.mac !== MAC)) r.motivo = 'usuario desconocido'; else { r.ok = true; rt.active = { user, t: Date.now() }; }
-    rt.entradas.push(r); return r.ok ? f.get('dst') || PORTAL : `${PORTAL}?mac=${encodeURIComponent(MAC)}&error=${encodeURIComponent(r.motivo)}`;
+    rt.entradas.push(r); return r.ok ? { pagina: paginaRouter(f.get('dst') || '') } : { salto: `${PORTAL}?mac=${encodeURIComponent(MAC)}&error=${encodeURIComponent(r.motivo)}` };
   };
 
   // ── Navegador ──
@@ -81,7 +85,8 @@ const ok = (m) => console.log('OK', m);
     const u = new URL(request.url), da = (responseCode, body, type = 'text/html; charset=utf-8', extra = []) => cdp('Fetch.fulfillRequest', { requestId, responseCode, responseHeaders: [{ name: 'Content-Type', value: type }, { name: 'Access-Control-Allow-Origin', value: '*' }, ...extra], body: b64(body) });
     if (u.hostname === 'royota.dctelematica.com') { const f = path.join(DOCS, u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname)); return fs.existsSync(f) && fs.statSync(f).isFile() ? da(200, fs.readFileSync(f), TIPO[path.extname(f)] || 'application/octet-stream') : da(404, ''); }
     if (u.hostname === 'royota-bot.onrender.com') { const r = await fetch(base + u.pathname + u.search, { method: request.method, headers: { 'Content-Type': 'application/json' }, body: request.postData }); return da(r.status, Buffer.from(await r.arrayBuffer()), 'application/json'); }
-    if (u.origin + u.pathname === ROUTER) return da(302, '', 'text/html', [{ name: 'Location', value: entrar(request.postData || '') }]);
+    if (u.origin + u.pathname === ROUTER) { const r = entrar(request.postData || ''); return r.pagina ? da(200, r.pagina) : da(302, '', 'text/html', [{ name: 'Location', value: r.salto }]); }
+    if (u.origin === new URL(ROUTER).origin) return da(404, '<title>Error 404: Not Found</title>');
     if (u.hostname === 'checkout.wompi.co') { abiertas.push(request.url); return da(200, '<title>Wompi simulado</title>Pago'); }
     return cdp('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
   }
@@ -118,6 +123,7 @@ const ok = (m) => console.log('OK', m);
     await cdp('Page.navigate', { url: `${PORTAL}?modo=wompi_retorno&ref=${encodeURIComponent(ref)}&id=${tx.id}&env=prod` });
     await hasta('el portal entrega la ficha pagada', `/WSP-LABC5/.test((document.getElementById('wompiVoucherDisplay')||{}).textContent||'')`);
     await hasta('el teléfono queda conectado con la ficha', () => rt.active && rt.active.user === 'WSP-LABC5', 40000);
+    await hasta('el portal muestra la bienvenida', visible('wifiWelcome'));
     assert.equal((await store.getDoc('/payment_orders/' + ref)).status, 'APPROVED');
     ok('3. Pago aprobado: el portal entrega la ficha, cierra el acceso temporal y conecta el teléfono con la ficha');
     if (avisos) console.log('   (Chrome pidió confirmar el envío al router, como al activar una ficha)');
