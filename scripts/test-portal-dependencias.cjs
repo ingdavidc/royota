@@ -20,16 +20,15 @@ assert.deepEqual(bad, [], 'recursos automáticos fuera del Walled Garden: ' + ba
 const localJs = [...html.matchAll(/<script[^>]+src=["']\.\/(js\/[^"'?]+)/g)].map((m) => m[1]);
 const NET = [];
 for (const f of localJs) {
-  if (/firebase-(app|auth|firestore)-compat\.js$/.test(f)) continue; // SDK de terceros minificado: solo define funciones; no se conecta sin llamadas
-  if (f === 'js/firebase-db.js') continue; // librería de administración; el portal no la invoca (se verifica abajo)
   const src = fs.readFileSync(path.join('docs', f), 'utf8');
   for (const m of src.matchAll(/(?:fetch|open)\(\s*[^)]*?["'](https?:\/\/[^"']+)["']/g)) NET.push(m[1]);
   for (const m of src.matchAll(/API_BASE\s*=\s*["'](https?:\/\/[^"']+)["']/g)) NET.push(m[1]);
 }
 for (const u of NET) assert.ok(WG.has(hostOf(u)) || /^(localhost|127\.0\.0\.1)$/.test(hostOf(u)), 'URL de red fuera del Walled Garden en JS: ' + u);
-// 3) El portal NO invoca la librería de Firestore al cargar ni al comprar/recuperar.
+// 3) El portal NO carga ni invoca Firestore: cada visita gastaba 12 lecturas o más y el 25-dic-2026 se agotó la cuota gratuita del día.
+assert.deepEqual(localJs.filter((f) => /firebase/i.test(f)), [], 'el portal no debe cargar la librería de Firestore');
 const portalCode = html.replace(/<script[^>]+src=[^>]*><\/script>/g, '');
-assert.ok(!/FirebaseDB\.|firebase\.firestore\(|\.collection\(/.test(portalCode), 'el portal no debe usar Firestore directo');
+assert.ok(!/firebase|\.collection\(|onSnapshot/i.test(portalCode), 'el portal no debe usar Firestore directo');
 // 4) Rutas del backend que usa el portal (crear orden, estado/recuperación de ficha, planes, ajustes, cortesía).
 const used = [...portalCode.matchAll(/['"](\/api\/[a-z0-9\/_-]+)/gi)].map((m) => m[1].replace(/\/$/, ''));
 const needed = ['/api/payments/wompi/create-order', '/api/payments/wompi/status', '/api/plans', '/api/settings/public', '/api/vouchers/trial/request', '/api/vouchers/trial/status', '/api/vouchers/activate', '/api/payments/wompi/whatsapp-delivery'];

@@ -181,23 +181,7 @@
       to { transform: rotate(360deg); }
     }
   </style>
-  <!-- Firebase SDK Local (Sin bloqueo por CSP ni dependencias CDN) -->
-  <script src="./js/firebase-app-compat.js"></script>
-  <script src="./js/firebase-auth-compat.js"></script>
-  <script src="./js/firebase-firestore-compat.js"></script>
-  <script>
-    window.FIREBASE_CONFIG = {
-      apiKey: "AIzaSyCWdprAw40n1KRh89pHbHMYZUmfdzZ8trQ",
-      authDomain: "fichas-royota.firebaseapp.com",
-      projectId: "fichas-royota",
-      storageBucket: "fichas-royota.firebasestorage.app",
-      messagingSenderId: "963411118744",
-      appId: "1:963411118744:web:0be0b4d9a51a87deaa9eed",
-      measurementId: "G-WSXG9T6NRM"
-    };
-  </script>
   <script src="./js/config.js?v=8"></script>
-  <script src="./js/firebase-db.js?v=9"></script>
   <!-- Favicon SVG ecológico y acuático -->
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌊</text></svg>">
 </head>
@@ -536,7 +520,6 @@
     var infoBadge   = document.getElementById('infoBadge');
     var infoTitle   = document.getElementById('infoTitle');
     var infoContent = document.getElementById('infoContent');
-    var linkedSupportPhone = '';
 
     var DEFAULT_SETTINGS = {
       business_name:          'R\u00edo Royota',
@@ -1207,7 +1190,7 @@
       if (_settings.business_slogan) {
         sloganEl.textContent = _settings.business_slogan;
       }
-      renderSupportLinks(linkedSupportPhone || _settings.wifi_support_number || _settings.whatsapp_number);
+      renderSupportLinks(_settings.wifi_support_number || _settings.whatsapp_number);
       var biz = _settings.business_name || 'Río Royota';
       var isOnlineActive = isOnlinePurchaseActive();
       if (isOnlineActive) {
@@ -1231,8 +1214,6 @@
       refreshWompiPlanPicker();
     }
 
-    var _plansLoadedLive = false;
-
     function refreshWompiPlanPicker() {
       var pickerWrap = document.getElementById('wompiPlanPickerWrap');
       if (pickerWrap && !pickerWrap.hasAttribute('hidden')) {
@@ -1243,7 +1224,6 @@
     function updatePlans(plans) {
       if (!Array.isArray(plans)) return;
       _cachedPlans = plans;
-      _plansLoadedLive = true;
       try { localStorage.setItem('royota_cached_plans', JSON.stringify(_cachedPlans)); } catch (_) {}
       refreshWompiPlanPicker();
     }
@@ -1251,43 +1231,20 @@
     /* ── Inicialización Inmediata (0.00s de retraso) ── */
     renderSettings(null);
 
-    /* ── Carga y Sincronización en Tiempo Real desde Firestore o API ── */
-    if (window.firebaseDb) {
-      ajaxGet('/api/settings/public', function (status, data) {
-        if (status === 200 && data && data.wifi_support_number) {
-          linkedSupportPhone = data.wifi_support_number;
-          renderSupportLinks(linkedSupportPhone);
-        }
-      });
-      if (window.firebaseDb.onSettingsChange) {
-        window.firebaseDb.onSettingsChange(renderSettings);
-      } else {
-        window.firebaseDb.getSettings().then(renderSettings).catch(function() { renderSettings(null); });
-      }
-
-      if (window.firebaseDb.onPlansChange) {
-        window.firebaseDb.onPlansChange(updatePlans);
-      } else {
-        window.firebaseDb.getPlans().then(updatePlans).catch(function() {});
-      }
-
-      // Respaldo vía API REST si Firestore WebChannel tarda o está bloqueado en portal cautivo
-      setTimeout(function() {
-        if (!_plansLoadedLive) {
-          ajaxGet('/api/plans', function (status, plans) {
-            if (status === 200) updatePlans(plans);
-          });
-        }
-      }, 2500);
-    } else {
-      ajaxGet('/api/settings/public', function (status, data) {
-        if (status === 200 && data) renderSettings(data);
-        else renderSettings(null);
-      });
-      ajaxGet('/api/plans', function (status, plans) {
-        if (status === 200) updatePlans(plans);
+    /* ── Ajustes, planes y casetas: los entrega el servidor, que los guarda en memoria ── */
+    // El portal no debe leer Firestore: cada celular que lo abría gastaba 12 lecturas o más, y el 25-dic-2026 se agotó la cuota gratuita.
+    function loadPortalData(url, apply, retries) {
+      var answered = false;
+      ajaxGet(url, function (status, data) {
+        if (answered) return; // en un fallo de red, ajaxGet avisa dos veces
+        answered = true;
+        if (status === 200 && data) apply(data);
+        else if (retries > 0) setTimeout(function () { loadPortalData(url, apply, retries - 1); }, 5000);
       });
     }
+
+    loadPortalData('/api/settings/public', renderSettings, 6);
+    loadPortalData('/api/plans', updatePlans, 6);
 
     /* ── Render de Kioskos / Casetas (DOM seguro) ── */
     function renderKiosks(kiosks) {
@@ -1328,21 +1285,10 @@
     }
 
     // Inicialización inmediata de casetas con fallback predeterminado (Cero retraso)
-    var defaultKiosks = (window.firebaseDb && window.firebaseDb.DEFAULT_KIOSKS) || [
+    renderKiosks([
       { id: 'estadero-el-viajero', name: 'Estadero El Viajero', location: 'Al lado de Pan de Yuca', notes: 'Abierto 8:00 AM - 10:00 PM' }
-    ];
-    renderKiosks(defaultKiosks);
-
-    // Cargar Kioskos en tiempo real desde Firestore
-    if (window.firebaseDb && window.firebaseDb.onKiosksChange) {
-      window.firebaseDb.onKiosksChange(renderKiosks);
-    } else {
-      ajaxGet('/api/kiosks', function(status, list) {
-        if (status === 200 && Array.isArray(list)) {
-          renderKiosks(list);
-        }
-      });
-    }
+    ]);
+    loadPortalData('/api/kiosks', function (list) { if (Array.isArray(list)) renderKiosks(list); }, 6);
 
     /* ── 3. Parámetros de redirección MikroTik Hotspot ── */
     function getQueryParam(name) {
