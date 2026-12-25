@@ -1,8 +1,8 @@
 'use strict';
 /**
  * Tope GLOBAL de accesos de cortesía (defensa contra rotación de MAC). En memoria, sin costo: se reinicia con Render.
- * El límite por dispositivo (2/día por MAC, 3 minutos) sigue siendo la regla principal; esto solo acota el abuso masivo
- * cambiando de MAC (cada MAC nueva obtendría otras 2 ventanas de 3 minutos limitadas a Wompi/bancos).
+ * El límite por dispositivo (2/día por MAC, 8 minutos) sigue siendo la regla principal; esto solo acota el abuso masivo
+ * cambiando de MAC (cada MAC nueva obtendría otras 2 ventanas de 8 minutos limitadas a Wompi/bancos).
  */
 const BURST_MS = 10 * 60 * 1000;
 const burstMax = () => Math.max(1, Number(process.env.COURTESY_BURST_MAX) || 12);   // aperturas por ventana de 10 min

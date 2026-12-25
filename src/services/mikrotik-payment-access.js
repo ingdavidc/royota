@@ -3,9 +3,12 @@
 const { liteChecks, liteInstallLines, liteEnabled, LITE_JUMP, LITE_PREFIX } = require('./mikrotik-lite-access');
 
 const CHECKOUT_PROFILE = 'royota-checkout';
+// Tiempo para pagar: desde que se crea la orden hasta que vence su enlace en Wompi. El 25 dic, con 3 minutos, un cliente envió
+// su pago por Nequi a los 165 s y se quedó sin internet antes de aprobarlo en la aplicación.
 const CHECKOUT_TTL_MS = 8 * 60 * 1000;
-const CHECKOUT_EFFECTIVE_SEC = 180;
-const CHECKOUT_BYTES = 30 * 1024 * 1024;
+const CHECKOUT_EFFECTIVE_SEC = CHECKOUT_TTL_MS / 1000;
+const CHECKOUT_CLOCK_MARGIN_SEC = 120; // el reloj del router puede ir atrasado: el servidor ya lo exige a menos de 100 s
+const CHECKOUT_BYTES = 120 * 1024 * 1024; // lo que caben 8 minutos a 2 Mbps: la sincronización de fondo no corta el pago antes de tiempo
 const CHECKOUT_CODE = /^P[A-Z0-9]{10}$/;
 const CHECKOUT_RATE = '2M/2M';
 const JUMP_COMMENT = 'ROYOTA checkout filter v2';
@@ -396,7 +399,7 @@ function buildCheckoutUser(op, ackUrl, token = '') {
   return [
     ':do {',
     `  :local remaining (${expires} - ([:tonsec [:timestamp]] / 1000000000))`,
-    `  :if ($remaining <= 0 || $remaining > ${CHECKOUT_TTL_MS / 1000}) do={ :error "Checkout expired" }`,
+    `  :if ($remaining <= 0 || $remaining > ${CHECKOUT_EFFECTIVE_SEC + CHECKOUT_CLOCK_MARGIN_SEC}) do={ :error "Checkout expired" }`,
     `  :local effLimit $remaining`,
     `  :if ($effLimit > ${CHECKOUT_EFFECTIVE_SEC}) do={ :set effLimit ${CHECKOUT_EFFECTIVE_SEC} }`,
     '  :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and !disabled]] > 0) do={ :error "FastTrack enabled" }',

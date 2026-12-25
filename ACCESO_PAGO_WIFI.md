@@ -1,12 +1,12 @@
-# Acceso de pago desde el WiFi (cortesía de 3 minutos) — diseño, pruebas e instalación
+# Acceso de pago desde el WiFi (cortesía de 8 minutos) — diseño, pruebas e instalación
 
 Estado: **desarrollado y probado en laboratorio. NO instalado en el MikroTik de producción. NO publicado.**
 Documento público: no contiene credenciales, tokens, códigos de fichas ni datos de clientes.
 
 ## 1. Qué resuelve
 Un visitante sin datos móviles conectado al WiFi puede abrir el portal, pagar con Wompi (tarjeta, PSE, Nequi, etc.) y recibir su ficha, **sin tener navegación general**. Se reutiliza la cortesía existente:
-- 3 minutos, máximo 2 intentos por equipo y día (día de Bogotá), solo para pagar.
-- Perfil `royota-checkout` (2M/2M, límite de 3 min y 30 MB).
+- 8 minutos (3 hasta el 25 de diciembre de 2026), máximo 2 intentos por equipo y día (día de Bogotá), solo para pagar.
+- Perfil `royota-checkout` (2M/2M, límite de 8 min y 120 MB).
 - Entrega de la ficha en el portal y por WhatsApp (sin cambios).
 
 ## 2. Decisión de diseño (Walled Garden vs. filtro propio)
@@ -37,9 +37,9 @@ Lista base: portal (`royota.dctelematica.com`, `royota-bot.onrender.com`), Wompi
 El laboratorio no tiene teléfonos reales: se validó la **capa de red** (lo que un teléfono genera: DNS, TLS con SNI, HTTP). Pendiente en sitio (físico): abrir el portal con Android y con iPhone sin datos móviles y completar un pago de prueba. Comportamiento esperado: los sistemas hacen sondeos de «portal cautivo» por HTTP 80 que quedan bloqueados, por lo que el teléfono puede mostrar «sin internet»; el portal y Wompi siguen abriendo por HTTPS. iOS/Android con «DNS privado»/ECH pueden ocultar el nombre y no pasar (en ese caso se paga en caseta).
 
 ## 5. Riesgos residuales (aceptados y acotados)
-- Suplantar el nombre (SNI) hacia una IP arbitraria del puerto 443: acotado por 2 Mbps, 3 minutos, 30 MB y 2 intentos/día.
+- Suplantar el nombre (SNI) hacia una IP arbitraria del puerto 443: acotado por 2 Mbps, 8 minutos, 120 MB y 2 intentos/día.
 - La cobertura de bancos/3-D Secure es de mejor esfuerzo: se amplía con `PAYMENT_ACCESS_EXTRA_HOSTS`.
-- 3 minutos pueden quedar cortos para PSE/3DS lentos: `trial_duration_minutes` (hasta 30) sin cambiar código. Un pago iniciado antes del vencimiento **no se pierde**: el webhook de Wompi crea la ficha y la entrega aunque la cortesía haya vencido.
+- 8 minutos pueden quedar cortos para PSE/3DS lentos. Se amplían con `CHECKOUT_TTL_MS` (enlace de pago y corte en el router); `trial_duration_minutes` por sí solo no los alarga. Un pago iniciado antes del vencimiento **no se pierde**: el webhook de Wompi crea la ficha y la entrega aunque la cortesía haya vencido.
 - Suplantación de MAC conocida: el límite diario por equipo puede agotarse a un tercero (negación), no da acceso adicional.
 
 ## 6. Instalación remota por Cloud SYNC (NO ejecutar sin autorización expresa)

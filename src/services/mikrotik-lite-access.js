@@ -7,7 +7,7 @@
  * llena el disco y se pierden reglas. Esas 78 reglas ya están guardadas y bloquean redes sociales y QUIC, así que se aprovechan y solo
  * se agrega lo que falte: el perfil, el enlace y LITE_RULES. No borra nada ni toca las reglas de los demás clientes.
  *
- * Diferencia con v2: durante la cortesía (3 minutos, 30 MB, 2 por día) también abren otras páginas y las aplicaciones de los bancos.
+ * Diferencia con v2: durante la cortesía (8 minutos, 120 MB, 2 por día) también abren otras páginas y las aplicaciones de los bancos.
  * Nequi y DaviPlata lo necesitan, porque el pago se aprueba en la aplicación. Si el router tiene v2 completo, se usa v2.
  *
  * El complemento se envía si el router responde tres veces seguidas que falta, lleva 10 minutos encendido, tiene al menos 150 KB libres

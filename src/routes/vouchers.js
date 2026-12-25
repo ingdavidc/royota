@@ -12,7 +12,7 @@ const { getDb }  = require('../database');
 const { authRequired, superadminRequired } = require('../middleware/auth');
 const mikrotik           = require('../services/mikrotik-api');
 const wompiService       = require('../services/wompi-service');
-const { paymentAccessStatus } = require('../services/mikrotik-payment-access');
+const { paymentAccessStatus, CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
 const { generateBatch, listBatches, getBatchVouchers, CHARSETS } = require('../services/voucher-generator');
 const { getBogotaDateStr, getBogotaMidnightMs } = require('../utils/helpers');
 const {
@@ -538,7 +538,7 @@ router.get('/trial/status', async (req, res) => {
   const dateStr = getBogotaDateStr(now);
   const resetsAt = new Date(getBogotaMidnightMs(now) + 1).toISOString();
   if (!REGEX_MAC.test(rawMac)) {
-    return res.json({ date: dateStr, resetsAt, attempts: 0, blocked: false, remaining: 2, maxAttempts: 2, durationMinutes: 3, inProgress: false, unblocked: false });
+    return res.json({ date: dateStr, resetsAt, attempts: 0, blocked: false, remaining: 2, maxAttempts: 2, durationMinutes: CHECKOUT_TTL_MS / 60_000, inProgress: false, unblocked: false });
   }
   const st = await getWaTrialStatusSSOT({ mac: rawMac, db: getDb() });
   res.json({
@@ -548,7 +548,7 @@ router.get('/trial/status', async (req, res) => {
     attempts: st.attempts,
     remaining: st.remaining,
     maxAttempts: st.maxAttempts || 2,
-    durationMinutes: st.durationMinutes || 3,
+    durationMinutes: st.durationMinutes || CHECKOUT_TTL_MS / 60_000,
     blocked: st.blocked,
     inProgress: st.inProgress,
     loginConfirmed: Boolean(st.loginConfirmed),

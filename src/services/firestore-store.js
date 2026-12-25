@@ -36,7 +36,7 @@ let _lastSyncBatchCleanupMs = 0;
 const POOL_RESTOCK_POLL_MS = 6 * 60 * 60 * 1000;
 const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 const PAYMENT_ACCESS_ATTEMPTS = 2;
-const TRIAL_DEFAULT_DURATION_MINUTES = 3;
+const TRIAL_DEFAULT_DURATION_MINUTES = CHECKOUT_TTL_MS / 60_000;
 const PAY_PASS_END_OP = /^END_PAY_(P(?:[A-Z0-9]{5}|[A-Z0-9]{10}))$/;
 
 function getTrialPolicy(settings) {

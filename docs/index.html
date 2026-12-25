@@ -458,6 +458,9 @@
         <!-- Pago en línea con Wompi -->
         <div id="wompiCheckoutWrap" hidden style="text-align:center;">
           <div style="display:flex; flex-direction:column; gap:8px; margin-top:6px;">
+            <p id="checkoutPayTips" hidden style="font-size:13px; color:#ffe082; margin:0; line-height:1.45;">
+              ⏱ Tienes unos 8 minutos de internet para pagar. Te recomendamos <strong>Nequi</strong>: abre la app y acepta el pago apenas lo envíes. <strong>DaviPlata</strong> envía un código por mensaje de texto y necesita señal de celular.
+            </p>
             <a id="btnWompiCheckout" href="#" target="_blank" rel="noopener noreferrer" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00b4d8 0%, #0077b6 100%); color:#ffffff; text-decoration:none; font-weight:800; font-size:13.5px; border-radius:10px; box-sizing:border-box;">
               💳 Pagar en línea
             </a>
@@ -1367,6 +1370,7 @@
     var qsModo      = getQueryParam('modo');
     var normRouterMac = String(qsMac || '').trim().toUpperCase().replace(/-/g, ':');
     var hasRouterMac = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(normRouterMac);
+    document.getElementById('checkoutPayTips').toggleAttribute('hidden', !hasRouterMac);
     var clientMac = hasRouterMac ? normRouterMac : '';
     if (!clientMac) {
       try {

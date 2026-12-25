@@ -4,7 +4,7 @@
  *
  *  1) Compartir internet (hotspot, Bluetooth o USB): el equipo que comparte reenvía paquetes y, al reenviarlos, les resta 1 al TTL.
  *     La regla entrega con TTL=1 lo que llega de internet a quien ya entró con su ficha: a ese equipo le sirve, pero ya no lo puede
- *     reenviar a otro. No toca a quien aún no entra ni la cortesía de 3 minutos para pagar: el portal y la compra siguen igual.
+ *     reenviar a otro. No toca a quien aún no entra ni la cortesía para pagar: el portal y la compra siguen igual.
  *  2) Perfiles de las fichas: un solo equipo a la vez (shared-users=1). Solo escribe si alguno permite más.
  *
  * Si, con la regla puesta, la mayoría de los clientes con ficha casi no recibe datos, el servidor la apaga solo (notBrowsing).

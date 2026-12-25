@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Cortesia de pago: acceso temporal de 3 minutos, maximo 2 por dia (dia de Colombia) y solo para pagar (Emulator).
+ * Cortesia de pago: acceso temporal de 8 minutos, maximo 2 por dia (dia de Colombia) y solo para pagar (Emulator).
  *   firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-cortesia-pago.cjs"
  */
 const assert = require('node:assert/strict');
@@ -12,18 +12,19 @@ Object.assign(process.env, {
   ADMIN_PASS: 'LabAdminPass!2026', JWT_SECRET: 'cp-jwt-secret-min-32-characters-long!!', MIKROTIK_SYNC_TOKEN: 'cp-sync-token-32-chars-minimum!!!!',
 });
 const store = require(path.join(process.cwd(), 'src/services/firestore-store'));
+const { buildCheckoutUser, CHECKOUT_TTL_MS } = require(path.join(process.cwd(), 'src/services/mikrotik-payment-access'));
 const ok = (m) => console.log('OK', m);
 const MAC = 'AA:BB:CC:11:22:33', MAC2 = 'AA:BB:CC:11:22:34';
 const link = new Date(Date.now() + 3600_000).toISOString();
 const ask = (mac, ref) => store.requestTempPaymentPassSSOT({ mac, reference: ref, linkExpiresAt: link });
 
 (async () => {
-  // 1) Primer intento: pase de 3 minutos para ese equipo.
+  // 1) Primer intento: pase de 8 minutos para ese equipo.
   const a = await ask(MAC, 'RYT-CP-1');
   assert.equal(a.allowed, true); assert.match(a.tempCode, /^P[A-Z0-9]{10}$/);
   let trial = await store.getDoc('/wa_trials/' + encodeURIComponent(MAC));
-  assert.equal(Number(trial.temp_ttl_ms), 180000); assert.equal(Number(trial.attempts), 1);
-  ok('1. Primer intento: pase de 3 minutos (180000 ms), intento 1 de 2');
+  assert.equal(Number(trial.temp_ttl_ms), 480000); assert.equal(Number(trial.attempts), 1);
+  ok('1. Primer intento: pase de 8 minutos (480000 ms), intento 1 de 2');
 
   // 2) Mientras el pase sigue activo, otro pago distinto en el mismo equipo no abre otro pase.
   const b = await ask(MAC, 'RYT-CP-2');
@@ -51,6 +52,16 @@ const ask = (mac, ref) => store.requestTempPaymentPassSSOT({ mac, reference: ref
   assert.equal(f.allowed, false); assert.equal(f.status, 410);
   assert.equal(await store.getDoc('/wa_trials/' + encodeURIComponent('AA:BB:CC:11:22:35')), null);
   ok('5. Enlace de pago vencido: sin pase y sin gastar intento');
+
+  // 6) El acceso dura lo mismo que el enlace de pago, y el router lo acepta aunque su reloj vaya atrasado.
+  const MAC6 = 'AA:BB:CC:11:22:36', creada = Date.now();
+  const g = await store.requestTempPaymentPassSSOT({ mac: MAC6, reference: 'RYT-CP-6', linkExpiresAt: new Date(creada + CHECKOUT_TTL_MS).toISOString() });
+  assert.equal(g.allowed, true); assert.equal(Date.parse(g.expiresAt), creada + CHECKOUT_TTL_MS, 'el acceso termina cuando vence el enlace');
+  const rsc = buildCheckoutUser({ code: g.tempCode, mac: MAC6, op_id: 'CHECKOUT_' + g.tempCode, expires_at: g.expiresAt }, 'https://ejemplo.test/ack');
+  const tope = Number(rsc.match(/\$remaining > (\d+)\)/)[1]), limite = Number(rsc.match(/\$effLimit > (\d+)\)/)[1]);
+  assert.equal(limite, 480, 'el router corta a los 8 minutos');
+  assert.ok(tope >= CHECKOUT_TTL_MS / 1000 + 100, 'con el reloj 100 s atrasado el router ve 100 s más y no debe rechazarlo: ' + tope);
+  ok('6. El acceso termina cuando vence el enlace (8 minutos) y un reloj atrasado del router no lo rechaza');
 
   console.log('OK test-cortesia-pago');
   process.exit(0);

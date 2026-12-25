@@ -71,7 +71,7 @@ const express = require('express');
   r = await trial(MACS.a, refA1); let j = await body(r); assert.equal(r.status, 202); assert.ok(j.pending); assert.ok(Date.parse(j.expiresAt) > Date.now());
   const passA1 = (await store.getDoc('/wa_trials/' + encodeURIComponent(MACS.a))).temp_code; await readyPass(passA1);
   r = await trial(MACS.a, refA1); j = await body(r); assert.equal(r.status, 200); assert.equal(j.code, passA1);
-  assert.ok(Date.parse(j.expiresAt) > Date.now() && Date.parse(j.expiresAt) <= Date.now() + 300_000, 'el portal solo abre el pago con un vencimiento futuro: ' + j.expiresAt);
+  assert.ok(Date.parse(j.expiresAt) > Date.now() && Date.parse(j.expiresAt) <= Date.now() + pa.CHECKOUT_TTL_MS, 'el portal solo abre el pago con un vencimiento futuro: ' + j.expiresAt);
   say('OK 1. Sin "ready" real (pendiente, configuración, FastTrack) no se concede cortesía; con "ready" y el router listo, sí');
 
   // 2) Repeticiones y concurrencia: mismo pago = mismo pase y un solo intento consumido; otro pago simultáneo se rechaza.
@@ -104,8 +104,8 @@ const express = require('express');
   r = await trial(MACS.b, "'; DROP--"); assert.equal(r.status, 400);
   r = await trial(MACS.b, refB, '203.0.113.5', { maxAttempts: 99, durationMinutes: 60, attempts: 0, blocked: false, ttl: 99999 });
   assert.ok([200, 202].includes(r.status)); const tb = await store.getDoc('/wa_trials/' + encodeURIComponent(MACS.b));
-  assert.equal(Number(tb.temp_ttl_ms), 180000); assert.equal(Number(tb.attempts), 1);
-  say('OK 4. MAC ajena, vacía o inválida, referencia falsa e inyección se rechazan; límites enviados en el cuerpo se ignoran (3 min, intento 1)');
+  assert.equal(Number(tb.temp_ttl_ms), 480000); assert.equal(Number(tb.attempts), 1);
+  say('OK 4. MAC ajena, vacía o inválida, referencia falsa e inyección se rechazan; límites enviados en el cuerpo se ignoran (8 min, intento 1)');
 
   // 5) Solo para comprar: pago ya aprobado, rechazado o de otro día no reciben cortesía.
   const refC = await order(MACS.c);
@@ -123,7 +123,7 @@ const express = require('express');
   const refE = await order('AA:BB:CC:00:00:0F'); r = await trial('AA:BB:CC:00:00:0F', refE); assert.ok([200, 202].includes(r.status));
   const passE = (await store.getDoc('/wa_trials/' + encodeURIComponent('AA:BB:CC:00:00:0F'))).temp_code; await readyPass(passE);
   await store.setDoc('/wa_trials/' + encodeURIComponent('AA:BB:CC:00:00:0F'), { temp_expires_at: new Date(Date.now() - 60000).toISOString() }, { exists: true });
-  await endPass(passE); // la cortesía terminó (3 min) y el cliente quedó sin internet mientras el banco procesaba
+  await endPass(passE); // la cortesía terminó y el cliente quedó sin internet mientras el banco procesaba
   const before = (await store.getDoc('/payment_orders/' + refE)); assert.equal(before.status, 'PENDING');
   const txE = { id: 'tx-late-1', status: 'APPROVED', amount_in_cents: 500000, currency: 'COP', reference: refE, payment_link_id: before.payment_link_id, payment_method_type: 'PSE' };
   assert.equal((await post('/wompi-webhook', event(txE))).status, 200); assert.equal((await post('/wompi-webhook', event(txE))).status, 200);
