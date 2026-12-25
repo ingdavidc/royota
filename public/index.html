@@ -754,7 +754,7 @@
           notice.textContent = 'Abriendo la página de pago…';
           var destination = onlinePaymentReturnUrl(reference) + '&mac=' + encodeURIComponent(clientMac) +
             '&checkout=1&exp=' + encodeURIComponent(data.expiresAt);
-          submitMikrotikPayPassLogin(data.code, data.code, destination);
+          openRouterLogin(data.code, destination);
           setTimeout(unavailable, 8000);
         };
         xhr.send(JSON.stringify({ mac: clientMac, reference: reference }));
@@ -1575,31 +1575,13 @@
 
     showAuthenticatedWelcome();
 
-    /* ── Autologin de Pase de Pago Controlado (PAYPOOL en ventana principal -> Safari/Chrome) ── */
-    function submitMikrotikPayPassLogin(username, password, dstOverride) {
-      try {
-        var postForm = document.createElement('form');
-        postForm.method = 'POST';
-        postForm.action = qsLinkLogin;
-        postForm.style.display = 'none';
-
-        var u = document.createElement('input');
-        u.type = 'hidden'; u.name = 'username'; u.value = username;
-        postForm.appendChild(u);
-
-        var p = document.createElement('input');
-        p.type = 'hidden'; p.name = 'password'; p.value = password || username;
-        postForm.appendChild(p);
-
-        var dst = document.createElement('input');
-        dst.type = 'hidden'; dst.name = 'dst'; dst.value = dstOverride;
-        postForm.appendChild(dst);
-
-        document.body.appendChild(postForm);
-        postForm.submit();
-      } catch (err) {
-        console.warn('Error enviando pase temporal a MikroTik:', err);
-      }
+    /* ── Compra en línea: entrada al router ── */
+    // Se navega en lugar de enviar un formulario: de https a http, Chrome y Safari detienen los formularios con una
+    // advertencia («la información no está protegida») y el cliente abandona justo antes de pagar.
+    function openRouterLogin(username, dst) {
+      var login = /^https?:\/\//i.test(qsLinkLogin) ? qsLinkLogin.split('?')[0] : 'http://192.168.20.1/login';
+      window.location.href = login + '?username=' + encodeURIComponent(username) +
+        '&password=' + encodeURIComponent(username) + '&dst=' + encodeURIComponent(dst);
     }
 
     /* ── Autologin a MikroTik RouterOS tras validar ficha ── */
@@ -1607,6 +1589,16 @@
       var waitMs = (typeof delayMs === 'number' && delayMs >= 0) ? delayMs : (redirectMain ? 1000 : 300);
       showStatus(customMsg || '¡Ficha activada! Conectando tu dispositivo a la red WiFi…', 'ok');
       setTimeout(function() {
+        var dstUrl = (redirectMain && paidLoginDestination(details)) || qsLinkOrig;
+        if (!dstUrl || isProbeUrl(dstUrl)) {
+          dstUrl = (window.MIKROTIK_LOGIN_URL ? window.MIKROTIK_LOGIN_URL.replace('/login', '/status') : 'http://192.168.20.1/status');
+        }
+
+        if (_confirmedPayment && _confirmedPayment.code === voucherCode) {
+          openRouterLogin(voucherCode, dstUrl);
+          return;
+        }
+
         var postForm = document.createElement('form');
         postForm.method = 'POST';
         postForm.action = qsLinkLogin;
@@ -1623,11 +1615,6 @@
         var p = document.createElement('input');
         p.type = 'hidden'; p.name = 'password'; p.value = voucherCode;
         postForm.appendChild(p);
-
-        var dstUrl = (redirectMain && paidLoginDestination(details)) || qsLinkOrig;
-        if (!dstUrl || isProbeUrl(dstUrl)) {
-          dstUrl = (window.MIKROTIK_LOGIN_URL ? window.MIKROTIK_LOGIN_URL.replace('/login', '/status') : 'http://192.168.20.1/status');
-        }
 
         var dst = document.createElement('input');
         dst.type = 'hidden'; dst.name = 'dst'; dst.value = dstUrl;

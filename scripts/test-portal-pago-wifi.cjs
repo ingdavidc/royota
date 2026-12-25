@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Compra desde el WiFi de punta a punta en un navegador real: el portal de docs/, las rutas reales del servidor y Firestore simulado.
- * El MikroTik (lee el SYNC, confirma y recibe los formularios de entrada) y Wompi son simulados. No sale nada a internet.
+ * El MikroTik (lee el SYNC, confirma y recibe a los clientes) y Wompi son simulados. No sale nada a internet.
+ * Falla si el navegador muestra su advertencia de formulario no protegido: a un cliente que va a pagar lo hace devolverse.
  * Tras la entrada responde como el router del sitio: con su página y la dirección escrita con «&amp;». PAGINA_ROUTER=<archivo> prueba otra página.
  *   CHROME="C:/…/chrome.exe" firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-portal-pago-wifi.cjs"
  */
@@ -66,8 +67,8 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
       await sleep(1000);
     }
   })().catch((e) => { rt.error = e; });
-  const entrar = (form) => { // respuesta del hotspot al formulario del portal
-    const f = new URLSearchParams(form), user = f.get('username'), x = rt.users.get(user); const r = { user, ok: false };
+  const entrar = (datos) => { // respuesta del hotspot a la entrada (formulario o dirección)
+    const f = new URLSearchParams(datos), user = f.get('username'), x = rt.users.get(user); const r = { user, ok: false };
     if (rt.active) r.motivo = 'ya había una sesión'; else if (!x || (x.mac && x.mac !== MAC)) r.motivo = 'usuario desconocido'; else { r.ok = true; rt.active = { user, t: Date.now() }; }
     rt.entradas.push(r); return r.ok ? { pagina: paginaRouter(f.get('dst') || '') } : { salto: `${PORTAL}?mac=${encodeURIComponent(MAC)}&error=${encodeURIComponent(r.motivo)}` };
   };
@@ -78,14 +79,14 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     '--disable-web-security', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: 'ignore' });
   let tabs = []; for (let i = 0; i < 80 && !tabs.length; i++) { try { tabs = (await (await fetch(`http://127.0.0.1:${puerto}/json/list`)).json()).filter((x) => x.type === 'page'); } catch (_) {} if (!tabs.length) await sleep(250); }
   const ws = new WebSocket(tabs[0].webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
-  let n = 0, avisos = 0; const espera = new Map(), abiertas = [];
+  let n = 0; const espera = new Map(), abiertas = [];
   const cdp = (method, params = {}) => new Promise((r) => { const id = ++n; espera.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
   const b64 = (x) => Buffer.from(x).toString('base64'), TIPO = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
   async function atiende({ requestId, request }) {
     const u = new URL(request.url), da = (responseCode, body, type = 'text/html; charset=utf-8', extra = []) => cdp('Fetch.fulfillRequest', { requestId, responseCode, responseHeaders: [{ name: 'Content-Type', value: type }, { name: 'Access-Control-Allow-Origin', value: '*' }, ...extra], body: b64(body) });
     if (u.hostname === 'royota.dctelematica.com') { const f = path.join(DOCS, u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname)); return fs.existsSync(f) && fs.statSync(f).isFile() ? da(200, fs.readFileSync(f), TIPO[path.extname(f)] || 'application/octet-stream') : da(404, ''); }
     if (u.hostname === 'royota-bot.onrender.com') { const r = await fetch(base + u.pathname + u.search, { method: request.method, headers: { 'Content-Type': 'application/json' }, body: request.postData }); return da(r.status, Buffer.from(await r.arrayBuffer()), 'application/json'); }
-    if (u.origin + u.pathname === ROUTER) { const r = entrar(request.postData || ''); return r.pagina ? da(200, r.pagina) : da(302, '', 'text/html', [{ name: 'Location', value: r.salto }]); }
+    if (u.origin + u.pathname === ROUTER) { const r = entrar(request.postData || u.search); return r.pagina ? da(200, r.pagina) : da(302, '', 'text/html', [{ name: 'Location', value: r.salto }]); }
     if (u.origin === new URL(ROUTER).origin) return da(404, '<title>Error 404: Not Found</title>');
     if (u.hostname === 'checkout.wompi.co') { abiertas.push(request.url); return da(200, '<title>Wompi simulado</title>Pago'); }
     return cdp('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
@@ -94,9 +95,8 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
   await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `try{localStorage.setItem('royota_cached_plans',${JSON.stringify(JSON.stringify([PLAN]))});localStorage.setItem('royota_cached_settings','{"online_purchase_active":"1"}')}catch(_){}` });
   const ev = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, returnByValue: true }); return r.result && r.result.value; };
-  // El router recibe el formulario por http: Chrome pide confirmar («Enviar de todas formas»), igual que al activar una ficha. La ventana del portal del teléfono no lo pide.
-  const confirmaAviso = async () => { if (await ev("location.protocol==='chrome-error:'&&!!document.getElementById('proceed-button')&&(document.getElementById('proceed-button').click(),true)")) { avisos += 1; await sleep(500); } };
-  const hasta = async (que, expr, ms = 25000) => { const t = Date.now(); for (;;) { if (rt.error) throw rt.error; await confirmaAviso(); const v = typeof expr === 'function' ? expr() : await ev(expr); if (v) return v; if (Date.now() - t > ms) throw new Error(`${que}. Pantalla: ${await ev('location.href.slice(0,150)+" | "+(document.body?document.body.innerText:"").replace(/\\s+/g," ").slice(0,500)')} | aviso: ${await ev('(document.getElementById("checkoutAccessNotice")||{}).textContent')}`); await sleep(200); } };
+  const revisaAviso = async () => { if (await ev("location.protocol==='chrome-error:'&&!!document.getElementById('proceed-button')")) throw new Error('el navegador detuvo la compra con una advertencia'); };
+  const hasta = async (que, expr, ms = 25000) => { const t = Date.now(); for (;;) { if (rt.error) throw rt.error; await revisaAviso(); const v = typeof expr === 'function' ? expr() : await ev(expr); if (v) return v; if (Date.now() - t > ms) throw new Error(`${que}. Pantalla: ${await ev('location.href.slice(0,150)+" | "+(document.body?document.body.innerText:"").replace(/\\s+/g," ").slice(0,500)')} | aviso: ${await ev('(document.getElementById("checkoutAccessNotice")||{}).textContent')}`); await sleep(200); } };
   const visible = (id) => `(()=>{const e=document.getElementById('${id}');return !!e&&e.getClientRects().length>0})()`;
 
   try {
@@ -126,7 +126,6 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     await hasta('el portal muestra la bienvenida', visible('wifiWelcome'));
     assert.equal((await store.getDoc('/payment_orders/' + ref)).status, 'APPROVED');
     ok('3. Pago aprobado: el portal entrega la ficha, cierra el acceso temporal y conecta el teléfono con la ficha');
-    if (avisos) console.log('   (Chrome pidió confirmar el envío al router, como al activar una ficha)');
     console.log('OK test-portal-pago-wifi');
   } catch (e) { console.error('FALLO', e.message, '| entradas al WiFi:', JSON.stringify(rt.entradas)); process.exitCode = 1; } finally {
     rt.fin = true; await Promise.race([router, sleep(2000)]); ws.close(); nav.kill(); srv.close(); await sleep(700); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
