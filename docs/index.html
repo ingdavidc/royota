@@ -459,7 +459,10 @@
         <div id="wompiCheckoutWrap" hidden style="text-align:center;">
           <div style="display:flex; flex-direction:column; gap:8px; margin-top:6px;">
             <p id="checkoutPayTips" hidden style="font-size:13px; color:#ffe082; margin:0; line-height:1.45;">
-              ⏱ Tienes unos 8 minutos de internet para pagar. Te recomendamos <strong>Nequi</strong>: abre la app y acepta el pago apenas lo envíes. <strong>DaviPlata</strong> envía un código por mensaje de texto y necesita señal de celular.
+              ⏱ Tienes unos 8 minutos de internet para pagar.<br>
+              Te recomendamos <strong>Nequi</strong>: abre la app y acepta el pago apenas lo envíes.<br>
+              <strong>DaviPlata</strong> envía un código por mensaje de texto y necesita señal de celular.<br>
+              Si pagas y esta ventana se cierra, vuelve a conectarte al WiFi: tu ficha aparecerá aquí.
             </p>
             <a id="btnWompiCheckout" href="#" target="_blank" rel="noopener noreferrer" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00b4d8 0%, #0077b6 100%); color:#ffffff; text-decoration:none; font-weight:800; font-size:13.5px; border-radius:10px; box-sizing:border-box;">
               💳 Pagar en línea
@@ -1754,6 +1757,10 @@
       var deadlineAtRequest = _savedOnlineOrder && _savedOnlineOrder.attemptExpiresAt;
       ajaxGet('/api/vouchers/trial/status?mac=' + encodeURIComponent(clientMac), function (status, data) {
         if (status !== 200 || !data || _confirmedPayment) return;
+        if (data.paidReference && !(qsModo === 'wompi_retorno' && qsRef)) {
+          openReturnedOrder(data.paidReference);
+          return;
+        }
         var nextReset = Date.parse(data.resetsAt);
         if (isFinite(nextReset)) {
           clearTimeout(_onlineAttemptResetTimer);
@@ -1776,16 +1783,17 @@
         }
       });
     }
-    if (qsModo === 'wompi_retorno' && qsRef) {
+    function openReturnedOrder(reference, txId) {
       var wModal = document.getElementById('wompiModal');
       var wLoading = document.getElementById('wompiLoadingWrap');
       if (wModal) {
         hideAllWompiViews();
         if (wLoading) wLoading.removeAttribute('hidden');
         wModal.removeAttribute('hidden');
-        startWompiStatusPolling(qsRef, qsWompiTxId, true);
+        startWompiStatusPolling(reference, txId, true);
       }
     }
+    if (qsModo === 'wompi_retorno' && qsRef) openReturnedOrder(qsRef, qsWompiTxId);
 
     function setText(id, val) {
       var el = document.getElementById(id);

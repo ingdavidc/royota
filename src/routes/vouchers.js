@@ -530,6 +530,23 @@ router.post('/revoke/:id', authRequired, async (req, res) => {
   }
 });
 
+/**
+ * Referencia del pago aprobado de este equipo cuya ficha nadie ha usado. El iPhone puede cerrar la ventana del WiFi cuando el cliente
+ * pasa a la aplicación del banco: al volver al portal no queda rastro de la compra y sin esto habría pagado sin ver su ficha.
+ */
+async function unusedPaidReference(reference, mac) {
+  if (!reference) return null;
+  try {
+    const order = await wompiService.getPaymentOrder(reference);
+    if (order?.status !== 'APPROVED' || !order.voucher_code || normalizeMac(order.client_mac) !== mac) return null;
+    const voucher = await getVoucherSSOT(order.voucher_code, null);
+    return voucher?.status === 'sold' && !voucher.activated_at ? reference : null;
+  } catch (err) {
+    console.warn('[Trial] No se pudo revisar si hay una ficha pagada sin usar:', err.message);
+    return null;
+  }
+}
+
 // ── PERMISO DE PAGO TEMPORAL ──────────────────────────────────
 router.get('/trial/status', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -555,6 +572,7 @@ router.get('/trial/status', async (req, res) => {
     expiresAt: st.expiresAt || null,
     remainingSeconds: st.remainingSeconds ?? null,
     unblocked: !st.blocked && st.attempts === 0,
+    paidReference: await unusedPaidReference(st.paymentReference, rawMac),
   });
 });
 

@@ -1692,6 +1692,7 @@ async function getWaTrialStatusSSOT({ mac, db = null, strict = false, reference 
         inProgress,
         checkoutReady,
         loginConfirmed: Boolean(doc.login_confirmed_at),
+        paymentReference: doc.payment_reference || null,
         ...(inProgress && expiresAt ? { expiresAt, remainingSeconds } : {}),
       };
     } catch (err) {

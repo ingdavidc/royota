@@ -4,6 +4,7 @@
  * El MikroTik (lee el SYNC, confirma y recibe a los clientes) y Wompi son simulados. No sale nada a internet.
  * Falla si el navegador muestra su advertencia de formulario no protegido: a un cliente que va a pagar lo hace devolverse.
  * Tras la entrada responde como el router del sitio: con su página y la dirección escrita con «&amp;». PAGINA_ROUTER=<archivo> prueba otra página.
+ * Al final, otro teléfono paga y pierde la ventana antes de ver su ficha (puede pasar en el iPhone al abrir Nequi): al volver al portal la recupera.
  *   CHROME="C:/…/chrome.exe" firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-portal-pago-wifi.cjs"
  */
 const assert = require('node:assert/strict');
@@ -32,7 +33,7 @@ https.request = function (url, options, cb) { // Wompi simulado: crea el enlace 
   return req;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const MAC = 'AA:BB:CC:11:22:33', PORTAL = 'https://royota.dctelematica.com/', ROUTER = 'http://192.168.20.1/login', DOCS = path.join(__dirname, '..', 'docs');
+const MAC = 'AA:BB:CC:11:22:33', MAC2 = 'AA:BB:CC:11:22:44', PORTAL = 'https://royota.dctelematica.com/', ROUTER = 'http://192.168.20.1/login', DOCS = path.join(__dirname, '..', 'docs');
 const ok = (m) => console.log('OK', m);
 // RouterOS 7.25.1 no salta al destino: muestra alogin.html y escribe la dirección con «&amp;», y la versión -esc con %XX (no sirve como enlace).
 const PAGINA = fs.readFileSync(process.env.PAGINA_ROUTER || path.join(__dirname, 'fixtures', 'alogin-router-sitio.html'), 'utf8');
@@ -46,10 +47,10 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
   const srv = http.createServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}`;
   const PLAN = { id: 'p5', name: '5 Horas Basico', duration: '5h', price: 5000, speed_limit: '2M/3M', is_active: 1, profile_name: 'perfil-5h' };
   await store.setDoc('/plans/p5', PLAN); await store.setDoc('/settings/general', { online_purchase_active: '1' });
-  await store.setDoc('/vouchers/WSP-LABC5', { code: 'WSP-LABC5', plan_id: 'p5', status: 'available', pool_type: 'bot_pool', mikrotik_synced: true });
+  for (const code of ['WSP-LABC5', 'WSP-LABC6']) await store.setDoc('/vouchers/' + code, { code, plan_id: 'p5', status: 'available', pool_type: 'bot_pool', mikrotik_synced: true });
 
   // ── MikroTik simulado ──
-  const rt = { users: new Map([['WSP-LABC5', { profile: 'perfil-5h' }]]), active: null, entradas: [], fin: false }, H = { headers: { 'X-Sync-Token': TOK } };
+  const rt = { users: new Map([['WSP-LABC5', { profile: 'perfil-5h' }], ['WSP-LABC6', { profile: 'perfil-5h' }]]), mac: MAC, active: null, entradas: [], fin: false }, H = { headers: { 'X-Sync-Token': TOK } };
   const ack = (q) => fetch(`${base}/api/mikrotik/sync/ack?${q}`, H); let seg = 6 * 3600;
   const router = (async () => {
     while (!rt.fin) {
@@ -69,8 +70,8 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
   })().catch((e) => { rt.error = e; });
   const entrar = (datos) => { // respuesta del hotspot a la entrada (formulario o dirección)
     const f = new URLSearchParams(datos), user = f.get('username'), x = rt.users.get(user); const r = { user, ok: false };
-    if (rt.active) r.motivo = 'ya había una sesión'; else if (!x || (x.mac && x.mac !== MAC)) r.motivo = 'usuario desconocido'; else { r.ok = true; rt.active = { user, t: Date.now() }; }
-    rt.entradas.push(r); return r.ok ? { pagina: paginaRouter(f.get('dst') || '') } : { salto: `${PORTAL}?mac=${encodeURIComponent(MAC)}&error=${encodeURIComponent(r.motivo)}` };
+    if (rt.active) r.motivo = 'ya había una sesión'; else if (!x || (x.mac && x.mac !== rt.mac)) r.motivo = 'usuario desconocido'; else { r.ok = true; rt.active = { user, t: Date.now() }; }
+    rt.entradas.push(r); return r.ok ? { pagina: paginaRouter(f.get('dst') || '') } : { salto: `${PORTAL}?mac=${encodeURIComponent(rt.mac)}&error=${encodeURIComponent(r.motivo)}` };
   };
 
   // ── Navegador ──
@@ -115,17 +116,36 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     ok(`2. Entra solo con el acceso temporal y abre la página de pago en ${Math.round((Date.now() - t0) / 1000)} s`);
 
     // 3) Wompi confirma el pago y devuelve al cliente al portal: recibe la ficha y queda conectado con ella.
+    const aprueba = async (reference, id) => {
+      const ts = Math.floor(Date.now() / 1000), tx = { id, status: 'APPROVED', amount_in_cents: 500000, reference, payment_link_id: 'lnk_lab', currency: 'COP' };
+      const checksum = crypto.createHash('sha256').update(`${tx.id}${tx.status}${tx.amount_in_cents}${ts}lab-events-secret`).digest('hex');
+      const w = await fetch(`${base}/api/payments/wompi-webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'transaction.updated', data: { transaction: tx }, timestamp: ts, signature: { checksum, properties: ['transaction.id', 'transaction.status', 'transaction.amount_in_cents'] } }) });
+      assert.equal(w.status, 200, await w.text());
+    };
     const ref = (await store.getDoc('/wa_trials/' + encodeURIComponent(MAC))).payment_reference;
-    const ts = Math.floor(Date.now() / 1000), tx = { id: 'tx-lab-1', status: 'APPROVED', amount_in_cents: 500000, reference: ref, payment_link_id: 'lnk_lab', currency: 'COP' };
-    const checksum = crypto.createHash('sha256').update(`${tx.id}${tx.status}${tx.amount_in_cents}${ts}lab-events-secret`).digest('hex');
-    const w = await fetch(`${base}/api/payments/wompi-webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'transaction.updated', data: { transaction: tx }, timestamp: ts, signature: { checksum, properties: ['transaction.id', 'transaction.status', 'transaction.amount_in_cents'] } }) });
-    assert.equal(w.status, 200, await w.text());
-    await cdp('Page.navigate', { url: `${PORTAL}?modo=wompi_retorno&ref=${encodeURIComponent(ref)}&id=${tx.id}&env=prod` });
+    await aprueba(ref, 'tx-lab-1');
+    await cdp('Page.navigate', { url: `${PORTAL}?modo=wompi_retorno&ref=${encodeURIComponent(ref)}&id=tx-lab-1&env=prod` });
     await hasta('el portal entrega la ficha pagada', `/WSP-LABC5/.test((document.getElementById('wompiVoucherDisplay')||{}).textContent||'')`);
     await hasta('el teléfono queda conectado con la ficha', () => rt.active && rt.active.user === 'WSP-LABC5', 40000);
     await hasta('el portal muestra la bienvenida', visible('wifiWelcome'));
     assert.equal((await store.getDoc('/payment_orders/' + ref)).status, 'APPROVED');
     ok('3. Pago aprobado: el portal entrega la ficha, cierra el acceso temporal y conecta el teléfono con la ficha');
+
+    // 4) Otro teléfono paga, pero su ventana del WiFi se cerró al pasar a la aplicación del banco: no guarda nada de la compra.
+    const api = (ruta, body) => fetch(base + ruta, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then(async (r) => ({ estado: r.status, ...(await r.json()) }));
+    const estado = (mac) => api('/api/vouchers/trial/status?mac=' + encodeURIComponent(mac));
+    assert.equal((await estado(MAC)).paidReference, null, 'una ficha en uso no se vuelve a ofrecer');
+    const ref2 = (await api('/api/payments/wompi/create-order', { plan_name: PLAN.name, client_mac: MAC2 })).order.reference;
+    const pedido = await api('/api/vouchers/trial/request', { mac: MAC2, reference: ref2 }); assert.ok([200, 202].includes(pedido.estado), JSON.stringify(pedido));
+    assert.equal((await estado(MAC2)).paidReference, null, 'un pago sin aprobar no se ofrece como ficha');
+    await aprueba(ref2, 'tx-lab-2'); assert.equal((await estado(MAC2)).paidReference, ref2);
+    assert.equal((await estado('AA:BB:CC:11:22:55')).paidReference ?? null, null, 'otro equipo no la recibe');
+    rt.mac = MAC2; rt.active = null; await ev('localStorage.clear()');
+    await cdp('Page.navigate', { url: `${PORTAL}?mac=${encodeURIComponent(MAC2)}&ip=192.168.20.58&link-login=${encodeURIComponent(ROUTER)}` });
+    await hasta('el portal recupera la ficha pagada', `/WSP-LABC6/.test((document.getElementById('wompiVoucherDisplay')||{}).textContent||'')`);
+    await hasta('el teléfono queda conectado con la ficha recuperada', () => rt.active && rt.active.user === 'WSP-LABC6', 40000);
+    assert.equal((await estado(MAC2)).paidReference, null, 'ya usada, no se vuelve a ofrecer');
+    ok('4. Si el teléfono pierde la ventana después de pagar, al volver al portal recupera su ficha y queda conectado');
     console.log('OK test-portal-pago-wifi');
   } catch (e) { console.error('FALLO', e.message, '| entradas al WiFi:', JSON.stringify(rt.entradas)); process.exitCode = 1; } finally {
     rt.fin = true; await Promise.race([router, sleep(2000)]); ws.close(); nav.kill(); srv.close(); await sleep(700); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
