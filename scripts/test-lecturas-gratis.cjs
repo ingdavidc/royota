@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Las lecturas de Firestore caben en la cuota gratuita (50.000 por día), aun en un día lleno. El 25-dic-2026 se agotó a las 5:30 p. m.
- *   1) Portal: las visitas usan el servidor, que guarda ajustes, planes y casetas en memoria.
+ *   1) Portal: las visitas usan el servidor, que guarda ajustes, planes y casetas en memoria. Cada visita solo gasta una lectura propia:
+ *      los intentos de pago de ese celular.
  *   2) Panel: al abrir lee cada ficha y cada venta una sola vez, y cada cambio posterior cuesta una lectura por documento que cambia.
  *   firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-lecturas-gratis.cjs"
  */
@@ -16,8 +17,11 @@ Object.assign(process.env, {
 const lee = (f) => fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8').replace(/\r\n/g, '\n');
 
 async function portal() {
-  const express = require('express'), store = require('../src/services/firestore-store'), usadas = () => require('../src/services/firestore-metrics').snapshot().total.reads;
-  const app = express(); for (const r of ['settings', 'plans', 'kiosks']) app.use('/api/' + r, require('../src/routes/' + r));
+  // El contador del servidor no suma un documento que no existe (celular sin intentos); aquí se cuenta como una lectura.
+  const medidor = require('../src/services/firestore-metrics'), anota = medidor.record; let vacias = 0;
+  medidor.record = (x) => { if (!x.reads && !x.writes && !x.deletes) vacias++; return anota(x); };
+  const express = require('express'), store = require('../src/services/firestore-store'), usadas = () => medidor.snapshot().total.reads + vacias;
+  const app = express(); for (const r of ['settings', 'plans', 'kiosks', 'vouchers']) app.use('/api/' + r, require('../src/routes/' + r));
   const srv = http.createServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   await store.setDoc('/settings/general', { business_name: 'Río Royota', whatsapp_number: '573000000000', online_purchase_active: '1' });
   for (let i = 0; i < 10; i++) await store.setDoc('/plans/p' + i, { name: 'Plan ' + i, duration: '1h', price: 1000 * (i + 1), speed_limit: '2M/3M', is_active: 1 });
@@ -26,10 +30,12 @@ async function portal() {
   // Lo que pide la página real en cada visita.
   const rutas = [...lee('index.html').matchAll(/loadPortalData\('(\/api\/[\w/-]+)'/g)].map((m) => m[1]).filter((v, i, a) => a.indexOf(v) === i);
   assert.deepEqual(rutas.sort(), ['/api/kiosks', '/api/plans', '/api/settings/public']);
+  const intentos = '/api/vouchers/trial/status?mac=', par = (n) => n.toString(16).padStart(2, '0').toUpperCase(); assert.ok(lee('index.html').includes(intentos));
   const antes = usadas(), base = `http://127.0.0.1:${srv.address().port}`;
+  for (let v = 0; v < 300; v++) assert.equal((await fetch(`${base}${intentos}02:00:00:00:${par(v >> 8)}:${par(v & 255)}`)).status, 200);
   for (let v = 0; v < 300; v++) for (const r of rutas) { const x = await fetch(base + r); assert.equal(x.status, 200); const d = await x.json(); if (r === '/api/plans') assert.equal(d.length, 10); if (r === '/api/kiosks') assert.equal(d.length, 1); }
   const gasto = usadas() - antes; srv.close();
-  assert.ok(gasto <= 15, `300 visitas gastaron ${gasto} lecturas`); console.log(`OK 1. 300 visitas al portal: ${gasto} lecturas (antes, 3.600)`);
+  assert.ok(gasto >= 300 && gasto <= 315, `300 visitas gastaron ${gasto} lecturas`); console.log(`OK 1. 300 visitas al portal: ${gasto} lecturas (antes, 3.900)`);
 }
 
 function panel() {
