@@ -53,6 +53,7 @@ const { createRebootResync, parseUptimeSec } = require('../services/mikrotik-reb
 const { createDiskRecovery, parseStep, DISTINCT_RULES } = require('../services/mikrotik-disk-recovery');
 const { createFilterBackup, parseReport, parseRestored } = require('../services/mikrotik-filter-backup');
 const { createLiteAccess } = require('../services/mikrotik-lite-access');
+const { buildShareGuard, parseShareGuard } = require('../services/mikrotik-share-guard');
 
 const router = Router();
 
@@ -1115,6 +1116,24 @@ router.get('/sync/disk-step', async (req, res) => {
   return res.send('# ok\n');
 });
 
+// GET /api/mikrotik/sync/share-guard — El router informa si la regla «una ficha, un equipo» está activa y cuántos perfiles la respetan
+let _lastShareGuard = { key: '', at: 0 };
+router.get('/sync/share-guard', async (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let report;
+  try { report = parseShareGuard(req.query); } catch (_) { return res.status(400).send('# invalid\n'); }
+  const now = Date.now(), key = JSON.stringify(report);
+  // Llega cada 10 min: se guarda si cambió o una vez por hora.
+  if ((key !== _lastShareGuard.key || now - _lastShareGuard.at >= 3600_000) && hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    try {
+      await setDoc('/telemetry/mikrotik_share', { ...report, reported_at: new Date(now).toISOString() }, { merge: true });
+      _lastShareGuard = { key, at: now };
+    } catch (e) { console.warn('[Un equipo] Firestore:', e.message); }
+  }
+  return res.send('# ok\n');
+});
+
 // POST /api/mikrotik/sync/filter-report — Reglas fijas del cortafuegos: copia diaria y comparación tras un arranque (solo lectura en el router)
 router.post('/sync/filter-report', async (req, res) => {
   res.setHeader('Content-Type', 'text/plain');
@@ -1624,8 +1643,11 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     const libre = !diskRecovery.busy() && !filterBackup.busy() && !resyncRsc;
     const touched = libre && _touchedPending;
     if (libre) _touchedPending = false;
-    if (libre && routerHealth.exemptDue(touched)) healthRsc += '\n' + buildEquipmentRules() + '\n' + routerHealth.buildExemptRules();
     const healthBase = process.env.RENDER_EXTERNAL_URL || 'https://royota-bot.onrender.com';
+    if (libre && routerHealth.exemptDue(touched)) {
+      healthRsc += '\n' + buildEquipmentRules() + '\n' + routerHealth.buildExemptRules();
+      healthRsc += '\n' + buildShareGuard({ apiBase: healthBase, token: activeSyncToken });
+    }
     const storageDue = libre && routerHealth.storageReportDue();
     if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);
     if (libre && routerHealth.diskReportDue()) healthRsc += '\n' + routerHealth.buildDiskReport(healthBase, activeSyncToken);
