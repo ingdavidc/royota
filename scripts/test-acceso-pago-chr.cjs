@@ -126,7 +126,7 @@ const ruleCount = async () => ({
   // 3) Cortesía: solo pago. Antes de entrar no hay acceso; con la cortesía pasan Wompi y el portal; nada más.
   await createCourtesy(a);
   const u = (await R('GET', `/ip/hotspot/user?name=${CODE}`))[0];
-  assert.equal(u.profile, 'royota-checkout'); assert.match(u['limit-uptime'], /^(8m|7m[45]\d?s)$/); assert.equal(u['mac-address'], MAC);
+  assert.equal(u.profile, 'royota-checkout'); assert.match(u['limit-uptime'], /^(5m|4m[45]\d?s)$/); assert.equal(u['mac-address'], MAC);
   // El laboratorio es lento (CPU emulada): se resuelven los nombres ANTES de entrar para que los minutos de cortesía no se gasten en DNS en frío.
   for (const h of ['checkout.wompi.co', 'api.wompi.co', 'royota-bot.onrender.com', 'www.youtube.com', 'www.facebook.com', 'www.tiktok.com', 'www.google.com', 'www.wikipedia.org', 'speed.hetzner.de', 'example.com']) await P('POST', '/resolve', { 'domain-name': h }, 30000).catch(() => null);
   const login = await phoneLogin(CODE); assert.equal(login.code, '200', 'login: ' + JSON.stringify(login));
@@ -140,13 +140,13 @@ const ruleCount = async () => ({
   assert.ok(!ping.some((x) => Number(x.received) > 0 && x.time), 'ICMP bloqueado');
   ok('3. Cortesía: pasan Wompi y el portal; YouTube, Facebook, TikTok, Google, Wikipedia, descargas, HTTP 80 e ICMP quedan bloqueados');
 
-  // 4) La cortesía vence a los 8 minutos y el tráfico de pago también deja de pasar.
+  // 4) La cortesía vence a los 5 minutos y el tráfico de pago también deja de pasar.
   const t0 = Date.now(); let ended = false;
   while (Date.now() - t0 < 560000) { if (!(await R('GET', '/ip/hotspot/active')).some((x) => x.user === CODE)) { ended = true; break; } await sleep(10000); }
   assert.ok(ended, 'la sesión de cortesía terminó por límite de tiempo');
   let after; for (let i = 0; i < 4; i++) { after = await fetchFromPhone('https://checkout.wompi.co/p/', { 'idle-timeout': '8s' }); if (!after.reached) break; await sleep(5000); }
   assert.ok(!after.reached, 'sin cortesía vigente no hay acceso a Wompi: ' + JSON.stringify(after));
-  ok('4. La cortesía termina a los 8 minutos y el acceso a Wompi se corta');
+  ok('4. La cortesía termina a los 5 minutos y el acceso a Wompi se corta');
 
   // 5) Un usuario con ficha normal conserva internet completo (el filtro solo afecta al perfil de cortesía).
   for (const x of await R('GET', '/ip/hotspot/user?name=FICHAREAL01')) await R('DELETE', `/ip/hotspot/user/${x['.id']}`);

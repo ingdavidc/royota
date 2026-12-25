@@ -87,15 +87,22 @@ const MAC = 'AA:BB:CC:11:22:33', REF = 'RYT-AL-1';
     assert.ok(Date.parse(j2.expiresAt) > Date.now(), 'el portal exige un vencimiento futuro para abrir el pago: ' + j2.expiresAt);
     ok('4. Con el filtro confirmado, el portal recibe el acceso temporal en el SYNC siguiente');
 
+    // El router tiene el filtro pero no el bloqueo de redes sociales: se envía una sola vez y la compra sigue disponible mientras tanto.
+    const BLOQUEO = /layer7-protocol add name="royota-pago-bloqueo"/; let bloqueos = 0, verif = 0;
+    for (let i = 0; i < 12 && verif < 4; i++) { const r = await sync(20); if (BLOQUEO.test(r)) { bloqueos += 1; assert.equal((r.match(/payment_access=" \. \$checkoutState/g) || []).length, 1); assert.ok(r.length < 60_000); } if (VERIF.test(r)) { verif += 1; await ack('payment_access=ready&pf=ligero'); assert.equal((await estado()).ready, true); } }
+    assert.equal(bloqueos, 1); await ack('payment_access=ready&pf=ligero-bloqueo'); const e2 = await estado(); assert.deepEqual([e2.ready, e2.detail], [true, 'ligero-bloqueo']);
+    for (let i = 0; i < 40; i++) { const r = await sync(20); assert.doesNotMatch(r, BLOQUEO, 'confirmado: no lo repite'); if (VERIF.test(r)) await ack('payment_access=ready&pf=ligero-bloqueo'); }
+    ok('5. Envía el bloqueo de redes sociales una vez, sin cerrar la compra, y no lo repite cuando el router lo confirma');
+
     // Si el router deja de confirmar, a los tres minutos se vuelve a cerrar.
     pasa(181); assert.equal((await estado()).ready, false);
     await orden('RYT-AL-2', 'AA:BB:CC:11:22:44'); assert.equal((await pide('RYT-AL-2', 'AA:BB:CC:11:22:44')).status, 503);
-    ok('5. Sin confirmación durante tres minutos el acceso temporal se cierra solo');
+    ok('6. Sin confirmación durante tres minutos el acceso temporal se cierra solo');
 
     // Un router sin las 78 reglas de base nunca recibe el complemento.
     for (let i = 0; i < 30; i++) { pasa(30); await memoria(204800); const r = await sync(20); assert.doesNotMatch(r, COMPLETA); if (VERIF.test(r)) await ack('payment_access=configuration&pf=reglas60'); }
     assert.equal((await estado()).detail, 'reglas60');
-    ok('6. Si al router le faltan reglas de base no se le escribe nada y el estado lo informa');
+    ok('7. Si al router le faltan reglas de base no se le escribe nada y el estado lo informa');
   } finally { srv.close(); }
   console.log('OK test-acceso-ligero-ruta');
   setTimeout(() => process.exit(process.exitCode || 0), 200);

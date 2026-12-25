@@ -4,10 +4,11 @@
  *
  * Por qué: el filtro v2 se perdió en el apagón del 8-dic-2026. Volver a instalarlo agrega 57 reglas y borra las 78 "drop v1", y en el
  * hEX S eso necesita más espacio del que hay: medido en CHR 7.25.1 desde el mismo estado, con 188 KB libres baja a 16 KB y con 120 KB
- * llena el disco y se pierden reglas. Esas 78 reglas ya están guardadas y bloquean redes sociales y QUIC, así que se aprovechan y solo
- * se agrega lo que falte: el perfil, el enlace y LITE_RULES. No borra nada ni toca las reglas de los demás clientes.
+ * llena el disco y se pierden reglas. Esas 78 reglas ya están guardadas, así que se aprovechan y solo se agrega lo que falte: el perfil,
+ * el enlace y LITE_RULES. No borra nada ni toca las reglas de los demás clientes. Con Chrome no bastan para bloquear redes sociales: de eso
+ * se encarga mikrotik-payment-block.js.
  *
- * Diferencia con v2: durante la cortesía (8 minutos, 120 MB, 2 por día) también abren otras páginas y las aplicaciones de los bancos.
+ * Diferencia con v2: durante la cortesía (5 minutos, 75 MB, 2 por día) también abren otras páginas y las aplicaciones de los bancos.
  * Nequi y DaviPlata lo necesitan, porque el pago se aprueba en la aplicación. Si el router tiene v2 completo, se usa v2.
  *
  * El complemento se envía si el router responde tres veces seguidas que falta, lleva 10 minutos encendido, tiene al menos 150 KB libres

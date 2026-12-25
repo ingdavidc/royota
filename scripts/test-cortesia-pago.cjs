@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Cortesia de pago: acceso temporal de 8 minutos, maximo 2 por dia (dia de Colombia) y solo para pagar (Emulator).
+ * Cortesia de pago: acceso temporal de 5 minutos, maximo 2 por dia (dia de Colombia) y solo para pagar (Emulator).
  *   firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-cortesia-pago.cjs"
  */
 const assert = require('node:assert/strict');
@@ -19,12 +19,12 @@ const link = new Date(Date.now() + 3600_000).toISOString();
 const ask = (mac, ref) => store.requestTempPaymentPassSSOT({ mac, reference: ref, linkExpiresAt: link });
 
 (async () => {
-  // 1) Primer intento: pase de 8 minutos para ese equipo.
+  // 1) Primer intento: pase de 5 minutos para ese equipo.
   const a = await ask(MAC, 'RYT-CP-1');
   assert.equal(a.allowed, true); assert.match(a.tempCode, /^P[A-Z0-9]{10}$/);
   let trial = await store.getDoc('/wa_trials/' + encodeURIComponent(MAC));
-  assert.equal(Number(trial.temp_ttl_ms), 480000); assert.equal(Number(trial.attempts), 1);
-  ok('1. Primer intento: pase de 8 minutos (480000 ms), intento 1 de 2');
+  assert.equal(Number(trial.temp_ttl_ms), 300000); assert.equal(Number(trial.attempts), 1);
+  ok('1. Primer intento: pase de 5 minutos (300000 ms), intento 1 de 2');
 
   // 2) Mientras el pase sigue activo, otro pago distinto en el mismo equipo no abre otro pase.
   const b = await ask(MAC, 'RYT-CP-2');
@@ -59,9 +59,9 @@ const ask = (mac, ref) => store.requestTempPaymentPassSSOT({ mac, reference: ref
   assert.equal(g.allowed, true); assert.equal(Date.parse(g.expiresAt), creada + CHECKOUT_TTL_MS, 'el acceso termina cuando vence el enlace');
   const rsc = buildCheckoutUser({ code: g.tempCode, mac: MAC6, op_id: 'CHECKOUT_' + g.tempCode, expires_at: g.expiresAt }, 'https://ejemplo.test/ack');
   const tope = Number(rsc.match(/\$remaining > (\d+)\)/)[1]), limite = Number(rsc.match(/\$effLimit > (\d+)\)/)[1]);
-  assert.equal(limite, 480, 'el router corta a los 8 minutos');
+  assert.equal(limite, 300, 'el router corta a los 5 minutos');
   assert.ok(tope >= CHECKOUT_TTL_MS / 1000 + 100, 'con el reloj 100 s atrasado el router ve 100 s más y no debe rechazarlo: ' + tope);
-  ok('6. El acceso termina cuando vence el enlace (8 minutos) y un reloj atrasado del router no lo rechaza');
+  ok('6. El acceso termina cuando vence el enlace (5 minutos) y un reloj atrasado del router no lo rechaza');
 
   console.log('OK test-cortesia-pago');
   process.exit(0);

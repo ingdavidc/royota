@@ -1,14 +1,16 @@
 'use strict';
 
 const { liteChecks, liteInstallLines, liteEnabled, LITE_JUMP, LITE_PREFIX } = require('./mikrotik-lite-access');
+const { blockChecks, blockInstallLines } = require('./mikrotik-payment-block');
 
 const CHECKOUT_PROFILE = 'royota-checkout';
 // Tiempo para pagar: desde que se crea la orden hasta que vence su enlace en Wompi. El 25 dic, con 3 minutos, un cliente envió
-// su pago por Nequi a los 165 s y se quedó sin internet antes de aprobarlo en la aplicación.
-const CHECKOUT_TTL_MS = 8 * 60 * 1000;
+// su pago por Nequi a los 165 s y se quedó sin internet antes de aprobarlo en la aplicación. Ese día fueron 8 minutos unas horas;
+// el dueño lo fijó en 5 para que no se use como internet gratis.
+const CHECKOUT_TTL_MS = 5 * 60 * 1000;
 const CHECKOUT_EFFECTIVE_SEC = CHECKOUT_TTL_MS / 1000;
 const CHECKOUT_CLOCK_MARGIN_SEC = 120; // el reloj del router puede ir atrasado: el servidor ya lo exige a menos de 100 s
-const CHECKOUT_BYTES = 120 * 1024 * 1024; // lo que caben 8 minutos a 2 Mbps: la sincronización de fondo no corta el pago antes de tiempo
+const CHECKOUT_BYTES = 75 * 1024 * 1024; // lo que cabe en 5 minutos a 2 Mbps: la sincronización de fondo no corta el pago antes de tiempo
 const CHECKOUT_CODE = /^P[A-Z0-9]{10}$/;
 const CHECKOUT_RATE = '2M/2M';
 const JUMP_COMMENT = 'ROYOTA checkout filter v2';
@@ -246,7 +248,7 @@ function ackFetch(ackUrl, token, varName = 'checkoutState', detailVar = '') {
   return `:do { /tool fetch url=("${ackUrl}${sep}payment_access=" . $${varName}${detailVar ? ` . "&pf=" . $${detailVar}` : ''})${hdr} check-certificate=yes output=none } on-error={}`;
 }
 
-/** Solo lectura: verifica el filtro v2 y, si no está, el ligero (mikrotik-lite-access.js). */
+/** Solo lectura: verifica el filtro v2 y, si no está, el ligero (mikrotik-lite-access.js) y su bloqueo (mikrotik-payment-block.js). */
 function buildPaymentAccessProbe(ackUrl, token = '') {
   return [
     ':do {',
@@ -259,7 +261,7 @@ function buildPaymentAccessProbe(ackUrl, token = '') {
     ...(liteEnabled() ? [
       '  :if ($checkoutState = "configuration") do={ :do {',
       ...baseChecks(),
-      ...liteChecks(CHECKOUT_PROFILE).map((l) => '    ' + l),
+      ...[...liteChecks(CHECKOUT_PROFILE), ...blockChecks()].map((l) => '    ' + l),
       '  } on-error={} };',
     ] : []),
     `  ${ackFetch(ackUrl, token, 'checkoutState', 'royPf')};`,
@@ -280,11 +282,16 @@ function buildLiteInstall(ackUrl, token = '') {
     '  } on-error={};',
     '  :if ($checkoutState = "configuration" && $royPf = "requisitos") do={ :do {',
     ...baseChecks(),
-    ...liteChecks(CHECKOUT_PROFILE).map((l) => '    ' + l),
+    ...[...liteChecks(CHECKOUT_PROFILE), ...blockChecks()].map((l) => '    ' + l),
     '  } on-error={} };',
     `  ${ackFetch(ackUrl, token, 'checkoutState', 'royPf')};`,
     '} on-error={}',
   ].join('\n');
+}
+
+/** Pone el bloqueo durante el pago (o lo retira, si está apagado) y termina con la verificación completa. */
+function buildBlockInstall(ackUrl, token = '') {
+  return [':do {', ...blockInstallLines().map((l) => '  ' + l), '} on-error={};', buildPaymentAccessProbe(ackUrl, token)].join('\n');
 }
 
 /**
@@ -472,6 +479,7 @@ module.exports = {
   paymentAccessProbeDue,
   buildPaymentAccessProbe,
   buildLiteInstall,
+  buildBlockInstall,
   buildPaymentAccessInstall,
   buildPaymentAccessRollback,
   armPaymentAccessRollback,

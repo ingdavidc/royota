@@ -53,6 +53,7 @@ const { createRebootResync, parseUptimeSec } = require('../services/mikrotik-reb
 const { createDiskRecovery, parseStep, DISTINCT_RULES } = require('../services/mikrotik-disk-recovery');
 const { createFilterBackup, parseReport, parseRestored } = require('../services/mikrotik-filter-backup');
 const { createLiteAccess } = require('../services/mikrotik-lite-access');
+const { createPaymentBlock } = require('../services/mikrotik-payment-block');
 const { buildShareGuard, parseShareGuard, notBrowsing, shareGuardEnabled } = require('../services/mikrotik-share-guard');
 
 const router = Router();
@@ -80,6 +81,7 @@ const filterBackup = createFilterBackup({ getDoc, setDoc, log: (m) => console.lo
 
 // Comprar en línea desde el WiFi con el disco casi lleno: completa el filtro anterior, que el router ya tiene guardado.
 const liteAccess = createLiteAccess({ log: (m) => console.log(m) });
+const paymentBlock = createPaymentBlock({ log: (m) => console.log(m) });
 
 let _profilesNeedSync = false;
 let _hardeningAction = null; // 'apply' | 'confirm' | null
@@ -925,7 +927,7 @@ router.get('/sync/ack', async (req, res) => {
   const pcRaw = String(req.query.pc || '').trim();
   const apRaw = String(req.query.ap || '').trim();
   paymentAccess.acknowledgePaymentAccess(String(req.query.payment_access || ''), String(req.query.pf || ''));
-  liteAccess.onAck(paymentAccess.ackStage(req.query.payment_access), paymentAccess.paymentAccessStatus().detail);
+  for (const x of [liteAccess, paymentBlock]) x.onAck(paymentAccess.ackStage(req.query.payment_access), paymentAccess.paymentAccessStatus().detail);
   if (req.query.etapa5) etapa5.acknowledgeEtapa5(String(req.query.etapa5));
   if (req.query.canalb) canalb.acknowledgeCanalB(String(req.query.canalb));
   if (req.query.tls) tlsMigration.acknowledge(String(req.query.tls));
@@ -1292,8 +1294,9 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     rscCommands += paymentAccess.buildPaymentAccessInstall(checkoutAckUrl, activeSyncToken) + '\n';
   } else if (process.env.ENABLE_PAYMENT_ACCESS_PROBE === 'true') {
     if (paymentAccess.paymentAccessProbeDue()) {
-      const completar = liteAccess.due({ uptimeSec: parseUptimeSec(uptime), calm: !diskRsc && !resyncRsc && !diskRecovery.busy() && !filterBackup.busy() });
-      rscCommands += (completar ? paymentAccess.buildLiteInstall : paymentAccess.buildPaymentAccessProbe)(checkoutAckUrl, activeSyncToken) + '\n';
+      const ctx = { uptimeSec: parseUptimeSec(uptime), calm: !diskRsc && !resyncRsc && !diskRecovery.busy() && !filterBackup.busy() };
+      const armar = liteAccess.due(ctx) ? paymentAccess.buildLiteInstall : paymentBlock.due(ctx) ? paymentAccess.buildBlockInstall : paymentAccess.buildPaymentAccessProbe;
+      rscCommands += armar(checkoutAckUrl, activeSyncToken) + '\n';
     }
     rscCommands += paymentAccess.buildCheckoutCleanup(checkoutAckUrl, activeSyncToken) + '\n';
   }

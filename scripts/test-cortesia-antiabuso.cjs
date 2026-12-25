@@ -104,8 +104,8 @@ const express = require('express');
   r = await trial(MACS.b, "'; DROP--"); assert.equal(r.status, 400);
   r = await trial(MACS.b, refB, '203.0.113.5', { maxAttempts: 99, durationMinutes: 60, attempts: 0, blocked: false, ttl: 99999 });
   assert.ok([200, 202].includes(r.status)); const tb = await store.getDoc('/wa_trials/' + encodeURIComponent(MACS.b));
-  assert.equal(Number(tb.temp_ttl_ms), 480000); assert.equal(Number(tb.attempts), 1);
-  say('OK 4. MAC ajena, vacía o inválida, referencia falsa e inyección se rechazan; límites enviados en el cuerpo se ignoran (8 min, intento 1)');
+  assert.equal(Number(tb.temp_ttl_ms), 300000); assert.equal(Number(tb.attempts), 1);
+  say('OK 4. MAC ajena, vacía o inválida, referencia falsa e inyección se rechazan; límites enviados en el cuerpo se ignoran (5 min, intento 1)');
 
   // 5) Solo para comprar: pago ya aprobado, rechazado o de otro día no reciben cortesía.
   const refC = await order(MACS.c);
