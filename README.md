@@ -94,6 +94,10 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
 - Reglas del cambio: mismo plan, la ficha nueva debe estar disponible y la reclamada debe tener como máximo 15 minutos desde su activación o venta. Si nunca se activó, se anula sin límite de tiempo. La venta pasa a la ficha nueva, se guarda un registro en `seller_actions` y se envía al router la orden de quitar la ficha anterior, que se aplica en la siguiente sincronización.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.
 
+## Revocar una ficha
+
+«Revocar» en el panel llama directo a `POST /api/vouchers/revoke/<código>`. El servidor marca la ficha como revocada y encola `REMOVE_<código>`: en el siguiente SYNC el router cierra la sesión, borra la cookie, la tarea de vencimiento y el usuario. El panel no debe cambiar el estado en Firestore antes de llamar: el servidor respondería «ya está revocada» y no enviaría el borrado. Prueba, con el emulador: `node scripts/test-panel-revocar.cjs`.
+
 ## Salud del router por Cloud SYNC
 
 - **Reporte de memoria (solo lectura).** Cada 15 minutos, y en el primer SYNC tras arrancar el servidor, la respuesta del SYNC incluye un script que no cambia nada. El script informa el espacio libre de la flash, los archivos grandes, el número de reglas de filtro y de reglas viejas `ROYOTA checkout drop v1`, y los errores `could not save` del registro. El router lo envía a `GET /api/mikrotik/sync/storage`, que valida los datos (solo números y texto saneado) y los guarda en Firestore, en `telemetry/mikrotik_storage` (como máximo una vez por minuto).

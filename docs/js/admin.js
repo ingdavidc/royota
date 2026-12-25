@@ -201,13 +201,7 @@ function apiFetch(method, url, body) {
     if (url === '/api/vouchers/sell' && method === 'POST') {
       return window.firebaseDb.sellVoucher(body.voucher_id, body.payment_method, body.buyer_note);
     }
-    if (url.startsWith('/api/vouchers/revoke/') && method === 'POST') {
-      var revCode = decodeURIComponent(url.split('/api/vouchers/revoke/')[1]);
-      return window.firebaseDb.revokeVoucher(revCode).then(function(res) {
-        httpApiFetch('POST', '/api/vouchers/revoke/' + encodeURIComponent(revCode), {}).catch(function(){});
-        return res || { message: 'Ficha revocada' };
-      });
-    }
+    // Revocar va directo al servidor: él anula la ficha y ordena al router borrarla. Si el panel la anula antes, el servidor ya no envía el borrado.
   }
 
   return httpApiFetch(method, url, body);
