@@ -134,6 +134,103 @@
     };
   }
 
+  // ── Memoria de los días cerrados ──────────────────────────
+  // Una ficha usada ayer ya venció y su venta no cambia: el navegador las guarda y, al abrir el panel, solo se leen las de hoy.
+  // Antes cada apertura leía toda la historia y gastaba la cuota gratuita del día. Una vez por semana se vuelve a leer todo.
+  var MEMORIA = 'royota-panel-v1';
+  var MEMORIA_VIGENCIA_MS = 7 * 86_400_000;
+
+  // Una operación sobre la memoria (IndexedDB, donde Firebase ya guarda la sesión). Si el navegador no la permite, entrega null y el
+  // panel lee todo.
+  function conMemoria(modo, operacion) {
+    return new Promise(function(listo, falla) {
+      var pedido = window.indexedDB.open(MEMORIA, 1);
+      pedido.onupgradeneeded = function() { pedido.result.createObjectStore('grupos'); };
+      pedido.onerror = function() { falla(pedido.error); };
+      pedido.onsuccess = function() {
+        var base = pedido.result;
+        try {
+          var tx = base.transaction('grupos', modo);
+          var paso = operacion(tx.objectStore('grupos'));
+          tx.oncomplete = function() { base.close(); listo(paso.result); };
+          tx.onabort = function() { base.close(); falla(tx.error); };
+        } catch (err) { base.close(); falla(err); }
+      };
+    }).catch(function() { return null; });
+  }
+
+  function leerMemoria(nombre) {
+    var guardada = conMemoria('readonly', function(grupos) { return grupos.get(nombre); }).then(function(m) {
+      var edad = m && Date.now() - m.completa;
+      return m && m.desde && m.docs && edad >= 0 && edad < MEMORIA_VIGENCIA_MS ? m : null;
+    });
+    return Promise.race([guardada, new Promise(function(listo) { setTimeout(function() { listo(null); }, 2000); })]);
+  }
+
+  function guardarMemoria(nombre, m) {
+    return conMemoria('readwrite', function(grupos) { return grupos.put(m, nombre); });
+  }
+
+  function borrarMemoria() {
+    return conMemoria('readwrite', function(grupos) { return grupos.clear(); });
+  }
+
+  // Un día se cierra a las 6 a. m. del siguiente (las ventas hechas sin base de datos se registran de madrugada) y nunca después
+  // del último movimiento que conoce la base, por si el reloj del equipo está adelantado.
+  function inicioDiaAbierto(docs, fecha) {
+    var ultimo = '';
+    Object.keys(docs).forEach(function(id) {
+      var f = docs[id][fecha];
+      if (typeof f === 'string' && /^\d{4}-\d\d-\d\dT/.test(f) && f > ultimo) ultimo = f;
+    });
+    var dia = getBogotaDateStr(new Date(Date.now() - 6 * 3_600_000));
+    var diaUltimo = ultimo ? getBogotaDateStr(new Date(ultimo)) : dia;
+    return (diaUltimo < dia ? diaUltimo : dia) + 'T05:00:00.000Z';
+  }
+
+  // Las fechas que no son texto se guardan como texto, igual que las demás.
+  function copiaGuardable(doc) {
+    var copia = {};
+    Object.keys(doc).forEach(function(k) { copia[k] = doc[k] && typeof doc[k].toDate === 'function' ? doc[k].toDate().toISOString() : doc[k]; });
+    return copia;
+  }
+
+  /**
+   * Entrega todos los documentos de un grupo y sus cambios en vivo, pero solo lee los de los días abiertos.
+   * `consultas(desde)`: consultas que los cubren (sin `desde`, todos). `fecha`: campo que dice de qué día es cada uno.
+   */
+  function escucharConMemoria(nombre, fecha, consultas, cb, error) {
+    var cerrada = false;
+    var escuchas = [];
+    leerMemoria(nombre).then(function(m) {
+      if (cerrada) return;
+      var guardados = m ? m.docs : {};
+      var partes = consultas(m && m.desde);
+      var fotos = partes.map(function() { return null; });
+      escuchas = partes.map(function(consulta, i) {
+        return consulta.onSnapshot(function(snap) {
+          fotos[i] = {};
+          snap.forEach(function(d) { fotos[i][d.id] = d.data(); });
+          if (fotos.indexOf(null) !== -1) return; // falta la primera respuesta de otra consulta
+          var docs = Object.assign.apply(null, [{}, guardados].concat(fotos));
+          cb(docs);
+
+          var desde = inicioDiaAbierto(docs, fecha);
+          if (m && m.desde >= desde) return;
+          var viejos = {};
+          Object.keys(docs).forEach(function(id) {
+            var f = docs[id][fecha];
+            // Lo mismo que no devolverá la consulta «fecha >= desde». Una vendida sin usar todavía puede cambiar.
+            if (docs[id].status !== 'sold' && !(typeof f === 'string' && f >= desde)) viejos[id] = copiaGuardable(docs[id]);
+          });
+          m = { desde: desde, completa: m ? m.completa : Date.now(), docs: viejos };
+          guardarMemoria(nombre, m);
+        }, error);
+      });
+    });
+    return function() { cerrada = true; escuchas.forEach(function(parar) { parar(); }); };
+  }
+
   function generateCode(length, charsetType, prefix) {
     length = length || 8;
     charsetType = charsetType || 'full';
@@ -821,36 +918,38 @@
     // ── Monitor en Tiempo Real: Vendidas, En uso y Expiradas ──
     onUsedVouchersChange: function(cb) {
       if (!db || typeof cb !== 'function') return function() {};
-      var self = this;
-      if (typeof self.cleanupMidnightVouchers === 'function') {
-        self.cleanupMidnightVouchers().catch(function() {});
-      }
-      return db.collection('vouchers')
-        .where('status', 'in', ['active', 'sold', 'expired'])
-        .onSnapshot(function(snap) {
-          var nowMs = Date.now();
-          var todayBogotaStr = getBogotaDateStr(new Date(nowMs));
-          var list = [];
-          var counts = { active: 0, sold: 0, expired: 0 };
+      var fichas = db.collection('vouchers');
+      return escucharConMemoria('fichas', 'activated_at', function(desde) {
+        return desde
+          ? [fichas.where('activated_at', '>=', desde), fichas.where('status', '==', 'sold')]
+          : [fichas.where('status', 'in', ['active', 'sold', 'expired'])];
+      }, function(docs) {
+        var nowMs = Date.now();
+        var todayBogotaStr = getBogotaDateStr(new Date(nowMs));
+        var list = [];
+        var counts = { active: 0, sold: 0, expired: 0 };
 
-          snap.forEach(function(d) {
-            var v = normalizeVoucherForDisplay(d.data(), d.id, nowMs, todayBogotaStr);
-            if (counts[v.status] !== undefined) counts[v.status]++;
-            list.push(v);
-          });
-
-          sortVouchersForDisplay(list);
-          cb({ list: list, counts: counts });
-        }, function(err) {
-          console.warn('[FirebaseDb] onUsedVouchersChange:', err);
+        Object.keys(docs).forEach(function(id) {
+          var v = normalizeVoucherForDisplay(docs[id], id, nowMs, todayBogotaStr);
+          if (counts[v.status] === undefined) return; // revocada después de usarse
+          counts[v.status]++;
+          list.push(v);
         });
+
+        sortVouchersForDisplay(list);
+        cb({ list: list, counts: counts });
+      }, function(err) {
+        console.warn('[FirebaseDb] onUsedVouchersChange:', err);
+      });
     },
 
     onSalesChange: function(cb) {
       if (!db || typeof cb !== 'function') return function() {};
-      return db.collection('sales').onSnapshot(function(snap) {
-        var list = [];
-        snap.forEach(function(d) { list.push(d.data()); });
+      var ventas = db.collection('sales');
+      return escucharConMemoria('ventas', 'created_at', function(desde) {
+        return [desde ? ventas.where('created_at', '>=', desde) : ventas];
+      }, function(docs) {
+        var list = Object.keys(docs).map(function(id) { return docs[id]; });
         cb(computeSalesMetrics(list), list);
       }, function(err) {
         console.warn('[FirebaseDb] onSalesChange:', err);
@@ -926,44 +1025,6 @@
       });
     },
 
-    _lastMidnightCleanupMs: 0,
-
-    // ── Limpieza estricta de medianoche: fichas activas no pasan de las 12am ──
-    cleanupMidnightVouchers: function() {
-      if (!db) return Promise.resolve();
-      if (this._lastMidnightCleanupMs && (Date.now() - this._lastMidnightCleanupMs) < 15 * 60 * 1000) {
-        return Promise.resolve();
-      }
-      this._lastMidnightCleanupMs = Date.now();
-      var now = new Date();
-      var nowIso = now.toISOString();
-      var todayBogotaStr = getBogotaDateStr(now);
-      return db.collection('vouchers').where('status', '==', 'active').get().then(function(snap) {
-        if (snap.empty) return;
-        var batch = db.batch();
-        var count = 0;
-        snap.forEach(function(doc) {
-          var v = doc.data();
-          var actDate = v.activated_at ? getBogotaDateStr(new Date(v.activated_at)) : '';
-          if ((v.expires_at && v.expires_at <= nowIso) || (actDate && actDate < todayBogotaStr)) {
-            batch.update(doc.ref, {
-              status:        'expired',
-              expired_at:    nowIso,
-              expire_reason: 'medianoche_estricta'
-            });
-            count++;
-          }
-        });
-        if (count > 0) {
-          return batch.commit().then(function() {
-            console.log('[FirebaseDb] ' + count + ' fichas iniciadas expiradas automáticamente a medianoche.');
-          });
-        }
-      }).catch(function(err) {
-        console.warn('[FirebaseDb] Error en cleanupMidnightVouchers:', err);
-      });
-    },
-
     // ── Vender Ficha ──────────────────────────────────────────
     sellVoucher: function(code, paymentMethod, note) {
       var vRef = db.collection('vouchers').doc(code.toUpperCase());
@@ -1013,7 +1074,7 @@
         snap.forEach(function(d) { batch.delete(d.ref); });
         return batch.commit();
       });
-      return Promise.all([pVouchers, pBatches]);
+      return Promise.all([pVouchers, pBatches]).then(borrarMemoria);
     },
 
     // ── Auth Admin (Firebase Auth) ────────────────────────────
@@ -1041,8 +1102,7 @@
     logout: function() {
       localStorage.removeItem('fichas_token');
       localStorage.removeItem('fichas_admin');
-      if (!auth) return Promise.resolve();
-      return auth.signOut();
+      return borrarMemoria().then(function() { return auth ? auth.signOut() : undefined; });
     },
 
     getAdminUser: function() {
