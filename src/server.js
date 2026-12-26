@@ -244,7 +244,8 @@ async function start() {
   if (config.whatsapp.enabled) startWhatsAppDailyReport();
   startMikrotikWatchdog();
 
-  await receiveHandover();
+  // Pase lo que pase con el traspaso, el servidor abre su puerto.
+  await receiveHandover().catch((err) => console.warn('[VentasSinBase] traspaso:', err.message));
   startOfflineSales(getDb());
 
   app.listen(config.port, '0.0.0.0', () => {

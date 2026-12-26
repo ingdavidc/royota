@@ -105,6 +105,8 @@ const activa = async (s, code) => { const r = await fetch(`${s.base}/api/voucher
   const [solo, colgado] = await Promise.all([servidor(path.join(__dirname, '..'), { RENDER_EXTERNAL_URL: `http://127.0.0.1:${await libre()}` }), servidor(path.join(__dirname, '..'), { RENDER_EXTERNAL_URL: `http://127.0.0.1:${mudo.address().port}` })]);
   assert.ok(solo.listoEn < 16_000 && colgado.listoEn < 16_000, `${solo.listoEn} ${colgado.listoEn}`); for (const s of [solo, colgado]) assert.equal((await fetch(`${s.base}/api/plans`)).status, 200);
   const ajeno = await servidor(path.join(__dirname, '..'), { RENDER_EXTERNAL_URL: solo.base, JWT_SECRET: 'otra-clave-distinta-de-32-caracteres-xx' }); assert.match(ajeno.salida(), /traspaso incompleto: HTTP 401/); assert.equal((await fetch(`${ajeno.base}/api/plans`)).status, 200);
+  const raro = http.createServer((q, r) => r.end(JSON.stringify({ pages: 1, vouchers: { a: 1 } }))); await new Promise((r) => raro.listen(0, '127.0.0.1', r));
+  const firme = await servidor(path.join(__dirname, '..'), { RENDER_EXTERNAL_URL: `http://127.0.0.1:${raro.address().port}` }); assert.equal((await fetch(`${firme.base}/api/plans`)).status, 200, 'una respuesta inesperada no impide abrir');
   console.log(`OK 3. Sin servidor anterior abre en ${solo.listoEn} ms; con uno que no contesta, en ${colgado.listoEn} ms`);
   for (const h of hijos) h.kill(); process.exit(0);
 })().catch((e) => { for (const h of hijos) h.kill(); console.error(e); process.exit(1); });
