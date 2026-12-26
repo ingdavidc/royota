@@ -133,6 +133,17 @@ async function resolveSenderPhone(sock, jid, remoteJidAlt = '') {
   return '';
 }
 
+/** Identificador de WhatsApp (LID) sin el dispositivo; '' si el JID es un número. Es lo único que llega de quien usa nombre de usuario. */
+const lidUser = (jid) => /^(\d+)(?::\d+)?@lid$/.exec(jid || '')?.[1] || '';
+
+/** Pregunta a WhatsApp el identificador de cada número autorizado (una consulta por conexión; después queda guardado). */
+async function lookupLids(phones) {
+  const mapping = _sock?.signalRepository?.lidMapping;
+  if (!mapping?.getLIDsForPNs || !phones.length) return [];
+  const found = await mapping.getLIDsForPNs(phones.map((p) => `${p}@s.whatsapp.net`));
+  return (found || []).map(({ pn, lid }) => ({ phone: String(pn).split('@')[0].split(':')[0], lid: lidUser(lid) }));
+}
+
 function resetRetries() {
   _halted = false;
   _retry.reset();
@@ -324,7 +335,7 @@ async function openWhatsAppSocket(forceClean) {
           queueWifiReply(key, async () => {
             if (isPaused(key) || _sock !== sock) return;
             // Modo vendedor primero: sus mensajes (incluido el PIN) nunca llegan a la IA.
-            const reply = await handleSellerMessage({ phone, text })
+            const reply = await handleSellerMessage({ phone, lid: lidUser(remoteJid) || lidUser(remoteJidAlt), name: msg.pushName, text, lookupLids })
               ?? await getWifiReply({ id, key, jid: remoteJid, phone, text, name: msg.pushName, getFacts: readWifiFacts });
             if (!isPaused(key) && _sock === sock) await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
           });
@@ -563,4 +574,5 @@ module.exports = {
   sendDirectWhatsAppMessage,
   kickOutbox,
   resolveSenderPhone,
+  lidUser,
 };

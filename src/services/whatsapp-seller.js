@@ -5,6 +5,8 @@
  * - Solo números autorizados (SELLER_WHATSAPP_PHONES) y con PIN de gestión (SELLER_PIN_HASH, scrypt).
  * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, y cambio de ficha reclamada (con confirmación).
  * - Los mensajes del vendedor nunca pasan por la IA ni quedan en el historial del bot.
+ * - Quien usa nombre de usuario en WhatsApp no muestra su número: se le reconoce por su identificador (LID). Primero se pregunta a WhatsApp
+ *   el identificador de los números autorizados; si no coincide, el administrador (el primer número de la lista) lo autoriza con un código.
  */
 
 const crypto = require('node:crypto');
@@ -18,7 +20,15 @@ const LOCK_MS = 30 * 60_000;
 const ROUTER_STALE_MS = 5 * 60_000;
 const CODE_RE = /^[A-Z0-9]{4,16}$/;
 const MAX_SALES = 500;
-const MENU = '*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n0. Salir';
+const PAIR_MS = 12 * 3600_000;
+const MAX_PAIRS = 100;
+const LOOKUP_EVERY_MS = 60_000;
+const LOOKUP_WAIT_MS = 8_000;
+const ACCESS_REFRESH_MS = 10 * 60_000;
+const menuWith = (extra) => `*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n${extra}0. Salir`;
+const MENU = menuWith('');
+const ADMIN_MENU = menuWith('4. Vendedores\n');
+const SELLERS_MENU = '*Vendedores* (responde con el número)\n1. Autorizar un WhatsApp nuevo\n2. Quitar un vendedor\n0. Volver al menú';
 const SALES_MENU = '*Ventas* (responde con el número)\n1. Hoy\n2. Esta semana\n3. Este mes\n0. Volver al menú';
 const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
 const PERIODS = { 1: ['hoy', 'Ventas de hoy'], 2: ['semana', 'Ventas de la semana'], 3: ['mes', 'Ventas del mes'] };
@@ -44,6 +54,9 @@ function verifyPin(pin, stored) {
   return expected.length === 32 && crypto.timingSafeEqual(actual, expected);
 }
 
+const accessId = (lid) => crypto.createHash('sha256').update(`lid:${lid}`).digest('hex').slice(0, 40);
+const cleanName = (name) => String(name || '').replace(/[*_~`\s]+/g, ' ').trim().slice(0, 30) || 'sin nombre';
+
 function clock(iso) {
   return new Date(iso).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false });
 }
@@ -63,6 +76,9 @@ function defaultDeps() {
     getDoc: store.getDoc,
     runQuery: store.runQuery,
     enqueueMikrotikOp: store.enqueueMikrotikOp,
+    listAccess: () => store.runQuery({ from: [{ collectionId: 'seller_access' }], limit: 50 }),
+    saveAccess: (id, fields) => store.setDoc(`/seller_access/${id}`, fields),
+    removeAccess: (id) => store.deleteDoc(`/seller_access/${id}`),
     isExpired: store.isVoucherExpiredSSOT,
     commit: async (writes) => {
       const res = await commitWrites(writes.map((w) => ({
@@ -80,12 +96,92 @@ function defaultDeps() {
   };
 }
 
-function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash = process.env.SELLER_PIN_HASH, deps } = {}) {
-  const allowed = new Set(String(phones || '').split(',').map(normalizePhone).filter((p) => p.length >= 10));
+function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash = process.env.SELLER_PIN_HASH, deps, lookupLids = async () => [] } = {}) {
+  const list = String(phones || '').split(',').map(normalizePhone).filter((p) => p.length >= 10);
+  const allowed = new Set(list);
+  const admin = list[0] || '';
   const sessions = new Map();
   const failures = new Map();
+  const phoneByLid = new Map();
+  const pairs = new Map(); // código -> { key, lid, name, until }
+  let access = null, accessAt = 0, lookedAt = 0;
   let _deps = deps;
   const d = () => (_deps ||= defaultDeps());
+
+  /** WhatsApp autorizados con código (colección seller_access). */
+  async function accessList(now) {
+    if (access && now - accessAt < ACCESS_REFRESH_MS) return access;
+    try { access = new Map((await d().listAccess()).map((x) => [x._id, x])); accessAt = now; } catch (err) { if (!access) throw err; }
+    return access;
+  }
+
+  /** ¿Tiene permiso alguien que no muestra su número? Si es uno de los números de la lista, lo deja recordado en phoneByLid. */
+  async function knownLid(lid, now) {
+    if (!lid) return false;
+    if (now - lookedAt >= LOOKUP_EVERY_MS) {
+      lookedAt = now;
+      let timer;
+      const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Error('sin respuesta')), LOOKUP_WAIT_MS); });
+      try {
+        for (const x of (await Promise.race([lookupLids(list), limit])) || []) if (x.lid && allowed.has(normalizePhone(x.phone))) phoneByLid.set(x.lid, normalizePhone(x.phone));
+      } catch (err) { console.warn('[WhatsApp Vendedor] No se pudo consultar el identificador de los autorizados:', err.message); } finally { clearTimeout(timer); }
+    }
+    return phoneByLid.has(lid) || (await accessList(now)).has(accessId(lid));
+  }
+
+  function pairOf(key, now) {
+    for (const [code, p] of pairs) { if (p.until <= now) pairs.delete(code); else if (p.key === key) return code; }
+    return '';
+  }
+
+  /** Código para que el administrador autorice este WhatsApp. */
+  function pairingReply({ key, lid, name }, now) {
+    let code = pairOf(key, now);
+    if (!code) {
+      if (!lid || pairs.size >= MAX_PAIRS) return null;
+      do { code = String(crypto.randomInt(1000, 10000)); } while (pairs.has(code));
+      pairs.set(code, { key, lid, name: cleanName(name), until: now + PAIR_MS });
+    }
+    return `Este WhatsApp todavía no tiene permiso para el menú de ventas.\n\nDile este código al administrador: *${code}*. Cuando te autorice, vuelve a escribir *vendedor*.\n\nSi lo que buscas es una ficha de internet, escríbeme *comprar*.`;
+  }
+
+  /** Opción 4 del menú, solo para el administrador. */
+  async function manageSellers(s, { raw, t }, now) {
+    const back = () => { s.step = 'sellers'; s.pair = null; s.options = null; return SELLERS_MENU; };
+    const no = /^(?:0|2|no|cancelar|volver)$/.test(t);
+    if (s.step === 'sellers') {
+      if (/^(?:0|volver)$/.test(t)) { s.step = null; return ADMIN_MENU; }
+      if (t === '1') { s.step = 'pair'; return 'Pídele a esa persona que me escriba *vendedor*. Le saldrá un código de 4 números: escríbelo aquí (o *0* para cancelar).'; }
+      if (t !== '2') return SELLERS_MENU;
+      s.options = [...(await accessList(now)).values()].slice(0, 20);
+      if (!s.options.length) return `No hay vendedores autorizados con código. Los números fijos se cambian en Render.\n\n${SELLERS_MENU}`;
+      s.step = 'unpair';
+      return `¿A quién le quitas el permiso? Responde con el número (o *0* para cancelar).\n${s.options.map((x, i) => `${i + 1}. ${x.name}`).join('\n')}`;
+    }
+    if (s.step === 'unpair') {
+      if (t === '0') return back();
+      const chosen = s.options[Number(t) - 1];
+      if (!chosen) return 'Responde con uno de los números de la lista o *0* para cancelar.';
+      await d().removeAccess(chosen._id);
+      access?.delete(chosen._id);
+      for (const key of sessions.keys()) if (key.startsWith('lid:') && accessId(key.slice(4)) === chosen._id) sessions.delete(key);
+      return `Listo: *${chosen.name}* ya no puede entrar.\n\n${back()}`;
+    }
+    if (s.step === 'pair') {
+      if (t === '0' || t === 'cancelar') return back();
+      const p = pairs.get(raw.replace(/\D/g, ''));
+      if (!p || p.until <= now) return 'Ese código no existe o ya venció. Pídele que escriba *vendedor* otra vez y dame el código que le salga (o *0* para cancelar).';
+      s.pair = p; s.step = 'pair-confirm';
+      return `Ese código es del WhatsApp con nombre *${p.name}*. Podrá ver las ventas y cambiar fichas con el PIN.\n\n1. Sí, autorizar\n2. No, cancelar`;
+    }
+    if (no) return back();
+    if (!/^(?:1|si|confirmo)$/.test(t)) return 'Responde *1* para autorizar o *2* para cancelar.';
+    const p = s.pair, id = accessId(p.lid), fields = { name: p.name, added_by: admin, added_at: new Date(now).toISOString() };
+    await d().saveAccess(id, fields);
+    if (access) access.set(id, { _id: id, ...fields });
+    pairs.delete(pairOf(p.key, now));
+    return `Listo: *${p.name}* ya puede entrar. Dile que escriba *vendedor* y después el PIN.\n\n${back()}`;
+  }
 
   async function routerWarning(now) {
     const telem = await d().getDoc('/telemetry/mikrotik').catch(() => null);
@@ -214,12 +310,31 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
   }
 
   /** Devuelve la respuesta del modo vendedor, o null si el mensaje sigue el flujo normal del bot. */
-  async function handle({ phone, text, now = Date.now() }) {
-    const who = normalizePhone(phone);
-    if (!who || !allowed.has(who) || !pinHash) return null;
+  async function handle({ phone, lid = '', name = '', text, now = Date.now() }) {
+    if (!pinHash || !list.length) return null;
     const raw = String(text || '').trim();
     const t = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
     const isEntry = /^(?:vendedor|gestion|caseta)$/.test(t);
+    let number = normalizePhone(phone) || phoneByLid.get(lid) || '';
+    let who = number || (lid ? `lid:${lid}` : '');
+    if (!who) return null;
+    if (!allowed.has(number)) {
+      who = lid ? `lid:${lid}` : who;
+      if (!sessions.has(who)) {
+        // El PIN o el código que escriba quien espera permiso tampoco pasan por la IA.
+        if (pairOf(who, now) && /^\d{4,8}$/.test(raw.replace(/[\s-]/g, ''))) return 'Todavía no tienes permiso, así que no me escribas el PIN. Dale al administrador el código que te mostré y luego escribe *vendedor*.';
+        if (!isEntry || t === 'caseta') return null; // «caseta» también la escriben los clientes
+        try {
+          if (!await knownLid(lid, now)) return pairingReply({ key: who, lid, name }, now);
+        } catch (err) {
+          console.warn('[WhatsApp Vendedor] Permisos no disponibles:', err.code || err.name);
+          return 'No puedo revisar los permisos en este momento. Inténtalo de nuevo en unos minutos.';
+        }
+        if (phoneByLid.has(lid)) { number = phoneByLid.get(lid); who = number; }
+      }
+    }
+    const isAdmin = number === admin;
+    const menu = isAdmin ? ADMIN_MENU : MENU;
     const lock = failures.get(who);
     if (lock?.lockedUntil > now) return isEntry || sessions.has(who) ? 'Acceso de gestión bloqueado por intentos fallidos. Intenta más tarde.' : null;
 
@@ -236,7 +351,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       if (verifyPin(raw, pinHash)) {
         failures.delete(who);
         sessions.set(who, { stage: 'auth', until: now + SESSION_MS });
-        return `PIN correcto. Sesión abierta por 10 minutos.\n\n${MENU}`;
+        return `PIN correcto. Sesión abierta por 10 minutos.\n\n${menu}`;
       }
       const count = (lock?.count || 0) + 1;
       sessions.delete(who);
@@ -250,14 +365,22 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
 
     s.until = now + SESSION_MS;
     const code = raw.toUpperCase().replace(/[\s-]/g, '');
-    const cancel = () => { s.step = null; s.oldCode = null; s.pending = null; };
+    const cancel = () => { s.step = null; s.oldCode = null; s.pending = null; s.pair = null; s.options = null; };
 
     if (/^(?:0|salir|cerrar)$/.test(t) && !s.step) { sessions.delete(who); return 'Sesión de gestión cerrada.'; }
-    if (/^(?:9|menu)$/.test(t)) { cancel(); return MENU; }
+    if (/^(?:9|menu)$/.test(t) && s.step !== 'unpair') { cancel(); return menu; }
+
+    if (isAdmin && /^(?:sellers|pair|pair-confirm|unpair)$/.test(s.step || '')) {
+      try { return await manageSellers(s, { raw, t }, now); } catch (err) {
+        console.warn('[WhatsApp Vendedor] Permisos no disponibles:', err.code || err.name);
+        cancel();
+        return `No pude cambiar los permisos ahora. Inténtalo de nuevo en unos minutos.${NEXT}`;
+      }
+    }
 
     // Submenú de ventas.
     if (s.step === 'sales') {
-      if (/^(?:0|volver)$/.test(t)) { s.step = null; return MENU; }
+      if (/^(?:0|volver)$/.test(t)) { s.step = null; return menu; }
       if (!PERIODS[t]) return SALES_MENU;
       try { return `${await salesSummary(PERIODS[t][0], PERIODS[t][1], now)}${SALES_NEXT}`; } catch (err) {
         console.warn('[WhatsApp Vendedor] Ventas no disponibles:', err.code || err.name);
@@ -292,7 +415,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       if (!/^(?:1|si|confirmo)$/.test(t)) return 'Responde *1* para confirmar o *2* para cancelar.';
       cancel();
       if (!p || p.until <= now) return `La confirmación venció. No se modificó nada.${NEXT}`;
-      try { return `${await executeReplacement(p, who, now)}${NEXT}`; } catch (err) {
+      try { return `${await executeReplacement(p, number || `${access?.get(accessId(lid))?.name || ''} (${who})`.trim(), now)}${NEXT}`; } catch (err) {
         console.warn('[WhatsApp Vendedor] Cambio no aplicado:', err.code || err.name);
         return `No pude aplicar el cambio. No se modificó nada; inténtalo de nuevo en un momento.${NEXT}`;
       }
@@ -301,6 +424,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     try {
       if (/^(?:1|(?:fichas )?activas)$/.test(t)) return `${await listActive(now)}${NEXT}`;
       if (/^(?:2|ventas)$/.test(t)) { s.step = 'sales'; return SALES_MENU; }
+      if (isAdmin && /^(?:4|vendedores)$/.test(t)) { s.step = 'sellers'; return SELLERS_MENU; }
       if (t === '3') { s.step = 'old'; return 'Escribe el código de la *ficha reclamada* (o *0* para cancelar).'; }
       const m = raw.toUpperCase().match(/^CAMBIAR\s+([A-Z0-9-]+)\s+(?:POR\s+)?([A-Z0-9-]+)$/);
       if (m) {
@@ -313,15 +437,15 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       console.warn('[WhatsApp Vendedor] Consulta no disponible:', err.code || err.name);
       return `No pude consultar la información ahora. Inténtalo de nuevo en un momento.${NEXT}`;
     }
-    return MENU;
+    return menu;
   }
 
   return { handle };
 }
 
 let _desk = null;
-function handleSellerMessage(context) {
-  _desk ||= createSellerDesk();
+function handleSellerMessage({ lookupLids, ...context }) {
+  _desk ||= createSellerDesk({ lookupLids });
   return _desk.handle(context);
 }
 

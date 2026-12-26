@@ -49,6 +49,54 @@ function fakeStore(now) {
   };
 }
 
+/** Quien usa nombre de usuario en WhatsApp no muestra su número (caso real del 25-dic-2026): solo llega su identificador (LID). */
+async function sinNumero() {
+  const LID = '444555666', ADMIN = SELLER, FIJO = '573109998877', { deps } = fakeStore(T0), guardados = new Map(); let caida = false, consultas = 0;
+  const falla = () => { if (caida) throw Object.assign(new Error('Quota exceeded.'), { status: 429 }); };
+  Object.assign(deps, { listAccess: async () => { falla(); return [...guardados].map(([_id, x]) => ({ _id, ...x })); }, saveAccess: async (id, x) => { falla(); guardados.set(id, x); }, removeAccess: async (id) => { falla(); guardados.delete(id); } });
+  const nuevo = (lookupLids) => createSellerDesk({ phones: '3001112233,3109998877', pinHash: hashPin(PIN), deps, lookupLids });
+  const anonimo = (desk, lid = LID, name = 'Persona *Uno*') => (text, now = T0) => desk.handle({ phone: '', lid, name, text, now });
+
+  // 1. WhatsApp responde el identificador de un número de la lista: entra directo, sin códigos ni consultas repetidas.
+  let desk = nuevo(async (phones) => { consultas += 1; assert.deepEqual(phones, [ADMIN, FIJO]); return [{ phone: FIJO, lid: LID }]; }), dice = anonimo(desk);
+  assert.equal(await dice('hola, quiero internet'), null); assert.equal(consultas, 0, 'un cliente normal no genera consultas');
+  assert.match(await dice('Vendedor'), /PIN de gestión/); assert.match(await dice(PIN), /PIN correcto/); assert.doesNotMatch(await dice('9'), /4\. Vendedores/, 'solo el primer número autoriza a otros');
+  assert.match(await dice('1'), /Fichas activas/); assert.equal(consultas, 1);
+
+  // 2. No se pudo saber: recibe un código, su PIN no llega a la IA y el administrador lo autoriza desde su menú.
+  for (const mudo of [async () => [], async () => { throw new Error('sin conexión'); }, async () => [{ phone: '573200000000', lid: LID }]]) {
+    guardados.clear(); desk = nuevo(mudo); dice = anonimo(desk); const jefe = (text, now = T0) => desk.handle({ phone: ADMIN, text, now });
+    const aviso = await dice('vendedor'), codigo = /\*(\d{4})\*/.exec(aviso)[1]; assert.match(aviso, /no tiene permiso/); assert.ok((await dice('vendedor')).includes(codigo), 'el código no cambia al insistir');
+    assert.match(await dice(PIN), /Todavía no tienes permiso/); assert.match(await dice(codigo), /Todavía no tienes permiso/); assert.equal(await dice('¿cuánto vale una ficha?'), null);
+    assert.equal(await anonimo(desk, '777')('caseta'), null, 'un cliente que pregunta por la caseta sigue con el bot normal');
+    await jefe('vendedor'); assert.match(await jefe(PIN), /4\. Vendedores/); assert.match(await jefe('4'), /Autorizar un WhatsApp nuevo/); assert.match(await jefe('1'), /código de 4 números/);
+    assert.match(await jefe(codigo === '1000' ? '1001' : '1000'), /no existe o ya venció/); const pregunta = await jefe(codigo); assert.match(pregunta, /con nombre \*Persona Uno\*/); assert.equal(guardados.size, 0, 'sin confirmar no se autoriza');
+    assert.match(await jefe('1'), /ya puede entrar/); assert.equal(guardados.size, 1); assert.ok(!JSON.stringify([...guardados]).includes(LID), 'el identificador se guarda cifrado');
+    assert.match(await dice('vendedor'), /PIN de gestión/); assert.match(await dice(PIN), /PIN correcto/); assert.match(await dice('2'), /\*Ventas\*/);
+    assert.match(await anonimo(desk, '888')('vendedor'), /no tiene permiso/, 'otra persona no hereda el permiso');
+    // Tras un reinicio del servidor sigue autorizado; al quitarlo, sale enseguida.
+    const otro = nuevo(mudo), dice2 = anonimo(otro), jefe2 = (text) => otro.handle({ phone: ADMIN, text, now: T0 }); assert.match(await dice2('vendedor'), /PIN de gestión/); assert.match(await dice2(PIN), /PIN correcto/);
+    await jefe2('vendedor'); await jefe2(PIN); await jefe2('4'); assert.match(await jefe2('2'), /1\. Persona Uno/); assert.match(await jefe2('7'), /uno de los números/); assert.match(await jefe2('1'), /ya no puede entrar/); assert.equal(guardados.size, 0);
+    assert.equal(await dice2('1'), null, 'su sesión abierta se cierra'); assert.match(await dice2('vendedor'), /no tiene permiso/);
+  }
+
+  // 3. Códigos vencidos, PIN fallido y base de datos sin cuota.
+  desk = nuevo(async () => []); dice = anonimo(desk); const jefe = (text, now = T0) => desk.handle({ phone: ADMIN, text, now }), viejo = /\*(\d{4})\*/.exec(await dice('vendedor'))[1], luego = T0 + 13 * 60 * min(1);
+  await jefe('vendedor', luego); await jefe(PIN, luego); await jefe('4', luego); await jefe('1', luego); assert.match(await jefe(viejo, luego), /ya venció/); assert.match(await jefe('0', luego), /\*Vendedores\*/); assert.match(await jefe('0', luego), /Menú de gestión/);
+  const fresco = /\*(\d{4})\*/.exec(await dice('vendedor', luego))[1]; caida = true; await jefe('4', luego); await jefe('1', luego); await jefe(fresco, luego); assert.match(await jefe('1', luego), /No pude cambiar los permisos/); assert.equal(guardados.size, 0);
+  assert.match(await anonimo(nuevo(async () => []))('vendedor'), /No puedo revisar los permisos/); caida = false; await jefe('4', luego); await jefe('1', luego); await jefe(fresco, luego); assert.match(await jefe('1', luego), /ya puede entrar/);
+  await dice('vendedor', luego); for (let i = 0; i < 3; i++) { assert.match(await dice('000000', luego), /PIN incorrecto/); if (i < 2) await dice('vendedor', luego); } assert.match(await dice('vendedor', luego), /bloqueado/);
+}
+
+/** Con la librería real de WhatsApp, sin red: de un usuario sin número visible solo llega el identificador. */
+async function loQueLlega() {
+  const { decodeMessageNode } = await import('../node_modules/@whiskeysockets/baileys/lib/Utils/decode-wa-message.js'), { lidUser, resolveSenderPhone } = require('../src/services/whatsapp-bot');
+  const llave = (attrs) => decodeMessageNode({ tag: 'message', attrs: { id: 'X', t: '1', type: 'text', ...attrs }, content: [] }, '573000000001@s.whatsapp.net', '999@lid').fullMessage.key;
+  const a = llave({ from: '111222333:4@lid', sender_pn: '573001112233@s.whatsapp.net' }), b = llave({ from: '444555666@lid' });
+  assert.equal(await resolveSenderPhone(null, a.remoteJid, a.remoteJidAlt), SELLER); assert.equal(lidUser(a.remoteJid), '111222333');
+  assert.equal(await resolveSenderPhone(null, b.remoteJid, b.remoteJidAlt), ''); assert.equal(lidUser(b.remoteJid), '444555666'); assert.equal(lidUser('573001112233@s.whatsapp.net'), '');
+}
+
 (async () => {
   assert.ok(verifyPin(PIN, hashPin(PIN)));
   assert.ok(!verifyPin('000000', hashPin(PIN)));
@@ -164,5 +212,7 @@ function fakeStore(now) {
   const off = createSellerDesk({ phones: SELLER, pinHash: '', deps });
   assert.equal(await off.handle({ phone: SELLER, text: 'vendedor', now: T0 }), null);
 
+  await sinNumero();
+  await loQueLlega();
   console.log('OK test-whatsapp-vendedor: todas las pruebas pasaron');
 })().catch((err) => { console.error(err); process.exit(1); });

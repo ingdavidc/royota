@@ -92,6 +92,7 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
 - Flujo: el vendedor escribe `vendedor`, luego su PIN. La sesión dura 10 minutos. Tres PIN incorrectos bloquean el acceso 30 minutos.
 - Menú numerado: `1` fichas activas, `2` ventas (submenú: `1` hoy, `2` semana de lunes a hoy, `3` mes, `0` volver), `3` cambiar una ficha reclamada (pide la ficha reclamada, la nueva y confirma con `1`), `9` menú, `0` salir o cancelar. Las ventas usan el mismo criterio de fecha y canal que el panel.
 - Reglas del cambio: mismo plan, la ficha nueva debe estar disponible y la reclamada debe tener como máximo 15 minutos desde su activación o venta. Si nunca se activó, se anula sin límite de tiempo. La venta pasa a la ficha nueva, se guarda un registro en `seller_actions` y se envía al router la orden de quitar la ficha anterior, que se aplica en la siguiente sincronización.
+- **WhatsApp con nombre de usuario (@…).** Esas personas no muestran su número y al bot solo le llega un identificador. El bot le pregunta a WhatsApp cuál es el identificador de los números de `SELLER_WHATSAPP_PHONES`. Si no coincide, responde con un código de 4 números. El administrador (el primer número de esa lista) entra a su menú, elige *4. Vendedores* → *1. Autorizar un WhatsApp nuevo* y escribe el código. El permiso se guarda en `seller_access` y sigue pidiendo el PIN; se quita en el mismo menú. No hace falta tocar Render.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.
 
 ## Revocar una ficha
