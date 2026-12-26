@@ -43,6 +43,11 @@ function tripFirestoreQuotaBackoff(durationMs) {
   }
 }
 
+/** Pausas seguidas por cuota agotada. Desde 2, la base lleva más de 5 minutos sin responder; 0 = responde. */
+function getFirestoreQuotaLevel() {
+  return _quotaBackoffLevel;
+}
+
 function resetFirestoreQuotaBackoff() {
   _quotaBackoffUntilMs = 0;
   _quotaBackoffLevel = 0;
@@ -308,6 +313,7 @@ module.exports = {
   decodeFirestoreValue,
   isFirestoreQuotaBackoffActive,
   isFirestoreBackgroundPaused,
+  getFirestoreQuotaLevel,
   tripFirestoreQuotaBackoff,
   resetFirestoreQuotaBackoff,
 };

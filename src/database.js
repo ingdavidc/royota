@@ -281,6 +281,15 @@ function _initSchema(db) {
       acked_at       TEXT    DEFAULT NULL
     );
 
+    -- ── Fichas activadas sin base de datos, por registrar ────
+    CREATE TABLE IF NOT EXISTS offline_activations (
+      code          TEXT    PRIMARY KEY,
+      activated_at  TEXT    NOT NULL,
+      expires_at    TEXT    DEFAULT NULL,
+      mac           TEXT    DEFAULT '',
+      was_available INTEGER NOT NULL DEFAULT 1
+    );
+
     -- ── Quejas, Reclamos y Soporte al Cliente (PQRS) ─────────
     CREATE TABLE IF NOT EXISTS complaints (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,

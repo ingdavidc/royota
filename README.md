@@ -102,8 +102,14 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
 **Lecturas de la base de datos.** El plan gratuito de Firestore da 50.000 lecturas por día y se renueva hacia las 3:00 a. m. de Colombia. El 25-dic-2026, con el sitio lleno, se agotaron a las 5:30 p. m.: cada visita al portal leía ajustes, planes y casetas (12 o más), y el panel releía todas las fichas y ventas con cada cambio. Desde entonces:
 - El portal no lee Firestore. Pide `/api/settings/public`, `/api/plans` y `/api/kiosks`, que el servidor guarda 5 minutos en memoria. Cada visita gasta una lectura, la de los intentos de pago de ese celular (y pocas más si ya hizo un pago en línea): 300 visitas pasan de unas 3.900 lecturas a unas 310. Un cambio de precios o avisos tarda hasta 5 minutos en verse.
 - El panel lee cada ficha y cada venta una vez al abrirse, y después solo lo que cambia. Dejarlo abierto casi no gasta; abrirlo muchas veces sí.
-- Si la cuota se agota, el servidor responde 503 al activar una ficha y el portal la valida directo con el router. No funcionan la compra en línea, el bot ni el panel, y esas ventas no quedan registradas en Firestore.
 - Prueba: con el emulador, `node scripts/test-lecturas-gratis.cjs`.
+
+**Ventas sin base de datos.** Si la cuota se agota, el servidor activa las fichas en efectivo con su copia local (SQLite) y el cliente navega. No funcionan la compra en línea, las ventas del bot ni el panel. `src/services/offline-sales.js` se encarga del resto:
+- Cada ficha activada así queda en la tabla `offline_activations`. Cuando la base responde otra vez (revisa cada 2 minutos), la ficha y su venta se registran en una sola operación y con la hora real. No toca una ficha que ya figure usada, vencida o anulada, así que una venta no se repite.
+- La copia local se borra al reiniciar el servidor. Por eso, al publicar, el servidor nuevo le pide al que sigue atendiendo sus fichas usadas (`GET /api/vouchers?status=used_group`, hasta 10 segundos) y registra las que falten. En un reinicio de Render sin servidor anterior ese traspaso no es posible.
+- El dueño recibe un WhatsApp cuando la base lleva más de 5 minutos sin responder y otro cuando vuelve, con las ventas registradas (nunca entre las 10 p. m. y las 7 a. m.).
+- **Con la cuota agotada no se debe reiniciar ni publicar el servidor:** al arrancar vuelve a leer toda la base y, si no puede, responde 503 hasta que la cuota se renueve.
+- Prueba: con el emulador, `node scripts/test-ventas-sin-base.cjs`.
 
 ## Salud del router por Cloud SYNC
 

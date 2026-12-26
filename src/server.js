@@ -18,6 +18,7 @@ const { startCleanupScheduler } = require('./services/cleanup-scheduler');
 const { startWhatsAppBot } = require('./services/whatsapp-bot');
 const { startWhatsAppDailyReport } = require('./services/whatsapp-daily-report');
 const { startMikrotikWatchdog } = require('./services/mikrotik-watchdog');
+const { receiveHandover, startOfflineSales } = require('./services/offline-sales');
 
 const app = express();
 
@@ -223,7 +224,7 @@ app.use((err, req, res, _next) => {
 });
 
 // ── Arrancar servidor ─────────────────────────────────────────
-function start() {
+async function start() {
   try {
     const db = getDb();
     console.log('[DB] ✅ Base de datos lista');
@@ -242,6 +243,9 @@ function start() {
   startWhatsAppBot();
   if (config.whatsapp.enabled) startWhatsAppDailyReport();
   startMikrotikWatchdog();
+
+  await receiveHandover();
+  startOfflineSales(getDb());
 
   app.listen(config.port, '0.0.0.0', () => {
     console.log(`

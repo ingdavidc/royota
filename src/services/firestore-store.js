@@ -1552,6 +1552,14 @@ async function activateVoucherSSOT({ code, mac = null, db = null } = {}) {
       `).run(row.id, row.plan_id, row.price || 0);
     }
 
+    // Firestore no se enteró: offline-sales.js la registra cuando la base vuelva a responder.
+    if (hasServiceAccount()) {
+      db.prepare(`
+        INSERT OR IGNORE INTO offline_activations (code, activated_at, expires_at, mac, was_available)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(cleanCode, nowIso, expiresAtIso, cleanMac || '', prevStatus === 'available' ? 1 : 0);
+    }
+
     if (cleanMac) {
       db.prepare("UPDATE wa_trials SET attempts = 0, blocked = 0, unblocked = 1, updated_at = datetime('now') WHERE mac = ?").run(cleanMac);
     }
