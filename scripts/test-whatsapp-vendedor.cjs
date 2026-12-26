@@ -24,6 +24,9 @@ function fakeStore(now) {
     { _id: 'saleA', _updateTime: 's1', voucher_code: 'OLD111', date: '2026-12-21', amount: 3000, payment_method: 'activacion_portal' },
     { _id: 'saleB', date: '2026-12-21', amount: 5000, payment_method: 'cash', seller_id: '1' },
     { _id: 'saleC', created_at: '2026-12-15T20:00:00Z', amount: 10000, payment_method: 'wompi' },
+    { _id: 'saleF', date: '2026-12-21', amount: 7000, payment_method: 'wompi_nequi' },
+    { _id: 'saleG', date: '2026-12-21', amount: 6000, payment_method: 'WOMPI_CARD', seller_id: '1' },
+    { _id: 'saleH', date: '2026-12-21', amount: 4000, payment_method: 'whatsapp_bot' },
     { _id: 'saleD', date: '2026-12-02', amount: 2000, payment_method: 'cash' },
     { _id: 'saleE', date: '2026-11-30', amount: 99999, payment_method: 'cash' },
   ];
@@ -191,15 +194,14 @@ async function loQueLlega() {
   assert.match(await say2('7'), /1\. Hoy/, 'opción inválida repite el submenú');
   const hoy = await say2('1');
   assert.match(hoy, /Ventas de hoy\* \(21\/12\)/);
-  assert.match(hoy, /Total: \*2\* ventas · \*\$\s?8\.000\*/);
-  assert.match(hoy, /Presencial: 1/);
+  assert.match(hoy, /Fichas en efectivo: \*2\* · \*\$\s?8\.000\*/, 'sin las compras en línea');
   const semana = await say2('2');
   assert.match(semana, /Ventas de la semana\* \(21\/12\)/, 'lunes: la semana es solo hoy');
-  assert.match(semana, /Total: \*2\*/, 'excluye el martes 15 de la semana anterior');
+  assert.match(semana, /efectivo: \*2\*/, 'excluye el martes 15 de la semana anterior');
   const mes = await say2('3');
   assert.match(mes, /Ventas del mes\* \(01\/12 al 31\/12\)/);
-  assert.match(mes, /Total: \*4\* ventas · \*\$\s?20\.000\*/, 'excluye noviembre');
-  assert.match(mes, /En línea: 1/);
+  assert.match(mes, /Fichas en efectivo: \*3\* · \*\$\s?10\.000\*/, 'excluye noviembre y las compras en línea');
+  for (const m of [hoy, semana, mes]) assert.doesNotMatch(m, /en línea|wompi|sin clasificar/i, 'el vendedor no se entera de las compras en línea');
   assert.match(mes, /para otro periodo/);
   assert.equal(s2.salesQueries, 9, 'tres consultas por periodo');
   assert.match(await say2('0'), /Menú de gestión/, '0 en ventas vuelve al menú');
