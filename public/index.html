@@ -1006,6 +1006,7 @@
                 showWompiPaymentSuccess(data.voucher_code, reference);
               } else if (data.status === 'DECLINED' || data.status === 'ERROR' || data.status === 'VOIDED') {
                 showCashPaymentOptions('El pago en línea fue rechazado o cancelado. Compra tu ficha en una caseta.', false);
+                if (hasRouterMac) refreshDailyPaymentAttempt('El pago fue rechazado o cancelado. Puedes intentarlo otra vez aquí o comprar tu ficha en una caseta.');
               } else if (data.status === 'PENDING' && (_onlineAttemptState === 'spent' ||
                   Date.parse(data.checkout_expires_at) <= Date.now() ||
                   (qsRef === reference && Date.parse(getQueryParam('exp')) <= Date.now()))) {
@@ -1699,7 +1700,7 @@
       if (knownDeadline) setOnlineAttemptState(Date.parse(knownDeadline) > Date.now() ? 'pending' : 'spent');
       refreshDailyPaymentAttempt();
     }
-    function refreshDailyPaymentAttempt() {
+    function refreshDailyPaymentAttempt(retryMessage) {
       var deadlineAtRequest = _savedOnlineOrder && _savedOnlineOrder.attemptExpiresAt;
       ajaxGet('/api/vouchers/trial/status?mac=' + encodeURIComponent(clientMac), function (status, data) {
         if (status !== 200 || !data || _confirmedPayment) return;
@@ -1710,7 +1711,7 @@
         var nextReset = Date.parse(data.resetsAt);
         if (isFinite(nextReset)) {
           clearTimeout(_onlineAttemptResetTimer);
-          _onlineAttemptResetTimer = setTimeout(refreshDailyPaymentAttempt, Math.max(1000, nextReset - Date.now() + 500));
+          _onlineAttemptResetTimer = setTimeout(function () { refreshDailyPaymentAttempt(); }, Math.max(1000, nextReset - Date.now() + 500));
         }
         if (!data.blocked) {
           if ((_savedOnlineOrder && _savedOnlineOrder.attemptExpiresAt) !== deadlineAtRequest) return;
@@ -1718,6 +1719,12 @@
           setOnlineAttemptState('available');
           document.getElementById('cashCheckoutNotice').setAttribute('hidden', '');
           document.getElementById('btnConsultCashPayment').setAttribute('hidden', '');
+          if (retryMessage) {
+            showStatus(retryMessage, 'warn');
+            kiosksSec.open = false;
+            waSec.open = true;
+            box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
           return;
         }
         if (data.inProgress && !/limit.*(?:traffic|uptime)|(?:traffic|uptime).*limit/i.test(qsError || '')) {

@@ -19,6 +19,7 @@ const { startWhatsAppBot } = require('./services/whatsapp-bot');
 const { startWhatsAppDailyReport } = require('./services/whatsapp-daily-report');
 const { startMikrotikWatchdog } = require('./services/mikrotik-watchdog');
 const { receiveHandover, startOfflineSales } = require('./services/offline-sales');
+const { startPaymentReconciler } = require('./services/payment-reconciler');
 
 const app = express();
 
@@ -247,6 +248,7 @@ async function start() {
   // Pase lo que pase con el traspaso, el servidor abre su puerto.
   await receiveHandover().catch((err) => console.warn('[VentasSinBase] traspaso:', err.message));
   startOfflineSales(getDb());
+  startPaymentReconciler();
 
   app.listen(config.port, '0.0.0.0', () => {
     console.log(`

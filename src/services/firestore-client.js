@@ -19,6 +19,8 @@ let _warnedNoSa = false;
 let _cachedToken = null;
 let _tokenExpiresAt = 0;
 let _quotaBackoffUntilMs = 0;
+// Sin límite, una conexión colgada retenía hasta 5 minutos la compra de ese cliente.
+const REQUEST_TIMEOUT_MS = Number(process.env.FIRESTORE_TIMEOUT_MS) || 30_000;
 
 function isFirestoreQuotaBackoffActive() {
   return Date.now() < _quotaBackoffUntilMs;
@@ -132,6 +134,7 @@ async function getAccessToken() {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(assertion)}`,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 
   if (!res.ok) {
@@ -195,7 +198,7 @@ async function firestoreFetch(relPath, options = {}) {
   }
 
   const component = metrics.componentFromStack(new Error().stack);
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...options, headers });
   if (res.status === 429) {
     tripFirestoreQuotaBackoff();
   } else if (res.ok && _quotaBackoffLevel > 0 && Date.now() >= _quotaBackoffUntilMs) {

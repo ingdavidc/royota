@@ -457,3 +457,4 @@ router.get('/reconciliation', authRequired, superadminRequired, async (_req, res
 });
 
 module.exports = router;
+module.exports.processWompiTransactionUpdate = processWompiTransactionUpdate;

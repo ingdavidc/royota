@@ -1176,7 +1176,9 @@ async function claimBotPoolVoucherSSOT({
       if (err.code === 'PRECONDITION_FAILED' || err.message === 'DELIVERY_FENCE_LOST') {
         throw err;
       }
+      // Con base de datos nunca se inventa un código: el pago queda pendiente y se reintenta hasta entregar una ficha que exista.
       console.error('[FirestoreStore] claimBotPoolVoucherSSOT err:', err.message);
+      throw err;
     }
   }
 

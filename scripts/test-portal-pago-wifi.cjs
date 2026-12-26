@@ -5,6 +5,7 @@
  * Falla si el navegador muestra su advertencia de formulario no protegido: a un cliente que va a pagar lo hace devolverse.
  * Tras la entrada responde como el router del sitio: con su página y la dirección escrita con «&amp;». PAGINA_ROUTER=<archivo> prueba otra página.
  * Al final, otro teléfono paga y pierde la ventana antes de ver su ficha (puede pasar en el iPhone al abrir Nequi): al volver al portal la recupera.
+ * Y a un tercero le rechazan el pago: el portal le deja usar su segundo intento, no lo manda a la caseta.
  *   CHROME="C:/…/chrome.exe" firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-portal-pago-wifi.cjs"
  */
 const assert = require('node:assert/strict');
@@ -116,8 +117,8 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     ok(`2. Entra solo con el acceso temporal y abre la página de pago en ${Math.round((Date.now() - t0) / 1000)} s`);
 
     // 3) Wompi confirma el pago y devuelve al cliente al portal: recibe la ficha y queda conectado con ella.
-    const aprueba = async (reference, id) => {
-      const ts = Math.floor(Date.now() / 1000), tx = { id, status: 'APPROVED', amount_in_cents: 500000, reference, payment_link_id: 'lnk_lab', currency: 'COP' };
+    const aprueba = async (reference, id, status = 'APPROVED') => {
+      const ts = Math.floor(Date.now() / 1000), tx = { id, status, amount_in_cents: 500000, reference, payment_link_id: 'lnk_lab', currency: 'COP' };
       const checksum = crypto.createHash('sha256').update(`${tx.id}${tx.status}${tx.amount_in_cents}${ts}lab-events-secret`).digest('hex');
       const w = await fetch(`${base}/api/payments/wompi-webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'transaction.updated', data: { transaction: tx }, timestamp: ts, signature: { checksum, properties: ['transaction.id', 'transaction.status', 'transaction.amount_in_cents'] } }) });
       assert.equal(w.status, 200, await w.text());
@@ -146,6 +147,18 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     await hasta('el teléfono queda conectado con la ficha recuperada', () => rt.active && rt.active.user === 'WSP-LABC6', 40000);
     assert.equal((await estado(MAC2)).paidReference, null, 'ya usada, no se vuelve a ofrecer');
     ok('4. Si el teléfono pierde la ventana después de pagar, al volver al portal recupera su ficha y queda conectado');
+
+    // 5) A otro teléfono le rechazan el pago (sin saldo, por ejemplo): puede usar su segundo intento.
+    const MAC3 = 'AA:BB:CC:11:22:66', ref3 = (await api('/api/payments/wompi/create-order', { plan_name: PLAN.name, client_mac: MAC3 })).order.reference;
+    await api('/api/vouchers/trial/request', { mac: MAC3, reference: ref3 }); await aprueba(ref3, 'tx-lab-3', 'DECLINED');
+    rt.mac = MAC3; rt.active = null; await ev('localStorage.clear()'); const antes = abiertas.length;
+    await cdp('Page.navigate', { url: `${PORTAL}?modo=wompi_retorno&ref=${encodeURIComponent(ref3)}&id=tx-lab-3&mac=${encodeURIComponent(MAC3)}` });
+    await hasta('el portal explica que puede intentar otra vez', `/Puedes intentarlo otra vez/.test((document.getElementById('statusBox')||{}).textContent||'')&&${visible('btnAbrirWompiDirecto')}`);
+    await sleep(3000); await ev("document.getElementById('btnAbrirWompiDirecto').click()");
+    await hasta('aparece el plan', "!!document.querySelector('#wompiModalPlansList .wompi-picker-item')"); await ev("document.querySelector('#wompiModalPlansList .wompi-picker-item').click()");
+    await hasta('la segunda orden queda lista', visible('btnWompiCheckout')); await ev("document.getElementById('btnWompiCheckout').click()");
+    await hasta('se abre otra vez la página de pago', () => abiertas.length > antes, 30000);
+    ok('5. Si le rechazan el pago, el portal le ofrece el segundo intento y vuelve a abrir la página de pago');
     console.log('OK test-portal-pago-wifi');
   } catch (e) { console.error('FALLO', e.message, '| entradas al WiFi:', JSON.stringify(rt.entradas)); process.exitCode = 1; } finally {
     rt.fin = true; await Promise.race([router, sleep(2000)]); ws.close(); nav.kill(); srv.close(); await sleep(700); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
