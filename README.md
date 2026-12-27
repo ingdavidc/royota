@@ -95,6 +95,10 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
 - **WhatsApp con nombre de usuario (@…).** Esas personas no muestran su número y al bot solo le llega un identificador. El bot le pregunta a WhatsApp cuál es el identificador de los números de `SELLER_WHATSAPP_PHONES`. Si no coincide, responde con un código de 4 números. El administrador (el primer número de esa lista) entra a su menú, elige *4. Vendedores* → *1. Autorizar un WhatsApp nuevo* y escribe el código. El permiso se guarda en `seller_access` y sigue pidiendo el PIN; se quita en el mismo menú. No hace falta tocar Render.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.
 
+## Consumo de la base de datos
+
+El *Centro de monitoreo técnico* del panel muestra cuánto del cupo gratis diario de Firestore ha usado el servidor (50.000 lecturas, 20.000 escrituras). La suma se guarda cada 15 minutos en `telemetry/firestore_usage`, así que un reinicio no la pone en cero. Al 60 % y al 85 % avisa una vez por WhatsApp a `ALERT_PHONE`. No cuenta lo que consulta el panel desde el navegador. Prueba: `node scripts/test-consumo-base.cjs`.
+
 ## Revocar una ficha
 
 «Revocar» en el panel llama directo a `POST /api/vouchers/revoke/<código>`. El servidor marca la ficha como revocada y encola `REMOVE_<código>`: en el siguiente SYNC el router cierra la sesión, borra la cookie, la tarea de vencimiento y el usuario. El panel no debe cambiar el estado en Firestore antes de llamar: el servidor respondería «ya está revocada» y no enviaría el borrado. Prueba, con el emulador: `node scripts/test-panel-revocar.cjs`.

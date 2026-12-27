@@ -20,6 +20,7 @@ const { startWhatsAppDailyReport } = require('./services/whatsapp-daily-report')
 const { startMikrotikWatchdog } = require('./services/mikrotik-watchdog');
 const { receiveHandover, startOfflineSales } = require('./services/offline-sales');
 const { startPaymentReconciler } = require('./services/payment-reconciler');
+const { startFirestoreUsage, flushFirestoreUsage } = require('./services/firestore-usage');
 
 const app = express();
 
@@ -249,6 +250,7 @@ async function start() {
   await receiveHandover().catch((err) => console.warn('[VentasSinBase] traspaso:', err.message));
   startOfflineSales(getDb());
   startPaymentReconciler();
+  startFirestoreUsage();
 
   app.listen(config.port, '0.0.0.0', () => {
     console.log(`
@@ -296,6 +298,7 @@ process.on('unhandledRejection', (reason) => {
 async function gracefulShutdown(signal) {
   console.log(`[Server] ${signal} recibido, guardando sesión WhatsApp y cerrando...`);
   const timeout = setTimeout(() => process.exit(0), 3500);
+  const usageSaved = flushFirestoreUsage().catch(() => {});
   try {
     const waBot = require('./services/whatsapp-bot');
     if (typeof waBot.shutdownWhatsAppBot === 'function') {
@@ -304,6 +307,7 @@ async function gracefulShutdown(signal) {
   } catch (err) {
     console.error('[Server] Error en shutdown WhatsApp:', err.message);
   } finally {
+    await usageSaved;
     clearTimeout(timeout);
     process.exit(0);
   }

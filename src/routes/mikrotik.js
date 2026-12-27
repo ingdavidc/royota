@@ -237,7 +237,7 @@ router.get('/active', authRequired, async (req, res) => {
 
 // GET /api/mikrotik/sync-log?limit=100 — Log de sincronización (Admin autenticado)
 router.get('/firestore-usage', authRequired, superadminRequired, (_req, res) => {
-  res.json(require('../services/firestore-metrics').snapshot());
+  res.json({ ...require('../services/firestore-metrics').snapshot(), usage: require('../services/firestore-usage').usageSummary() });
 });
 
 router.get('/sync-log', authRequired, (req, res) => {
