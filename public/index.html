@@ -425,7 +425,7 @@
         <!-- Estado de carga / Spinner -->
         <div id="wompiLoadingWrap" hidden style="text-align:center; padding:22px 0;">
           <div class="wompi-spinner"></div>
-          <p style="font-size:13px; color:#80cbc4; margin-top:12px;">Preparando el enlace de pago...</p>
+          <p id="wompiLoadingMsg" role="status" style="font-size:13px; color:#80cbc4; margin-top:12px;">Preparando el enlace de pago...</p>
         </div>
 
         <!-- Error con reintento -->
@@ -681,6 +681,39 @@
       return false;
     }
 
+    /* Espera a que el WiFi pueda abrir el pago (tras un corte breve tarda uno o dos minutos).
+       done(true): seguir; done(false): se acabó la espera. Si el servidor no contesta, sigue y el paso normal muestra el error. */
+    function waitForPaymentAccess(isCurrent, maxMs, onWait, done) {
+      var started = Date.now(), failures = 0;
+      function check() {
+        if (!isCurrent()) return;
+        var settled = false;
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', (window.API_BASE || '') + '/api/vouchers/trial/access', true);
+        xhr.timeout = 6000;
+        function finish() {
+          if (settled) return;
+          settled = true;
+          if (!isCurrent()) return;
+          var data = null;
+          if (xhr.status === 200) { try { data = JSON.parse(xhr.responseText); } catch (_) {} }
+          if (data && data.ready === false) {
+            failures = 0;
+            if (Date.now() - started >= maxMs) { done(false); return; }
+            onWait();
+            setTimeout(check, 5000);
+            return;
+          }
+          if (data || xhr.status || ++failures >= 2) { done(true); return; }
+          setTimeout(check, 2000);
+        }
+        xhr.onreadystatechange = function () { if (xhr.readyState === 4) finish(); };
+        xhr.onerror = xhr.ontimeout = finish;
+        xhr.send();
+      }
+      check();
+    }
+
     function prepareCheckoutAccess() {
       if (!_currentOrderRef || _confirmedPayment || _trialInFlight) return;
       var reference = _currentOrderRef;
@@ -688,6 +721,8 @@
       var link = document.getElementById('btnWompiCheckout');
       var notice = document.getElementById('checkoutAccessNotice');
       var retries = 0;
+      var accessWaits = 0;
+      var networkRetries = 0;
 
       function finish(message) {
         _trialInFlight = false;
@@ -707,6 +742,12 @@
         xhr.timeout = 9000;
 
         function unavailable() {
+          // La solicitud se puede repetir: para la misma orden, el servidor devuelve el mismo acceso.
+          if (xhr.status !== 200 && networkRetries < 2 && requestId === _wompiOrderReqId) {
+            networkRetries++;
+            setTimeout(request, 3000);
+            return;
+          }
           finish('No pudimos preparar la conexión. Toca «Pagar en línea» para intentar de nuevo.');
         }
 
@@ -731,6 +772,19 @@
           if (xhr.status === 202 && retries < 7) {
             retries++;
             setTimeout(request, 2500);
+            return;
+          }
+          if (data.reason === 'WIFI_NOT_READY' && accessWaits < 2) {
+            accessWaits++;
+            notice.textContent = 'El WiFi se está preparando. No cierres esta ventana: seguimos solos en un momento…';
+            waitForPaymentAccess(function () {
+              if (requestId === _wompiOrderReqId) return true;
+              finish('');
+              return false;
+            }, 60000, function () {}, function (ready) {
+              if (ready) request();
+              else finish('El WiFi aún no está listo para el pago. Toca «Pagar en línea» en un momento o compra en una caseta.');
+            });
             return;
           }
           if (xhr.status !== 200 || !data.ok || !/^P[A-Z0-9]{10}$/.test(data.code || '') ||
@@ -914,6 +968,24 @@
       if (loadingWrap) loadingWrap.removeAttribute('hidden');
       modal.removeAttribute('hidden');
 
+      var loadingMsg = document.getElementById('wompiLoadingMsg');
+      loadingMsg.textContent = 'Preparando el enlace de pago...';
+      // La orden dura 5 minutos: se crea cuando el WiFi ya puede abrir el pago, para no gastarle ese tiempo al cliente.
+      if (hasRouterMac) {
+        waitForPaymentAccess(function () { return myReqId === _wompiOrderReqId; }, 180000, function () {
+          loadingMsg.textContent = 'El WiFi se está preparando para el pago. No cierres esta ventana: seguimos solos en uno o dos minutos…';
+        }, function (ready) {
+          loadingMsg.textContent = 'Preparando el enlace de pago...';
+          if (ready) { createOrder(); return; }
+          if (loadingWrap) loadingWrap.setAttribute('hidden', '');
+          if (errorMsgEl) errorMsgEl.textContent = 'El WiFi todavía no está listo para el pago en línea. Reintenta en unos minutos o compra tu ficha en una caseta.';
+          if (errorWrap) errorWrap.removeAttribute('hidden');
+        });
+      } else {
+        createOrder();
+      }
+
+      function createOrder() {
       var apiBase = window.API_BASE || 'https://royota-bot.onrender.com';
       var xhr = new XMLHttpRequest();
       xhr.open('POST', apiBase + '/api/payments/wompi/create-order', true);
@@ -974,6 +1046,7 @@
         plan_name: plan.name || '',
         client_mac: (typeof clientMac !== 'undefined' ? clientMac : (qsMac || '')),
       }));
+      }
     };
 
     function startWompiStatusPolling(reference, txIdHint, isReturnMode) {

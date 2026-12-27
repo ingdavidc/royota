@@ -107,6 +107,9 @@ const voucherLimiter = rateLimit({
   message: { error: 'Demasiadas solicitudes. Por favor espera un momento antes de intentar de nuevo.' },
 });
 
+// El portal pregunta cada 5 s si el WiFi está listo para pagar. Se responde de memoria: no gasta el cupo de intentos del cliente ni la base.
+const isAccessCheck = (req) => req.method === 'GET' && req.path === '/access';
+
 const trialLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 20,
@@ -114,6 +117,7 @@ const trialLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Demasiadas solicitudes de cortesía. Espera unos minutos.' },
+  skip: isAccessCheck,
 });
 
 const authLimiter = rateLimit({
@@ -172,7 +176,7 @@ app.use('/api/auth/change-password',  authLimiter);
 app.use('/api/vouchers/activate',     voucherLimiter);
 app.use('/api/vouchers/check',        voucherLimiter);
 app.use('/api/vouchers/trial',        trialLimiter);
-app.use('/api/vouchers/trial',        rateLimit({ windowMs: 60000, max: 60, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/vouchers/trial',        rateLimit({ windowMs: 60000, max: 60, standardHeaders: true, legacyHeaders: false, skip: isAccessCheck }));
 app.use('/api/mikrotik/bindings',     apiWriteLimiter);
 app.use('/api/mikrotik/sync/push-batch',   apiWriteLimiter);
 app.use('/api/mikrotik/sync/push-binding', apiWriteLimiter);

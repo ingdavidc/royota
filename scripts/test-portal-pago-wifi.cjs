@@ -5,6 +5,7 @@
  * Falla si el navegador muestra su advertencia de formulario no protegido: a un cliente que va a pagar lo hace devolverse.
  * Tras la entrada responde como el router del sitio: con su página y la dirección escrita con «&amp;». PAGINA_ROUTER=<archivo> prueba otra página.
  * Al final, otro teléfono paga y pierde la ventana antes de ver su ficha (puede pasar en el iPhone al abrir Nequi): al volver al portal la recupera.
+ * También: el WiFi deja de estar listo por un momento (corte breve) antes de crear la orden y al tocar «Pagar en línea»; el portal espera y sigue solo.
  * Y a un tercero le rechazan el pago: el portal le deja usar su segundo intento, no lo manda a la caseta.
  *   CHROME="C:/…/chrome.exe" firebase emulators:exec --project demo-royota-lab --only firestore "node scripts/test-portal-pago-wifi.cjs"
  */
@@ -58,7 +59,7 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
       seg += 1; const u = [seg / 3600, (seg % 3600) / 60, seg % 60].map((x) => String(Math.floor(x)).padStart(2, '0')).join(':');
       const rsc = await (await fetch(`${base}/api/mikrotik/sync/vouchers.rsc?u=${u}`, H)).text();
       if (/paso de limpieza/.test(rsc)) await fetch(`${base}/api/mikrotik/sync/disk-step?n=78&r=0&f=204800&h=0&p=10`, H);
-      if (/payment_access=" \. \$checkoutState/.test(rsc)) await ack('payment_access=ready&pf=ligero');
+      if (!rt.sinFiltro && /payment_access=" \. \$checkoutState/.test(rsc)) await ack('payment_access=ready&pf=ligero');
       for (const [, code, mac] of rsc.matchAll(/hotspot user add name="(P[A-Z0-9]{10})" password="\1" mac-address="([0-9A-F:]{17})" profile="royota-checkout"/g)) { rt.users.set(code, { mac, profile: 'royota-checkout' }); await ack(`q=CHECKOUT_${code}&pc=${code}`); }
       const listo = [];
       for (const [, op] of rsc.matchAll(/(?:royAckQ|payHandoffAcks) \. "([A-Za-z0-9_-]+),"/g)) {
@@ -90,7 +91,7 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     if (u.hostname === 'royota-bot.onrender.com') { const r = await fetch(base + u.pathname + u.search, { method: request.method, headers: { 'Content-Type': 'application/json' }, body: request.postData }); return da(r.status, Buffer.from(await r.arrayBuffer()), 'application/json'); }
     if (u.origin + u.pathname === ROUTER) { const r = entrar(request.postData || u.search); return r.pagina ? da(200, r.pagina) : da(302, '', 'text/html', [{ name: 'Location', value: r.salto }]); }
     if (u.origin === new URL(ROUTER).origin) return da(404, '<title>Error 404: Not Found</title>');
-    if (u.hostname === 'checkout.wompi.co') { abiertas.push(request.url); return da(200, '<title>Wompi simulado</title>Pago'); }
+    if (u.hostname === 'checkout.wompi.co') { if (u.pathname.startsWith('/l/')) abiertas.push(request.url); return da(200, '<title>Wompi simulado</title>Pago'); }
     return cdp('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
   }
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { espera.get(d.id)?.(d.result || d.error); espera.delete(d.id); } else if (d.method === 'Fetch.requestPaused') atiende(d.params).catch((e) => { rt.error = e; }); };
@@ -159,6 +160,22 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     await hasta('la segunda orden queda lista', visible('btnWompiCheckout')); await ev("document.getElementById('btnWompiCheckout').click()");
     await hasta('se abre otra vez la página de pago', () => abiertas.length > antes, 30000);
     ok('5. Si le rechazan el pago, el portal le ofrece el segundo intento y vuelve a abrir la página de pago');
+
+    // 6) Corte breve: el WiFi no está listo al elegir el plan, y otra vez al tocar «Pagar en línea». El cliente no repite nada.
+    const filtro = async (listo) => { rt.sinFiltro = !listo; await ack('payment_access=' + (listo ? 'ready&pf=ligero' : 'configuration')); assert.equal((await api('/api/vouchers/trial/access')).ready, listo); };
+    const MAC4 = 'AA:BB:CC:11:22:77', ordenes = async () => (await store.runQuery({ from: [{ collectionId: 'payment_orders' }], limit: 50 })).filter((o) => o.client_mac === MAC4).length;
+    rt.mac = MAC4; rt.active = null; await ev('localStorage.clear()'); const previas = abiertas.length; await filtro(false);
+    await cdp('Page.navigate', { url: `${PORTAL}?mac=${encodeURIComponent(MAC4)}&ip=192.168.20.59&link-login=${encodeURIComponent(ROUTER)}` });
+    await hasta('aparece el botón de compra', visible('btnAbrirWompiDirecto')); await ev("document.getElementById('btnAbrirWompiDirecto').click()");
+    await hasta('aparece el plan', "!!document.querySelector('#wompiModalPlansList .wompi-picker-item')"); await ev("document.querySelector('#wompiModalPlansList .wompi-picker-item').click()");
+    await hasta('el portal avisa que espera al WiFi', "/se está preparando para el pago/.test((document.getElementById('wompiLoadingMsg')||{}).textContent||'')");
+    await sleep(6000); assert.equal(await ordenes(), 0, 'mientras espera no crea la orden: sus 5 minutos no corren'); await filtro(true);
+    await hasta('la orden queda lista sola', visible('btnWompiCheckout')); assert.equal(await ordenes(), 1);
+    await filtro(false); await ev("document.getElementById('btnWompiCheckout').click()");
+    await hasta('avisa que sigue solo', "/seguimos solos/.test(document.getElementById('checkoutAccessNotice').textContent)");
+    await sleep(2000); assert.equal(abiertas.length, previas, 'no abre el pago mientras espera: ' + abiertas.join(' ')); await filtro(true);
+    await hasta('se abre la página de pago sin otro toque', () => abiertas.length > previas, 30000); assert.equal(await ordenes(), 1, 'una sola orden');
+    ok('6. Si el WiFi se interrumpe un momento, el portal espera y abre el pago solo, con una sola orden');
     console.log('OK test-portal-pago-wifi');
   } catch (e) { console.error('FALLO', e.message, '| entradas al WiFi:', JSON.stringify(rt.entradas)); process.exitCode = 1; } finally {
     rt.fin = true; await Promise.race([router, sleep(2000)]); ws.close(); nav.kill(); srv.close(); await sleep(700); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}

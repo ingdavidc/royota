@@ -630,7 +630,7 @@ router.post('/trial/request', async (req, res) => {
       });
     }
     if (!paymentAccessStatus().ready) {
-      return res.status(503).json({ error: 'El WiFi aún no está listo para abrir el pago. Intenta nuevamente o compra en una caseta.' });
+      return res.status(503).json({ reason: 'WIFI_NOT_READY', error: 'El WiFi aún no está listo para abrir el pago. Intenta nuevamente o compra en una caseta.' });
     }
 
     const gate = courtesyPeek(`${mac}|${reference}`);
