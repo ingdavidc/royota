@@ -25,6 +25,7 @@ const {
   getWaTrialStatusSSOT,
 } = firestoreStore;
 const { CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
+const { markStep, recentAttempts } = require('../services/payment-steps');
 const { getBogotaMidnightMs } = require('../utils/helpers');
 const { getDb } = require('../database');
 const { enqueueFichaMessage, FichaError } = require('../services/whatsapp-ficha');
@@ -299,6 +300,14 @@ router.post('/wompi/whatsapp-delivery', async (req, res) => {
   }
 });
 
+// GET /api/payments/wompi/attempts — Intentos de compra de las últimas 48 horas y hasta dónde llegó cada uno (solo el dueño)
+router.get('/wompi/attempts', authRequired, superadminRequired, async (_req, res) => {
+  try { res.set('Cache-Control', 'no-store').json({ attempts: await recentAttempts() }); } catch (err) {
+    console.warn('[PasosCompra] consulta:', err.code || err.message);
+    res.status(503).json({ error: 'No se pudieron consultar los intentos.' });
+  }
+});
+
 // GET /api/payments/wompi/status/:reference — Polling y reconciliación activa del portal cautivo
 router.get('/wompi/status/:reference', async (req, res) => {
   try {
@@ -323,6 +332,9 @@ router.get('/wompi/status/:reference', async (req, res) => {
       (!order.checkout_expires_at || Date.parse(order.checkout_expires_at) > Date.now());
     const allowLink = linkActive && (!mac || (req.query.open_checkout === '1' &&
       (await getWaTrialStatusSSOT({ mac, reference, db: getDb(), strict: true })).checkoutReady));
+
+    if (mac && req.query.tap === '1') markStep(order, 'tapped');
+    if (mac && allowLink) markStep(order, 'opened');
 
     res.json({
       reference: order.reference,

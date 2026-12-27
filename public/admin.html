@@ -106,6 +106,14 @@
           </div>
           <button id="techRefresh" type="button" class="btn btn-sm btn-ghost" style="margin-top:10px">Consultar ahora</button>
           <p id="techNotice" role="status" style="margin:10px 0 0;color:var(--muted)"></p>
+          <h3 style="margin:18px 0 6px;font-size:14px">Compra en línea: intentos de las últimas 48 horas</h3>
+          <div class="tbl-wrap">
+            <table class="tbl" aria-label="Intentos de compra en línea">
+              <thead><tr><th>Hora</th><th>Plan</th><th>Hasta dónde llegó</th></tr></thead>
+              <tbody id="attemptsBody"></tbody>
+            </table>
+          </div>
+          <p id="attemptsNotice" role="status" style="margin:10px 0 0;color:var(--muted)"></p>
           <h3 style="margin:18px 0 6px;font-size:14px">Base de datos: consumo de hoy</h3>
           <div id="usageBox" role="status"></div>
         </div>
@@ -1276,6 +1284,7 @@
 <script src="./js/commercial-lookup.js?v=1"></script>
 <script src="./js/technical-status.js?v=1"></script>
 <script src="./js/usage-status.js?v=1"></script>
+<script src="./js/purchase-attempts.js?v=1"></script>
 <script src="./js/finance-ledger.js?v=1"></script>
 <script src="./js/admin.js?v=56"></script>
 </body>

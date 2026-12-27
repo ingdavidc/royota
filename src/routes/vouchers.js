@@ -13,6 +13,7 @@ const { authRequired, superadminRequired } = require('../middleware/auth');
 const mikrotik           = require('../services/mikrotik-api');
 const wompiService       = require('../services/wompi-service');
 const { paymentAccessStatus, CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
+const { markStep } = require('../services/payment-steps');
 const { generateBatch, listBatches, getBatchVouchers, CHARSETS } = require('../services/voucher-generator');
 const { getBogotaDateStr, getBogotaMidnightMs } = require('../utils/helpers');
 const {
@@ -629,21 +630,26 @@ router.post('/trial/request', async (req, res) => {
         error: 'El enlace corresponde al día anterior. Elige un plan para usar tu intento de hoy.',
       });
     }
+    markStep(order, 'requested');
     if (!paymentAccessStatus().ready) {
+      markStep(order, 'denied', 'WIFI_NOT_READY');
       return res.status(503).json({ reason: 'WIFI_NOT_READY', error: 'El WiFi aún no está listo para abrir el pago. Intenta nuevamente o compra en una caseta.' });
     }
 
     const gate = courtesyPeek(`${mac}|${reference}`);
     if (!gate.ok) {
+      markStep(order, 'denied', 'LIMITE');
       return res.status(429).json({ reason: gate.reason, error: 'Hay muchos accesos de pago en este momento. Intenta en unos minutos o compra en una caseta.' });
     }
     const outcome = await requestTempPaymentPassSSOT({
       mac, reference, linkExpiresAt: order.checkout_expires_at, db: getDb(),
     });
+    if (!outcome.allowed) markStep(order, 'denied', outcome.reason);
     if (!outcome.allowed) return res.status(outcome.status).json({ error: outcome.error, reason: outcome.reason });
     courtesyRecord(`${mac}|${reference}`);
     if (!outcome.ready) return res.status(202).json({ pending: true, expiresAt: outcome.expiresAt, retryWaitMs: 2500 });
 
+    markStep(order, 'access');
     res.json({
       ok: true,
       code: outcome.tempCode,

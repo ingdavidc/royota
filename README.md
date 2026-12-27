@@ -95,6 +95,10 @@ El vendedor de caseta puede consultar las fichas activas y cambiar una ficha rec
 - **WhatsApp con nombre de usuario (@…).** Esas personas no muestran su número y al bot solo le llega un identificador. El bot le pregunta a WhatsApp cuál es el identificador de los números de `SELLER_WHATSAPP_PHONES`. Si no coincide, responde con un código de 4 números. El administrador (el primer número de esa lista) entra a su menú, elige *4. Vendedores* → *1. Autorizar un WhatsApp nuevo* y escribe el código. El permiso se guarda en `seller_access` y sigue pidiendo el PIN; se quita en el mismo menú. No hace falta tocar Render.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.
 
+## Intentos de compra en línea
+
+El *Centro de monitoreo técnico* lista los intentos de las últimas 48 horas y hasta dónde llegó cada uno: vio el plan, tocó «Pagar en línea», recibió el acceso, abrió la página de pago o pagó. Los pasos se guardan en `payment_steps`, aparte de la orden: si no se pueden escribir, la compra sigue igual. Solo lo ve el superadministrador. Prueba: `node scripts/test-pasos-compra.cjs`.
+
 ## Consumo de la base de datos
 
 El *Centro de monitoreo técnico* del panel muestra cuánto del cupo gratis diario de Firestore ha usado el servidor (50.000 lecturas, 20.000 escrituras). La suma se guarda cada 15 minutos en `telemetry/firestore_usage`, así que un reinicio no la pone en cero. Al 60 % y al 85 % avisa una vez por WhatsApp a `ALERT_PHONE`. No cuenta lo que consulta el panel desde el navegador. Prueba: `node scripts/test-consumo-base.cjs`.

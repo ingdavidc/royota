@@ -578,6 +578,7 @@
        ══════════════════════════════════════════════════════════════ */
     var _wompiPollTimer = null;
     var _trialInFlight = false;
+    var _payTappedRef = null; // el sondeo le cuenta al servidor que tocó «Pagar en línea», aunque la solicitud se haya perdido
     var _currentOrderRef = null;
     var _selectedWompiPlan = null;
     var _wompiOrderReqId = 0;
@@ -804,6 +805,7 @@
       }
 
       _trialInFlight = true;
+      _payTappedRef = reference;
       link.setAttribute('aria-disabled', 'true');
       notice.textContent = 'Preparando la conexión para pagar…';
       request();
@@ -1065,6 +1067,7 @@
         }
         var openingCheckout = isReturnMode && hasRouterMac && getQueryParam('checkout') === '1';
         if (openingCheckout) url += (txIdHint ? '&' : '?') + 'open_checkout=1';
+        if (_payTappedRef === reference) url += (url.indexOf('?') < 0 ? '?' : '&') + 'tap=1';
         var xhr = new XMLHttpRequest();
         xhr.open('GET', url, true);
         xhr.timeout = 9000;

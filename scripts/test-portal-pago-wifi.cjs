@@ -176,6 +176,17 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     await sleep(2000); assert.equal(abiertas.length, previas, 'no abre el pago mientras espera: ' + abiertas.join(' ')); await filtro(true);
     await hasta('se abre la página de pago sin otro toque', () => abiertas.length > previas, 30000); assert.equal(await ordenes(), 1, 'una sola orden');
     ok('6. Si el WiFi se interrumpe un momento, el portal espera y abre el pago solo, con una sola orden');
+
+    // 7) El panel sabe hasta dónde llegó cada intento, sin datos del cliente.
+    assert.equal((await api('/api/payments/wompi/attempts')).estado, 401, 'solo el dueño');
+    const pasos = async (mac) => { const o = (await store.runQuery({ from: [{ collectionId: 'payment_orders' }], limit: 50 })).filter((x) => x.client_mac === mac).pop(); return store.getDoc('/payment_steps/' + encodeURIComponent(o.reference)); };
+    await hasta('quedan los pasos', () => { if (!rt.pasos) pasos(MAC4).then((x) => { if (x && x.opened_at) rt.pasos = x; }); return rt.pasos; });
+    assert.ok(rt.pasos.requested_at && rt.pasos.denied_at && rt.pasos.access_at); assert.equal(rt.pasos.denied_reason, 'WIFI_NOT_READY');
+    const lista = await require('../src/services/payment-steps').recentAttempts(Date.now() + 6 * 60000);
+    assert.ok(lista.some((x) => x.result === 'Pagada y con ficha') && lista.some((x) => x.result === 'Abrió la página de pago, pero no pagó'), JSON.stringify(lista));
+    assert.doesNotMatch(JSON.stringify(lista), /AA:BB|WSP-|RYT-/);
+    await api(`/api/payments/wompi/status/${ref3}?tap=1`); await hasta('queda el toque que el teléfono informa después', () => { store.getDoc('/payment_steps/' + encodeURIComponent(ref3)).then((x) => { rt.toque = x && x.tapped_at; }); return rt.toque; });
+    ok('7. Cada intento queda con el paso hasta donde llegó, sin datos del cliente');
     console.log('OK test-portal-pago-wifi');
   } catch (e) { console.error('FALLO', e.message, '| entradas al WiFi:', JSON.stringify(rt.entradas)); process.exitCode = 1; } finally {
     rt.fin = true; await Promise.race([router, sleep(2000)]); ws.close(); nav.kill(); srv.close(); await sleep(700); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
