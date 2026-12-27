@@ -444,7 +444,11 @@
           <div style="display:flex; flex-direction:column; gap:8px; margin-top:6px;">
             <a id="btnWompiCheckout" href="#" target="_blank" rel="noopener noreferrer" style="display:flex; align-items:center; justify-content:center; width:100%; min-height:58px; padding:14px; background:#69f0ae; color:#04211a; text-decoration:none; font-weight:800; font-size:18px; line-height:1.25; border-radius:12px; box-sizing:border-box;">Toca aquí para pagar</a>
 
-            <p id="checkoutAccessNotice" role="status" style="font-size:12px; color:#b9f6ca; margin:0; line-height:1.4;"></p>
+            <p id="checkoutAccessNotice" role="status" style="font-size:13px; color:#b9f6ca; margin:0; line-height:1.4;"></p>
+            <!-- La página del router tras entrar dice «¡Conexión Exitosa!» unos 2 segundos: sin este aviso parece que ya terminó -->
+            <p id="checkoutStayNotice" hidden style="font-size:14px; color:#ffffff; margin:0; padding:10px 12px; border:1px solid #ffd54f; border-radius:10px; line-height:1.45;">
+              Primero verás «¡Conexión Exitosa!». <strong>No cierres la ventana: el pago se abre solo.</strong>
+            </p>
           </div>
 
           <!-- Indicador de espera: solo después de tocar el botón, para que nadie crea que ya no tiene que hacer nada -->
@@ -1405,6 +1409,7 @@
     var normRouterMac = String(qsMac || '').trim().toUpperCase().replace(/-/g, ':');
     var hasRouterMac = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(normRouterMac);
     document.getElementById('checkoutPayTips').toggleAttribute('hidden', !hasRouterMac);
+    document.getElementById('checkoutStayNotice').toggleAttribute('hidden', !hasRouterMac);
     var clientMac = hasRouterMac ? normRouterMac : '';
     if (!clientMac) {
       try {
