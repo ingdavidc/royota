@@ -109,7 +109,13 @@ const paginaRouter = (dst) => PAGINA.split('$(link-orig-esc)').join(encodeURICom
     await hasta('aparece el botón de compra en línea', visible('btnAbrirWompiDirecto')); await ev("document.getElementById('btnAbrirWompiDirecto').click()");
     await hasta('aparece el plan o la orden', `${visible('btnWompiCheckout')}||!!document.querySelector('#wompiModalPlansList .wompi-picker-item')`);
     if (!(await ev(visible('btnWompiCheckout')))) await ev("document.querySelector('#wompiModalPlansList .wompi-picker-item').click()");
-    await hasta('la orden queda lista', visible('btnWompiCheckout')); const t0 = Date.now(); await ev("document.getElementById('btnWompiCheckout').click()");
+    await hasta('la orden queda lista', visible('btnWompiCheckout'));
+    // Antes del toque: el botón dice qué hacer y cuánto cuesta, va primero, y nada sugiere que el pago ya está en curso.
+    assert.match(await ev("document.getElementById('btnWompiCheckout').textContent"), /^Toca aquí para pagar \$5[.,]000$/);
+    assert.equal(await ev(visible('wompiWaitingStatus')), false, 'no dice que espera el pago antes de tocar el botón');
+    assert.ok(await ev("document.getElementById('btnWompiCheckout').getBoundingClientRect().bottom<=document.getElementById('checkoutPayTips').getBoundingClientRect().top"), 'el botón va antes de las instrucciones');
+    if (process.env.CAPTURA) { await cdp('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true }); await sleep(400); fs.writeFileSync(process.env.CAPTURA, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
+    const t0 = Date.now(); await ev("document.getElementById('btnWompiCheckout').click()"); assert.ok(await ev(visible('wompiWaitingStatus')), 'tras el toque sí espera el pago');
     ok('1. El portal muestra el plan y crea la orden de pago');
 
     // 2) Entra con el acceso temporal y se abre la página de pago, sin más toques.
