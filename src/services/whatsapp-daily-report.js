@@ -30,7 +30,7 @@ function messageFor(day, rows) {
   return [
     '*ROYOTA WiFi | Ventas del ' + day + '*',
     'Total: ' + total.count + ' ventas · ' + money.format(total.amount),
-    ...Object.entries(totals).map(([key, entry]) => history.CANALES[key] + ': ' + entry.count + ' · ' + money.format(entry.amount)),
+    ...Object.entries(totals).filter(([key, entry]) => key !== 'pruebas' || entry.count).map(([key, entry]) => history.CANALES[key] + ': ' + entry.count + ' · ' + money.format(entry.amount)),
   ].join('\n');
 }
 

@@ -129,6 +129,9 @@ a { color: var(--cyan); text-decoration: none; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
+.panel > summary.panel-hd { cursor: pointer; }
+.panel > summary.panel-hd::after { content: '▼ Abrir'; font-size: 12px; color: var(--muted); }
+.panel[open] > summary.panel-hd::after { content: '▲ Cerrar'; }
 .panel-hd {
   display: flex;
   align-items: center;

@@ -70,7 +70,7 @@
       grupo.cantidad++;
       grupo.total += Number(s.amount) || 0;
     });
-    return (Object.prototype.hasOwnProperty.call(totales, canal) ? [canal] : canales).map(function (id) { return totales[id]; });
+    return (Object.prototype.hasOwnProperty.call(totales, canal) ? [canal] : canales.filter(function (id) { return id !== 'pruebas' || totales[id].cantidad; })).map(function (id) { return totales[id]; });
   }
 
   var api = { porMes: porMes, agrupar: agrupar, porCanal: porCanal };

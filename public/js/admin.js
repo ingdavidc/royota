@@ -307,7 +307,7 @@ function formatPaymentSource(v) {
     return '💳 Wompi';
   }
   if (pm === 'whatsapp_bot' || pm === 'daviplata' || pm === 'breb') return '🤖 Bot WhatsApp';
-  if (pm === 'activacion_portal') return '🌐 Portal';
+  if (pm === 'activacion_portal') return '💵 Caseta';
   if (pm === 'efectivo' || pm === 'cash') return '💵 Efectivo';
   if (v && (v.pool_type === 'bot_pool' || String(v.code || '').indexOf('WSP-') === 0)) return '🤖 Bot / En línea';
   return '💵 Caseta / Lote';

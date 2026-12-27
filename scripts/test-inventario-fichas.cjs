@@ -27,8 +27,8 @@ const history = [
   sale('2026-12-07'), sale('2026-11-22'), sale('2026-12-03', 'wompi'),
   sale('2026-12-06', 'activacion_portal'), { ...sale('2026-12-06'), amount: 0 }, null
 ];
-assert.equal(summarize(stock(32), history, now).demand, 3);
-assert.equal(summarize(stock(32), history, now).restock, 19);
+assert.equal(summarize(stock(32), history, now).demand, 4);
+assert.equal(summarize(stock(32), history, now).restock, 20);
 assert.equal(summarize(stock(32), history.slice(1, 5), now).demand, null);
 assert.equal(summarize(stock(52), days.flatMap(day => Array.from({ length: 40 }, () => sale(day))), now).level, 'low');
 

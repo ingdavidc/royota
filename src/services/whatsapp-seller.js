@@ -32,7 +32,6 @@ const SELLERS_MENU = '*Vendedores* (responde con el número)\n1. Autorizar un Wh
 const SALES_MENU = '*Ventas* (responde con el número)\n1. Hoy\n2. Esta semana\n3. Este mes\n0. Volver al menú';
 const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
 // El dueño decidió (26 dic) que las compras en línea solo se ven en el panel: el menú muestra únicamente fichas en efectivo.
-const isOnlineSale = (sale) => /^(?:wompi|whatsapp_bot)/i.test(String(sale.payment_method || '').trim());
 const PERIODS = { 1: ['hoy', 'Ventas de hoy'], 2: ['semana', 'Ventas de la semana'], 3: ['mes', 'Ventas del mes'] };
 const SALES_NEXT = '\n\nResponde *1*, *2* o *3* para otro periodo, o *0* para volver al menú.';
 const money = { format: function (n) { n = Math.round(Number(n) || 0); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-CO'); } };
@@ -233,7 +232,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       if (rows.length > MAX_SALES) return `Hay demasiadas ventas en este periodo para mostrarlas aquí. Consulta el panel.`;
       for (const row of rows) if (row?._id) found.set(row._id, row);
     }
-    const sales = history.filtrar([...found.values()], r, 'todos').filter((sale) => !isOnlineSale(sale));
+    const sales = history.filtrar([...found.values()], r, 'presencial');
     const total = sales.reduce((n, sale) => n + (Number(sale.amount) || 0), 0);
     const day = (iso) => `${iso.slice(8)}/${iso.slice(5, 7)}`;
     const range = r.desde === r.hasta ? day(r.desde) : `${day(r.desde)} al ${day(r.hasta)}`;

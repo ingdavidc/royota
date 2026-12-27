@@ -99,7 +99,7 @@
     status.textContent = physicalLabel + ' · ' + value.bot + ' del bot / en línea';
     estimate.textContent = 'Alerta general con ' + value.limit + ' fichas físicas o menos. ';
     estimate.textContent += value.demand === null
-      ? 'Ventas presenciales insuficientes para estimar la demanda.'
+      ? 'Ventas de la caseta insuficientes para estimar la demanda.'
       : 'Demanda semanal estimada de ' + value.demand + ' fichas físicas.';
     if (value.restock) estimate.textContent += ' Reposición orientativa de ' + value.restock + ' fichas físicas.';
     value.plans.forEach(function (plan) {

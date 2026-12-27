@@ -45,14 +45,14 @@ const canales = [
   { amount: 31, date: '2026-13-01' },
 ];
 assert.deepEqual(canales.map(h.canalDeVenta), [
-  'presencial', 'presencial', 'en_linea', 'en_linea', 'sin_clasificar',
-  'sin_clasificar', 'sin_clasificar', 'sin_clasificar', 'sin_clasificar',
+  'presencial', 'presencial', 'en_linea', 'en_linea', 'en_linea',
+  'presencial', 'pruebas', 'en_linea', 'presencial',
 ]);
-assert.equal(h.canalDeVenta({ payment_method: 'daviplata' }), 'sin_clasificar');
+assert.equal(h.canalDeVenta({ payment_method: 'daviplata' }), 'en_linea');
 assert.equal(h.diaDeVenta({ date: '2026-02-30', created_at: '2026-03-01T04:00:00Z' }), '2026-02-28');
 assert.equal(r('rango', { desde: '2026-02-30', hasta: '2026-03-05' }), null);
-assert.deepEqual(h.resumir(canales, r('hoy'), 'presencial'), { total: 7, cantidad: 1, sinFecha: 0 });
-assert.deepEqual(h.resumir(canales, r('hoy'), 'en_linea'), { total: 11, cantidad: 1, sinFecha: 0 });
-assert.deepEqual(h.resumir(canales, r('hoy'), 'sin_clasificar'), { total: 88, cantidad: 4, sinFecha: 1 });
+assert.deepEqual(h.resumir(canales, r('hoy'), 'presencial'), { total: 26, cantidad: 2, sinFecha: 1 });
+assert.deepEqual(h.resumir(canales, r('hoy'), 'en_linea'), { total: 57, cantidad: 3, sinFecha: 0 });
+assert.deepEqual(h.resumir(canales, r('hoy'), 'pruebas'), { total: 23, cantidad: 1, sinFecha: 0 });
 assert.equal(h.resumir(canales, r('todo')).cantidad, canales.length);
 console.log('OK historial de ventas');

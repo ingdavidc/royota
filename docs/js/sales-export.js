@@ -5,7 +5,7 @@
   'use strict';
 
   var history = typeof module === 'object' && module.exports ? require('./sales-history.js') : root.salesHistory;
-  var METODOS = { efectivo: 'Efectivo', cash: 'Efectivo', activacion_portal: 'Activación en portal', whatsapp_bot: 'Bot WhatsApp', daviplata: 'DaviPlata', breb: 'Bre-B' };
+  var METODOS = { efectivo: 'Efectivo', cash: 'Efectivo', activacion_portal: 'Efectivo en caseta', whatsapp_bot: 'Bot WhatsApp', daviplata: 'DaviPlata', breb: 'Bre-B' };
 
   function medio(valor) {
     var pm = String(valor || '').trim().toLowerCase();

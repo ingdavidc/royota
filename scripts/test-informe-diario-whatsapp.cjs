@@ -29,9 +29,9 @@ const rows = [
   assert.deepEqual(calls[3], ['whatsapp_outbox', 'DAILY_ROYOTA_2026-12-06']);
   assert.equal(saved.sent, false);
   assert.match(saved.message, /Total: 3 ventas.*8\.000/);
-  assert.match(saved.message, /Presencial: 1.*2\.500/);
+  assert.match(saved.message, /Caseta: 2.*4\.500/);
   assert.match(saved.message, /En línea: 1.*3\.500/);
-  assert.match(saved.message, /Sin clasificar: 1.*2\.000/);
+  assert.doesNotMatch(saved.message, /Pruebas|Sin clasificar/);
   assert.equal(saved.message.includes('private'), false);
   assert.equal(saved.message.includes('573000000000'), false);
   assert.equal(await enqueueDaily({ now, target: '573000000000', store }), 'duplicate');

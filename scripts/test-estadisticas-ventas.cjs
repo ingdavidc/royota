@@ -40,9 +40,8 @@ assert.deepEqual(alCorte.map((fila) => [fila.total, fila.diferencia, fila.variac
 const enLinea = h.filtrar(ventas, h.rango('todo'), 'en_linea');
 assert.deepEqual(s.porMes(enLinea, '2026-12').map((fila) => fila.total), [0, 3000]);
 assert.deepEqual(s.porCanal(ventas), [
-  { nombre: 'Presencial', cantidad: 2, total: 2000 },
+  { nombre: 'Caseta', cantidad: 4, total: 4500 },
   { nombre: 'En línea', cantidad: 1, total: 3000 },
-  { nombre: 'Sin clasificar', cantidad: 2, total: 2500 },
 ]);
 assert.deepEqual(s.porCanal(enLinea, 'en_linea'), [{ nombre: 'En línea', cantidad: 1, total: 3000 }]);
 assert.deepEqual(s.agrupar([{ amount: 1, payment_method: 'daviplata' }, { amount: 2, payment_method: 'breb' }], 'metodo').map((r) => r.nombre), ['Bre-B', 'DaviPlata']);

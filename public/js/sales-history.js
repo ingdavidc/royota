@@ -6,7 +6,7 @@
 
   var MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
-  var CANALES = Object.freeze({ presencial: 'Presencial', en_linea: 'En línea', sin_clasificar: 'Sin clasificar' });
+  var CANALES = Object.freeze({ presencial: 'Caseta', en_linea: 'En línea', pruebas: 'Pruebas' });
   var FORMATO_DIA = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' });
 
   function diaBogota(d) { return FORMATO_DIA.format(d); }
@@ -17,16 +17,15 @@
     return !isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === valor;
   }
 
-  // Una activación o un medio de pago ambiguo no indican dónde se compró la ficha.
+  // Decisión del dueño (26 dic 2026): hay una sola caseta, así que toda ficha activada es venta de la caseta, salvo la comprada en línea.
   function canalDeVenta(s) {
-    if (!s) return 'sin_clasificar';
+    if (!s) return 'pruebas';
     var metodo = String(s.payment_method || '').trim().toLowerCase();
     var vendedor = String(s.seller_id || '').trim() !== '';
-    var enLinea = /^wompi(?:_[a-z0-9_]+)?$/.test(metodo) || metodo === 'whatsapp_bot';
-    if (metodo === 'activacion_portal' || /^wompi.*(?:sandbox|prueba|test)/.test(metodo) || (vendedor && enLinea)) return 'sin_clasificar';
-    if (enLinea) return 'en_linea';
-    if (vendedor || metodo === 'efectivo' || metodo === 'cash') return 'presencial';
-    return 'sin_clasificar';
+    if (/^wompi.*(?:sandbox|prueba|test)/.test(metodo)) return 'pruebas';
+    if (/^wompi/.test(metodo) || metodo === 'whatsapp_bot') return 'en_linea';
+    if (!vendedor && (metodo === 'daviplata' || metodo === 'breb')) return 'en_linea'; // los recibía el bot de WhatsApp
+    return 'presencial';
   }
 
   function coincideCanal(s, canal) {
