@@ -844,14 +844,16 @@ function loadVouchers(page) {
   startAdminRealtimeListeners();
   _vPage = page || 1;
   var status  = document.getElementById('fStatus').value;
-  var planId  = document.getElementById('fPlan').value;
+  var planSel = document.getElementById('fPlan');
+  var planId  = planSel.value;
+  var planName = planId ? planSel.options[planSel.selectedIndex].textContent : '';
   var q       = document.getElementById('fSearch').value.trim().toUpperCase();
 
   // Usar caché en tiempo real cuando filtramos Vendidas/En uso/Expiradas (0 lecturas extra)
   if (_liveUsedVouchers !== null && ['used_group', 'active', 'sold', 'expired'].indexOf(status) !== -1) {
     var filtered = _liveUsedVouchers.filter(function(v) {
       if (status !== 'used_group' && v.status !== status) return false;
-      if (planId && String(v.plan_id) !== String(planId)) return false;
+      if (planId && !window.firebaseDb.voucherMatchesPlan(v, planId, planName)) return false;
       if (q) {
         var inCode = v.code && v.code.indexOf(q) !== -1;
         var inPlan = v.plan_name && v.plan_name.toUpperCase().indexOf(q) !== -1;
@@ -875,7 +877,7 @@ function loadVouchers(page) {
 
   var url     = '/api/vouchers?page=' + _vPage + '&limit=30';
   if (status) url += '&status=' + encodeURIComponent(status);
-  if (planId) url += '&plan_id=' + encodeURIComponent(planId);
+  if (planId) url += '&plan_id=' + encodeURIComponent(planId) + '&plan_name=' + encodeURIComponent(planName);
   if (q)      url += '&q=' + encodeURIComponent(q);
 
   apiFetch('GET', url).then(renderVoucherListResult).catch(function(e) { toast(e.error || 'Error', 'error'); });
@@ -1239,9 +1241,14 @@ function loadPlanFilterDropdown() {
   apiFetch('GET', '/api/plans').then(function(plans) {
     var sel = document.getElementById('fPlan');
     while (sel.options.length > 1) sel.remove(1);
+    var byName = {};
     plans.forEach(function(p) {
+      var name = String(p.name || '').trim();
+      var key = 'plan:' + name.toLowerCase();
+      if (byName[key]) { byName[key].value += ',' + p.id; return; }
       var opt = document.createElement('option');
-      opt.value = p.id; opt.textContent = p.name;
+      opt.value = String(p.id); opt.textContent = name;
+      byName[key] = opt;
       sel.appendChild(opt);
     });
   }).catch(function(){});

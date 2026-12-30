@@ -8,6 +8,14 @@
   var HISTORY_DAYS = 14;
   var MAX_AGE = 5 * 60 * 1000;
 
+  // «1 Hora» antes que «5 Horas» y que «1 Dia»: el orden en que se venden, no el de las existencias.
+  function planMinutes(name) {
+    var match = /(\d+)\s*(min|hora|d[ií]a|semana|mes)/i.exec(name);
+    if (!match) return Number.MAX_SAFE_INTEGER;
+    var unit = { min: 1, hora: 60, dia: 1440, semana: 10080, mes: 43200 }[match[2].toLowerCase().replace('í', 'i')];
+    return Number(match[1]) * unit;
+  }
+
   function validCount(value) {
     return Number.isSafeInteger(value) && value >= 0;
   }
@@ -55,7 +63,7 @@
     var demand = estimateDemand(sales, now);
     var limit = Math.max(MINIMUM_STOCK, demand || 0);
     var plans = Array.from(plansByName.values());
-    plans.sort(function (a, b) { return a.physical - b.physical || a.name.localeCompare(b.name, 'es'); });
+    plans.sort(function (a, b) { return planMinutes(a.name) - planMinutes(b.name) || a.name.localeCompare(b.name, 'es'); });
     return {
       physical: physical,
       bot: bot,

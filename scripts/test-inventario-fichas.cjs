@@ -36,8 +36,8 @@ assert.deepEqual(summarize(stock(67, [
   { name: 'Plan amplio', total: 50, bot: 5 }, { name: 'Plan bajo', total: 17, bot: 5 },
   { name: 'Sin stock anterior', total: 0, bot: 0 }
 ]), history, now).plans, [
-  { name: 'Plan bajo', physical: 12, bot: 5, low: true },
-  { name: 'Plan amplio', physical: 45, bot: 5, low: false }
+  { name: 'Plan amplio', physical: 45, bot: 5, low: false },
+  { name: 'Plan bajo', physical: 12, bot: 5, low: true }
 ]);
 assert.equal(summarize(stock(53, [{ name: 'Plan', total: 53, bot: 5 }]), [], now).level, 'low');
 assert.equal(summarize(stock(5, [{ name: 'Solo en línea', total: 5, bot: 5 }]), [], now).level, 'out');
@@ -119,7 +119,10 @@ async function verifyDashboard() {
   assert.equal(elements.invTable.hidden, false);
   assert.equal(elements.invRows.children.length, 6);
   assert.deepEqual(elements.invRows.children[0].children.map((cell) => cell.textContent), [
-    '1 Dia Basico', '45', '10', 'Disponible'
+    '1 Hora Basico', '110', '10', 'Disponible'
+  ]);
+  assert.deepEqual(elements.invRows.children.map((row) => row.children[0].textContent), [
+    '1 Hora Basico', '1 Hora Premium', '5 Horas Basico', '5 Horas Premium', '1 Dia Basico', '1 Dia Premium'
   ]);
   window.voucherInventory.setStock(444);
   assert.match(elements.invStatus.textContent, /444/);
@@ -127,7 +130,57 @@ async function verifyDashboard() {
   assert.equal(elements.invTable.hidden, true);
 }
 
-verifyDashboard().then(() => console.log('OK inventario de fichas y alertas')).catch((error) => {
+// Con planes repetidos, el filtro muestra cada nombre una vez y reúne las fichas de todos ellos.
+async function verifyPlanFilter() {
+  const plans = [
+    { id: '1-hora-basico', name: '1 Hora Basico' }, { id: '1-hora-premium', name: '1 Hora Premium' },
+    { id: 'abc', name: '1 Hora Basico' }, { id: 'xyz', name: '5 Horas Basico' }
+  ];
+  const docs = [
+    ...Array.from({ length: 147 }, (_, i) => ({ code: `F${i}`, plan_id: 'abc', plan_name: '1 Hora Basico' })),
+    { code: 'WSP-1', plan_id: 1, plan_name: '1 Hora Basico' },
+    { code: 'WSP-2', plan_id: '1-hora-basico', plan_name: 'Nombre anterior' },
+    { code: 'P1', plan_id: '1-hora-premium', plan_name: '1 Hora Premium' },
+    { code: 'Q1', plan_id: 'xyz', plan_name: '5 Horas Basico' }
+  ].map((v) => ({ ...v, status: 'available' }));
+  const read = (file) => fs.readFileSync(require.resolve(`../public/js/${file}`), 'utf8');
+  const query = { where: () => query, limit: () => query, get: async () => ({ forEach: (f) => docs.forEach((v) => f({ id: v.code, data: () => v })) }) };
+  const select = {
+    options: [{ value: '', textContent: 'Todos los planes' }], selectedIndex: 0,
+    remove(i) { this.options.splice(i, 1); }, appendChild(option) { this.options.push(option); },
+    get value() { return this.options[this.selectedIndex].value; }
+  };
+  const fields = { fPlan: select, fStatus: { value: 'available' }, fSearch: { value: '' } };
+  const shown = [];
+  const context = vm.createContext({
+    window: {}, firebase: { apps: [{}], firestore: () => ({ collection: () => query }) },
+    document: { getElementById: (id) => fields[id], createElement: () => ({}) },
+    startAdminRealtimeListeners() {}, renderVoucherListResult: (r) => shown.push(r), toast: (m) => assert.fail(m),
+    _liveUsedVouchers: null, _vPage: 1
+  });
+  vm.runInContext(read('firebase-db.js'), context);
+  const admin = read('admin.js').replace(/\r\n/g, '\n');
+  for (const name of ['loadVouchers', 'loadPlanFilterDropdown']) {
+    vm.runInContext(new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(admin)[0], context);
+  }
+  context.apiFetch = async (method, url) => (url === '/api/plans' ? plans
+    : context.window.firebaseDb.getVouchers(Object.fromEntries(new URL(url, 'http://x').searchParams)));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < 2; i++) { context.loadPlanFilterDropdown(); await settle(); }
+  assert.deepEqual(select.options.map((o) => o.textContent), ['Todos los planes', '1 Hora Basico', '1 Hora Premium', '5 Horas Basico']);
+
+  const totals = [];
+  for (let i = 0; i < 4; i++) { select.selectedIndex = i; context.loadVouchers(1); await settle(); totals.push(shown.pop().total); }
+  assert.deepEqual(totals, [151, 149, 1, 1]);
+
+  // Las usadas salen de la memoria del panel, con el mismo criterio.
+  fields.fStatus.value = 'expired';
+  context._liveUsedVouchers = docs.map((v) => ({ ...v, status: 'expired' }));
+  select.selectedIndex = 1; context.loadVouchers(1);
+  assert.equal(shown.pop().total, 149);
+}
+
+verifyDashboard().then(verifyPlanFilter).then(() => console.log('OK inventario de fichas y alertas')).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

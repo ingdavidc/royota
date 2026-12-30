@@ -94,6 +94,13 @@
 
   var VOUCHER_STATUS_RANK = { active: 0, sold: 1, expired: 2, revoked: 3, available: 4 };
 
+  // Hay planes repetidos con el mismo nombre: el filtro reúne las fichas de todos ellos.
+  function voucherMatchesPlan(voucher, planIds, planName) {
+    var name = String(planName || '').trim().toLowerCase();
+    return String(planIds).split(',').indexOf(String(voucher.plan_id)) !== -1 ||
+      (name !== '' && String(voucher.plan_name || '').trim().toLowerCase() === name);
+  }
+
   function sortVouchersForDisplay(list) {
     return list.sort(function(a, b) {
       var ra = VOUCHER_STATUS_RANK[a.status] !== undefined ? VOUCHER_STATUS_RANK[a.status] : 9;
@@ -857,6 +864,8 @@
     },
 
     // ── Listar Fichas (Admin) ─────────────────────────────────
+    voucherMatchesPlan: voucherMatchesPlan,
+
     getVouchers: function(filter) {
       filter = filter || {};
       var pageLimit = Math.max(1, parseInt(filter.limit, 10) || 30);
@@ -888,8 +897,7 @@
         }
 
         if (filter.plan_id) {
-          var targetPlan = String(filter.plan_id);
-          list = list.filter(function(v) { return String(v.plan_id) === targetPlan; });
+          list = list.filter(function(v) { return voucherMatchesPlan(v, filter.plan_id, filter.plan_name); });
         }
 
         var searchQ = filter.search || filter.q || '';
