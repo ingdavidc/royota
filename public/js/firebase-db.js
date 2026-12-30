@@ -971,9 +971,6 @@
           var b = d.data();
           b.id = d.id;
           b.vouchers_total = b.vouchers_total !== undefined ? b.vouchers_total : (b.quantity || 0);
-          b.vouchers_available = b.vouchers_available !== undefined ? b.vouchers_available : b.vouchers_total;
-          b.vouchers_sold = b.vouchers_sold || 0;
-          b.vouchers_active = b.vouchers_active || 0;
           list.push(b);
         });
         return list;
@@ -1008,8 +1005,10 @@
         if (snap.metadata && snap.metadata.fromCache) return cb(null);
         var total = 0;
         var byPlan = new Map();
+        var byBatch = {};
         snap.forEach(function(d) {
           var voucher = d.data();
+          if (voucher.batch_id) byBatch[voucher.batch_id] = (byBatch[voucher.batch_id] || 0) + 1;
           var id = voucher.plan_id == null ? '' : String(voucher.plan_id);
           var name = String(voucher.plan_name || '').trim();
           var key = id ? 'id:' + id : 'name:' + name;
@@ -1023,6 +1022,7 @@
         });
         cb({
           available: total,
+          available_by_batch: byBatch,
           available_by_plan: Array.from(byPlan.values()).map(function(plan) {
             return { name: plan.name || 'Plan sin identificar', total: plan.total, bot: plan.bot };
           }),

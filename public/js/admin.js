@@ -480,6 +480,7 @@ function startAdminRealtimeListeners() {
       setText('lt-expired', _liveUsedCounts.expired);
 
       renderLiveVouchersMonitor();
+      renderBatches();
 
       // Actualizar también pestaña Fichas si está abierta con filtro en tiempo real
       var secV = document.getElementById('sec-vouchers');
@@ -495,6 +496,7 @@ function startAdminRealtimeListeners() {
     window.firebaseDb.onAvailableStockChange(function(stock) {
       _liveStock = stock;
       updateInventoryStock(stock);
+      renderBatches();
     });
     // Mientras la escucha siga viva, la lectura no envejece aunque no haya cambios.
     setInterval(function() { if (_liveStock) updateInventoryStock(_liveStock); }, 4 * 60000);
@@ -780,39 +782,54 @@ function openPrintPage() {
 }
 
 /* Historial de lotes */
+var _batches = null;
+
 function loadBatches() {
+  startAdminRealtimeListeners();
   apiFetch('GET', '/api/vouchers/batches?limit=20').then(function(batches) {
-    var tbody = document.getElementById('batchesBody');
-    tbody.innerHTML = '';
-    if (!batches || !batches.length) {
-      tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);text-align:center">Sin lotes generados</td></tr>';
-      return;
-    }
-    batches.forEach(function(b) {
-      var tr = tbody.insertRow();
-      td(tr, fmtDate(b.created_at));
-      td(tr, b.plan_name);
-      var totalNum = b.vouchers_total !== undefined ? b.vouchers_total : (b.quantity || 0);
-      var totalText = String(totalNum);
-      if (totalNum >= 48 && totalNum % 48 === 0) {
-        var sh = totalNum / 48;
-        totalText += ' (' + sh + (sh === 1 ? ' hoja)' : ' hojas)');
-      } else if (totalNum >= 36 && totalNum % 36 === 0) {
-        var sh = totalNum / 36;
-        totalText += ' (' + sh + (sh === 1 ? ' hoja)' : ' hojas)');
-      }
-      td(tr, totalText);
-      td(tr, b.vouchers_available !== undefined ? b.vouchers_available : totalNum);
-      td(tr, b.vouchers_sold || 0);
-      td(tr, b.vouchers_active || 0);
-      td(tr, b.note || '—');
-      var acts = tr.insertCell();
-      var btnP = el('button', { className:'btn btn-sm btn-ghost' }, '🖨️');
-      btnP.addEventListener('click', function() { window.open('./print.html?batch=' + b.id, '_blank'); });
-      acts.appendChild(btnP);
-    });
+    _batches = batches || [];
+    renderBatches();
   }).catch(function(err){
     console.warn('Error loadBatches:', err);
+  });
+}
+
+// Las cantidades salen de las escuchas que el panel ya tiene abiertas: no cuestan lecturas. Sin lectura reciente se muestra «—».
+function renderBatches() {
+  var tbody = document.getElementById('batchesBody');
+  if (!tbody || !_batches) return;
+  tbody.innerHTML = '';
+  if (!_batches.length) {
+    tbody.innerHTML = '<tr><td colspan="9" style="color:var(--muted);text-align:center">Sin lotes generados</td></tr>';
+    return;
+  }
+  var used = {};
+  (_liveUsedVouchers || []).forEach(function(v) {
+    var row = used[v.batch_id] || (used[v.batch_id] = { sold: 0, active: 0, expired: 0 });
+    row[v.status]++;
+  });
+  _batches.forEach(function(b) {
+    var count = used[b.id] || { sold: 0, active: 0, expired: 0 };
+    var tr = tbody.insertRow();
+    td(tr, fmtDate(b.created_at));
+    td(tr, b.plan_name);
+    var totalNum = b.vouchers_total !== undefined ? b.vouchers_total : (b.quantity || 0);
+    var totalText = String(totalNum);
+    if (totalNum >= 48 && totalNum % 48 === 0) {
+      var sh = totalNum / 48;
+      totalText += ' (' + sh + (sh === 1 ? ' hoja)' : ' hojas)');
+    } else if (totalNum >= 36 && totalNum % 36 === 0) {
+      var sh = totalNum / 36;
+      totalText += ' (' + sh + (sh === 1 ? ' hoja)' : ' hojas)');
+    }
+    td(tr, totalText);
+    td(tr, _liveStock ? _liveStock.available_by_batch[b.id] || 0 : '—');
+    ['sold', 'active', 'expired'].forEach(function(status) { td(tr, _liveUsedVouchers ? count[status] : '—'); });
+    td(tr, b.note || '—');
+    var acts = tr.insertCell();
+    var btnP = el('button', { className:'btn btn-sm btn-ghost' }, '🖨️');
+    btnP.addEventListener('click', function() { window.open('./print.html?batch=' + b.id, '_blank'); });
+    acts.appendChild(btnP);
   });
 }
 

@@ -180,7 +180,32 @@ async function verifyPlanFilter() {
   assert.equal(shown.pop().total, 149);
 }
 
-verifyDashboard().then(verifyPlanFilter).then(() => console.log('OK inventario de fichas y alertas')).catch((error) => {
+// El historial de lotes cuenta las fichas reales: el lote guardado no se actualiza al usarlas.
+function verifyBatches() {
+  const read = (file) => fs.readFileSync(require.resolve(`../public/js/${file}`), 'utf8');
+  const admin = read('admin.js').replace(/\r\n/g, '\n');
+  let entrega;
+  const window = {};
+  vm.runInNewContext(read('firebase-db.js'), { window, firebase: { apps: [{}], firestore: () => ({ collection: () => ({ where: () => ({ onSnapshot: (o, f) => { entrega = f; } }) }) }) } });
+  let stock;
+  window.firebaseDb.onAvailableStockChange((s) => { stock = s; });
+  const fichas = [...Array(3).fill('viejo'), ...Array(48).fill('nuevo')].map((batch_id) => ({ batch_id, plan_name: '1 Hora Basico', status: 'available' }));
+  entrega({ metadata: { fromCache: false }, forEach: (f) => fichas.forEach((v, i) => f({ id: 'F' + i, data: () => v })) });
+
+  const body = { rows: [], set innerHTML(v) { this.rows = []; }, insertRow() { const row = []; this.rows.push(row); return { insertCell() { const c = { appendChild() {} }; row.push(c); return c; } }; } };
+  const context = vm.createContext({ window, document: { getElementById: () => body, createElement: () => ({ addEventListener() {} }) }, _batches: null, _liveStock: null, _liveUsedVouchers: null });
+  for (const name of ['td', 'el', 'fmtDate', 'renderBatches']) vm.runInContext(new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(admin)[0], context);
+  const cantidades = () => { context.renderBatches(); return body.rows.map((row) => row.slice(3, 7).map((c) => String(c.textContent))); };
+
+  assert.deepEqual(cantidades(), [], 'sin lotes leídos no dibuja nada');
+  context._batches = [{ id: 'nuevo', quantity: 48, vouchers_available: 48 }, { id: 'viejo', quantity: 96, vouchers_available: 96 }];
+  assert.deepEqual(cantidades(), [['—', '—', '—', '—'], ['—', '—', '—', '—']], 'sin lectura no inventa cantidades');
+  context._liveStock = stock;
+  context._liveUsedVouchers = [...Array(90).fill('expired'), 'active', 'sold'].map((status) => ({ batch_id: 'viejo', status }));
+  assert.deepEqual(cantidades(), [['48', '0', '0', '0'], ['3', '1', '1', '90']]);
+}
+
+verifyDashboard().then(verifyPlanFilter).then(verifyBatches).then(() => console.log('OK inventario de fichas y alertas')).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

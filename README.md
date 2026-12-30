@@ -26,7 +26,7 @@ npm run dev     # Iniciar en modo desarrollo
 | `http://localhost:3000/login` | Login admin |
 | `http://localhost:3000/admin` | Panel de administración |
 
-En el inventario del panel, cada nombre de plan muestra por separado las fichas físicas y la reserva del bot para entregas en línea. Los avisos de stock y la estimación de reposición se calculan sobre las fichas físicas y las ventas presenciales registradas. La tabla va ordenada por duración del plan. En la sección Fichas, el filtro muestra cada nombre de plan una sola vez y reúne las fichas de los planes repetidos con ese nombre.
+En el inventario del panel, cada nombre de plan muestra por separado las fichas físicas y la reserva del bot para entregas en línea. Los avisos de stock y la estimación de reposición se calculan sobre las fichas físicas y las ventas presenciales registradas. La tabla va ordenada por duración del plan. En la sección Fichas, el filtro muestra cada nombre de plan una sola vez y reúne las fichas de los planes repetidos con ese nombre. El historial de lotes muestra cuántas fichas de cada lote siguen disponibles, vendidas sin usar, en uso o usadas, sin lecturas adicionales.
 
 ## 🤖 Automatización WhatsApp + IA (Daviplata & Llave Bre-B)
 

@@ -78,8 +78,8 @@ async function panel() {
       const listas = [], original = window.firebaseDb.onUsedVouchersChange; window.firebaseDb.onUsedVouchersChange = (cb) => original((x) => { listas.push(x.list.length); cb(x); });
       const fuente = lee('js/admin.js'), pieza = (n) => { const m = new RegExp(`\\nfunction ${n}\\([\\s\\S]*?\\n}\\n`).exec(fuente); assert.ok(m, 'falta ' + n); return m[0]; };
       const variables = /\nvar _liveUsedVouchers[\s\S]*?\n\n/.exec(fuente)[0], tablero = new Function('window', 'document', 'setInterval', `${variables}
-        function renderLiveVouchersMonitor() {} function updateLiveCountdowns() {} function renderTopPlansTable() {} function loadVouchers() {} function fmtMoney(n) { return n; }
-        ${['setText', 'updateInventoryStock', 'startAdminRealtimeListeners', 'loadDashboard'].map(pieza).join('')} return loadDashboard;`)(window, document, (f, ms) => { tareas.push([f, ms]); return 1; });
+        function renderLiveVouchersMonitor() {} function updateLiveCountdowns() {} function renderTopPlansTable() {} function loadVouchers() {} var _batches = null; function fmtMoney(n) { return n; }
+        ${['setText', 'updateInventoryStock', 'renderBatches', 'startAdminRealtimeListeners', 'loadDashboard'].map(pieza).join('')} return loadDashboard;`)(window, document, (f, ms) => { tareas.push([f, ms]); return 1; });
       tablero(); do await new Promise((r) => setTimeout(r, 5)); while (!listas.length || !ventas || abiertas);
       const n = (id) => celdas[id].textContent, cuenta = (s) => [...datos.vouchers.values()].filter((v) => (v.status === 'active' && (Date.parse(v.expires_at) <= ahora || dia(Date.parse(v.activated_at)) < dia(ahora)) ? 'expired' : v.status) === s).length;
       const revisa = (nota) => {
