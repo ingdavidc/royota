@@ -55,6 +55,7 @@ const { createFilterBackup, parseReport, parseRestored } = require('../services/
 const { createLiteAccess } = require('../services/mikrotik-lite-access');
 const { createPaymentBlock } = require('../services/mikrotik-payment-block');
 const { buildShareGuard, parseShareGuard, notBrowsing, shareGuardEnabled } = require('../services/mikrotik-share-guard');
+const { buildHourGuard, parseHourGuard, hourGuardEnabled } = require('../services/mikrotik-hour-guard');
 
 const router = Router();
 
@@ -1149,6 +1150,25 @@ router.get('/sync/share-guard', async (req, res) => {
   return res.send('# ok\n');
 });
 
+// GET /api/mikrotik/sync/hour-guard — El router informa si los perfiles de 1 hora ya no tienen el script que cortaba las fichas antes de tiempo
+let _lastHourGuard = { key: '', at: 0 };
+router.get('/sync/hour-guard', async (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let report;
+  try { report = parseHourGuard(req.query); } catch (_) { return res.status(400).send('# invalid\n'); }
+  const now = Date.now(), at = new Date(now).toISOString(), key = JSON.stringify(report);
+  // Llega cada 10 min: se guarda si cambió o una vez cada 6 horas.
+  if ((key !== _lastHourGuard.key || now - _lastHourGuard.at >= 6 * 3600_000) && hasServiceAccount() && !isFirestoreQuotaBackoffActive()) {
+    try {
+      const corrected = report.fixed_now || report.timers_removed;
+      await setDoc('/telemetry/mikrotik_hour', { ...report, ...(corrected ? { last_fix_at: at, last_fix_profiles: report.fixed_now, last_fix_timers: report.timers_removed } : {}), reported_at: at }, { merge: true });
+      _lastHourGuard = { key, at: now };
+    } catch (e) { console.warn('[1 hora] Firestore:', e.message); }
+  }
+  return res.send('# ok\n');
+});
+
 // POST /api/mikrotik/sync/filter-report — Reglas fijas del cortafuegos: copia diaria y comparación tras un arranque (solo lectura en el router)
 router.post('/sync/filter-report', async (req, res) => {
   res.setHeader('Content-Type', 'text/plain');
@@ -1663,6 +1683,7 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     const exemptNow = libre && routerHealth.exemptDue(touched);
     if (exemptNow) healthRsc += '\n' + buildEquipmentRules() + '\n' + routerHealth.buildExemptRules();
     if (exemptNow || (libre && _shareOffNow)) healthRsc += await shareGuardRsc(healthBase, activeSyncToken);
+    if (exemptNow && hourGuardEnabled()) healthRsc += '\n' + buildHourGuard({ apiBase: healthBase, token: activeSyncToken });
     const storageDue = libre && routerHealth.storageReportDue();
     if (storageDue) healthRsc += '\n' + routerHealth.buildStorageReport(healthBase, activeSyncToken);
     if (libre && routerHealth.diskReportDue()) healthRsc += '\n' + routerHealth.buildDiskReport(healthBase, activeSyncToken);
