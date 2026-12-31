@@ -12,7 +12,7 @@
     Compatible con XMLHttpRequest nativo.
   -->
   <title>WiFi Río Royota — Conectarse</title>
-  <link rel="stylesheet" href="./css/portal.css?v=10">
+  <link rel="stylesheet" href="./css/portal.css?v=11">
   <style>
     .card-title-row.center-title {
       justify-content: center !important;
@@ -220,16 +220,9 @@
         <span class="clima-grados" id="climaGrados"></span>
         <span class="clima-texto"><strong id="climaAhora"></strong><small id="climaLuego"></small></span>
       </div>
-      <div class="logo-badge" aria-hidden="true">
-        <!-- SVG Emblema Balneario: Sol, Ola y Señal WiFi -->
-        <svg viewBox="0 0 64 64">
-          <circle cx="32" cy="18" r="7" fill="#ffd166"/>
-          <path d="M10 44 C20 36 28 50 38 42 C48 34 54 44 60 40" stroke="#ffffff" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-          <path d="M12 52 C22 45 30 56 40 50 C48 44 54 52 58 48" stroke="#a7d7c5" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-          <path d="M22 28 A14 14 0 0 1 42 28" stroke="#ffffff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-          <path d="M27 33 A7 7 0 0 1 37 33" stroke="#ffd166" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-          <circle cx="32" cy="38" r="2" fill="#ffffff"/>
-        </svg>
+      <div class="logo-badge logo-emblema" aria-hidden="true">
+        <!-- Emblema del balneario: montaña, sol y río -->
+        <svg viewBox="0 0 120 120"><defs><linearGradient id="logoCielo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0e6f7c"/><stop offset=".55" stop-color="#5cc9b8"/><stop offset="1" stop-color="#d8f3d0"/></linearGradient><linearGradient id="logoRio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6fbff"/><stop offset="1" stop-color="#25bfe0"/></linearGradient><clipPath id="logoMarco"><circle cx="60" cy="60" r="52"/></clipPath></defs><circle cx="60" cy="60" r="58" fill="#fff"/><g clip-path="url(#logoMarco)"><path fill="url(#logoCielo)" d="M0 0h120v72H0z"/><circle cx="60" cy="44" r="15" fill="#ffd05a"/><path d="M-4 74L26 40l14 16 12-10 22 24z" fill="#2b9a86"/><path d="M124 74L92 34 74 56l-8-6-22 24z" fill="#1d7f74"/><path d="M0 68c20-5 40-3 60 0s40 2 60-2v54H0z" fill="#0d5a4d"/><path d="M57 68c14 5-14 9-9 17 5 9 26 10 32 37H24c-3-17 12-21 10-32-2-10 21-14 19-22z" fill="url(#logoRio)"/><path d="M46 96c8 4 14 9 17 17M38 104c4 2 7 5 9 9" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" opacity=".9"/></g></svg>
       </div>
 
       <div>
