@@ -1207,3 +1207,13 @@ body.una-pantalla { min-height: 100%; }
 /* ── Emblema del río: el dibujo trae su propio círculo ── */
 .logo-badge.logo-emblema { background: none; border: 0; -webkit-box-shadow: none; box-shadow: none; border-radius: 0; }
 .una-pantalla .logo-emblema svg { display: block; width: 100%; height: 100%; -webkit-filter: drop-shadow(0 4px 9px rgba(0, 0, 0, 0.35)); filter: drop-shadow(0 4px 9px rgba(0, 0, 0, 0.35)); }
+
+/* ── Sello de DC Telemática: halo suave y un brillo que lo cruza cada 5 segundos ── */
+.una-pantalla .powered-by-link { position: relative; overflow: hidden; border-color: rgba(255, 92, 92, 0.35); -webkit-animation: dcHalo 5s ease-in-out infinite; animation: dcHalo 5s ease-in-out infinite; }
+.una-pantalla .powered-by-text { color: #d7f7f4; }
+.una-pantalla .powered-by-link::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; pointer-events: none; opacity: 0; background: -webkit-linear-gradient(left, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0)); background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0)); -webkit-animation: dcBrillo 5s ease-in-out infinite; animation: dcBrillo 5s ease-in-out infinite; }
+@-webkit-keyframes dcHalo { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 92, 92, 0); border-color: rgba(255, 92, 92, 0.3); } 50% { box-shadow: 0 0 14px 2px rgba(255, 92, 92, 0.45); border-color: rgba(255, 128, 128, 0.85); } }
+@keyframes dcHalo { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 92, 92, 0); border-color: rgba(255, 92, 92, 0.3); } 50% { box-shadow: 0 0 14px 2px rgba(255, 92, 92, 0.45); border-color: rgba(255, 128, 128, 0.85); } }
+@-webkit-keyframes dcBrillo { 0%, 30% { -webkit-transform: translateX(-110%) skewX(-18deg); opacity: 0; } 36% { opacity: 1; } 58% { opacity: 1; } 64%, 100% { -webkit-transform: translateX(260%) skewX(-18deg); opacity: 0; } }
+@keyframes dcBrillo { 0%, 30% { transform: translateX(-110%) skewX(-18deg); opacity: 0; } 36% { opacity: 1; } 58% { opacity: 1; } 64%, 100% { transform: translateX(260%) skewX(-18deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .una-pantalla .powered-by-link, .una-pantalla .powered-by-link::after { -webkit-animation: none; animation: none; } }
