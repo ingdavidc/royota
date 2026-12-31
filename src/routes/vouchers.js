@@ -609,7 +609,12 @@ router.post('/trial/meal', async (req, res) => {
   const mac = normalizeMac(req.body?.mac);
   if (!mealEnabled()) return res.status(403).json({ reason: 'MEAL_OFF', error: 'Este servicio no está disponible en este momento.' });
   if (!mac) return res.status(400).json({ reason: 'MEAL_NO_WIFI', error: 'Conéctate al WiFi escaneando el QR del restaurante.' });
-  if (!validCode(req.body?.code)) return res.status(403).json({ reason: 'MEAL_BAD_CODE', error: 'Ese código no es correcto. Es el que está junto al QR del restaurante.' });
+  let valid;
+  try { valid = await validCode(req.body?.code); } catch (err) {
+    console.warn('[Restaurante] No se pudo leer el código:', err.message);
+    return res.status(503).json({ reason: 'BUSY', error: 'No pudimos revisar el código. Intenta de nuevo en unos segundos.' });
+  }
+  if (!valid) return res.status(403).json({ reason: 'MEAL_BAD_CODE', error: 'Ese código no es correcto. Es el que está junto al QR del restaurante.' });
   if (!paymentAccessStatus().ready) return res.status(503).json({ reason: 'WIFI_NOT_READY', error: 'El WiFi se está preparando. Intenta de nuevo en un momento.' });
   const lock = `meal|${mac}`;
   if (_trialRequests.has(lock)) return res.status(202).json({ pending: true });

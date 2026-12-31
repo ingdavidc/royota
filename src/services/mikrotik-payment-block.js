@@ -44,15 +44,23 @@ const BLOCKED_NAMES = [
   'whatsapp', 'messenger', 'telegram', 'discord', 'signal[.]org', 'whispersystems', 'viber', 'wechat', 'imo[.]im', 'skype', 'zoom[.]us',
   // Redes sociales y citas
   'facebook', 'fbcdn', 'fbsbx', 'instagram', 'threads[.]', 'tiktok', 'ttwstatic', 'byteoversea', 'ibytedtos', 'ibyteimg', 'twitter', 'twimg',
-  'snapchat', 'sc-cdn', 'pinterest', 'pinimg', 'reddit', 'redd[.]it', 'tumblr', 'kwai', 'likee', 'onlyfans', 'tinder', 'badoo', 'grindr',
+  'musical[.]ly', 'muscdn', 'capcut', 'lemon8', 'ttlivecdn', 'ksapisrv', 'bigolive', 'bigo[.]tv', 'linkedin', 'licdn', 'bsky[.]', 'bereal', '9gag', 'quora',
+  'bumble', 'happn', 'omegle', 'azarlive', 'snapchat', 'sc-cdn', 'pinterest', 'pinimg', 'reddit', 'redd[.]it', 'tumblr', 'kwai', 'likee', 'onlyfans', 'tinder', 'badoo', 'grindr',
   // Video y música
   'youtube', 'googlevideo', 'ytimg', 'netflix', 'nflx', 'disney', 'bamgrid', 'primevideo', 'aiv-cdn', 'hbomax', 'vix[.]com', 'crunchyroll',
-  'dailymotion', 'vimeo', 'pluto[.]tv', 'twitch', 'ttvnw', 'kick[.]com', 'spotify', 'scdn[.]co', 'deezer', 'soundcloud',
+  'dailymotion', 'vimeo', 'pluto[.]tv', 'twitch', 'ttvnw', 'kick[.]com', 'spotify', 'scdn[.]co', 'deezer', 'soundcloud', 'paramount', 'plex[.]tv', 'tubitv', 'stremio', 'magistv',
+  'iptv', 'rumble[.]', 'bilibili', 'trovo[.]', 'dazn', 'winsports', 'espncdn', 'espn[.]', 'caracoltv', 'canalrcn', 'clarovideo', 'audiomack', 'music[.]apple',
   // Juegos, apuestas y adultos
-  'roblox', 'rbxcdn', 'garena', 'supercell', 'epicgames', 'riotgames', 'betplay', 'wplay', 'rushbet', 'betano', '1xbet', 'codere',
-  'pornhub', 'phncdn', 'xvideos', 'xnxx', 'xhamster',
+  'roblox', 'rbxcdn', 'garena', 'supercell', 'epicgames', 'riotgames', 'callofduty', 'activision', 'blizzard', 'minecraft', 'mojang',
+  'steampowered', 'steamcommunity', 'steamstatic', 'playstation', 'xboxlive', 'pubgmobile', 'hoyoverse', 'moonton', 'candycrush', 'miniclip', 'betplay', 'wplay', 'rushbet', 'betano', '1xbet', 'codere', 'bwin[.]', 'luckia',
+  'yajuego', 'sportium', 'megapari', 'melbet',
+  'pornhub', 'phncdn', 'xvideos', 'xnxx', 'xhamster', 'xhcdn', 'redtube', 'youporn', 'chaturbate', 'stripchat', 'cam4[.]', 'fansly',
+  // Compras y descargas
+  'temu[.]com', 'kwcdn', 'shein[.]com', 'aliexpress', 'mediafire', 'mega[.]nz', 'torrent', 'uptodown', 'apkpure',
   // VPN
   'nordvpn', 'expressvpn', 'surfshark', 'protonvpn', 'psiphon', 'turbovpn', 'windscribe', 'hotspotshield', 'tunnelbear', 'cloudflareclient',
+  'mullvad', 'ipvanish', 'cyberghost', 'openvpn', 'privateinternetaccess', 'purevpn', 'hidemyass', 'hola[.]org', 'torproject', 'ultrasurf', 'supervpn', 'vpngate',
+  'tailscale', 'zerotier',
 ];
 // Nombres tan cortos que hay que exigirlos completos: x.com no debe bloquear a fedex.com.
 const SHORT_NAMES = '[^a-z0-9-](x[.]com|fb[.](com|me|gg)|(wa|t|m)[.]me|t[.]co)[^a-z.]';

@@ -58,6 +58,14 @@ const ok = (m) => console.log('OK', m), M = (n) => 'AA:BB:CC:00:00:' + String(n)
 
     process.env.MEAL_ACCESS_CODE = '9999'; assert.equal((await pide(M(31))).reason, 'MEAL_BAD_CODE'); assert.equal((await pide(M(31), '9999')).status, 202);
     ok('6. Cambiar el código en Render deja sin efecto el anterior');
+
+    const { changeMealCode, currentMealCode } = require('../src/services/meal-access');
+    assert.equal(await changeMealCode({ code: '5830', by: 'vendedor' }), true); assert.equal((await pide(M(32), '9999')).reason, 'MEAL_BAD_CODE'); assert.notEqual((await pide(M(32), '5830')).reason, 'MEAL_BAD_CODE');
+    const guardado = await getDoc('/meal_config/current'); assert.deepEqual([guardado.code, guardado.updated_by], ['5830', 'vendedor']);
+    assert.equal(await changeMealCode({ code: '5831', by: 'vendedor' }), true, 'se puede cambiar de nuevo'); await assert.rejects(changeMealCode({ code: '12', by: 'x' }));
+    const ruta = require.resolve('../src/services/meal-access'); delete require.cache[ruta]; const otro = require(ruta); assert.equal(await otro.currentMealCode(), '5831', 'sigue tras reiniciar el servidor');
+    process.env.MEAL_ACCESS_CODE = '4700'; assert.equal(await currentMealCode(), '4700', 'si el dueño cambia el de Render, manda el de Render'); process.env.MEAL_ACCESS_CODE = ''; assert.equal((await pide(M(33), '5831')).reason, 'MEAL_OFF');
+    ok('7. El vendedor cambia el código: el anterior deja de servir, se conserva tras un reinicio y Render sigue mandando');
   } finally { srv.close(); }
   console.log('PRUEBA COMPLETA: pagar el consumo del restaurante'); process.exit(0);
 })().catch((e) => { console.error('FALLO', e); process.exit(1); });

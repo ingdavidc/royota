@@ -3,7 +3,8 @@
 /**
  * Acceso del vendedor de caseta por WhatsApp.
  * - Solo números autorizados (SELLER_WHATSAPP_PHONES) y con PIN de gestión (SELLER_PIN_HASH, scrypt).
- * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, cambio de ficha reclamada (con confirmación) y estado de una ficha.
+ * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, cambio de ficha reclamada (con confirmación), estado de una ficha
+ *   y código con que se paga el consumo del restaurante.
  * - Los mensajes del vendedor nunca pasan por la IA ni quedan en el historial del bot.
  * - Quien usa nombre de usuario en WhatsApp no muestra su número: se le reconoce por su identificador (LID). Primero se pregunta a WhatsApp
  *   el identificador de los números autorizados; si no coincide, el administrador (el primer número de la lista) lo autoriza con un código.
@@ -25,9 +26,9 @@ const MAX_PAIRS = 100;
 const LOOKUP_EVERY_MS = 60_000;
 const LOOKUP_WAIT_MS = 8_000;
 const ACCESS_REFRESH_MS = 10 * 60_000;
-const menuWith = (extra) => `*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n4. Estado de una ficha\n${extra}0. Salir`;
+const menuWith = (extra) => `*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n4. Estado de una ficha\n5. Código del restaurante\n${extra}0. Salir`;
 const MENU = menuWith('');
-const ADMIN_MENU = menuWith('5. Vendedores\n');
+const ADMIN_MENU = menuWith('6. Vendedores\n');
 const SELLERS_MENU = '*Vendedores* (responde con el número)\n1. Autorizar un WhatsApp nuevo\n2. Quitar un vendedor\n0. Volver al menú';
 const SALES_MENU = '*Ventas* (responde con el número)\n1. Hoy\n2. Esta semana\n3. Este mes\n0. Volver al menú';
 const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
@@ -90,6 +91,7 @@ function defaultDeps() {
     runQuery: store.runQuery,
     enqueueMikrotikOp: store.enqueueMikrotikOp,
     listAccess: () => store.runQuery({ from: [{ collectionId: 'seller_access' }], limit: 50 }),
+    meal: require('./meal-access'),
     saveAccess: (id, fields) => store.setDoc(`/seller_access/${id}`, fields),
     removeAccess: (id) => store.deleteDoc(`/seller_access/${id}`),
     isExpired: store.isVoucherExpiredSSOT,
@@ -158,7 +160,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     return `Este WhatsApp todavía no tiene permiso para el menú de ventas.\n\nDile este código al administrador: *${code}*. Cuando te autorice, vuelve a escribir *vendedor*.\n\nSi lo que buscas es una ficha de internet, escríbeme *comprar*.`;
   }
 
-  /** Opción 5 del menú, solo para el administrador. */
+  /** Opción 6 del menú, solo para el administrador. */
   async function manageSellers(s, { raw, t }, now) {
     const back = () => { s.step = 'sellers'; s.pair = null; s.options = null; return SELLERS_MENU; };
     const no = /^(?:0|2|no|cancelar|volver)$/.test(t);
@@ -194,6 +196,29 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     if (access) access.set(id, { _id: id, ...fields });
     pairs.delete(pairOf(p.key, now));
     return `Listo: *${p.name}* ya puede entrar. Dile que escriba *vendedor* y después el PIN.\n\n${back()}`;
+  }
+
+  /** Opción 5: ver y cambiar el código impreso junto al QR del restaurante. */
+  async function mealCode(s, { raw, t, by }, now) {
+    const { meal } = d(), out = (text) => { s.step = null; s.mealCode = null; return `${text}${NEXT}`; };
+    if (!meal.mealEnabled()) return out('El acceso del restaurante está apagado. Lo activa el administrador en Render.');
+    if (!s.step) {
+      const code = await meal.currentMealCode();
+      s.step = 'meal';
+      return `Código actual del restaurante: *${code}*\n\nPara cambiarlo, escribe el código nuevo de 4 números (o *0* para dejarlo igual).`;
+    }
+    if (/^(?:0|no|cancelar|volver)$/.test(t) || (s.step === 'meal-confirm' && t === '2')) return out('El código no cambió.');
+    if (s.step === 'meal') {
+      const code = raw.replace(/\s/g, '');
+      if (!/^\d{4}$/.test(code)) return 'Debe tener 4 números, por ejemplo 5830. Escríbelo otra vez o *0* para dejarlo igual.';
+      if (code === await meal.currentMealCode()) return out('Ese ya es el código actual. No cambió nada.');
+      s.mealCode = code; s.step = 'meal-confirm';
+      return `El código nuevo será *${code}*. El anterior dejará de servir enseguida, así que hay que cambiarlo en la hoja del QR.\n\n1. Sí, cambiar\n2. No, cancelar`;
+    }
+    if (!/^(?:1|si|confirmo)$/.test(t)) return 'Responde *1* para cambiarlo o *2* para cancelar.';
+    const code = s.mealCode;
+    if (!await meal.changeMealCode({ code, by, now })) return out('Otra persona lo cambió al mismo tiempo. Entra otra vez a *5* para ver cuál quedó.');
+    return out(`Listo. El código del restaurante ahora es *${code}*. Escríbelo en la hoja del QR.`);
   }
 
   async function routerWarning(now) {
@@ -396,7 +421,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
 
     s.until = now + SESSION_MS;
     const code = raw.toUpperCase().replace(/[\s-]/g, '');
-    const cancel = () => { s.step = null; s.oldCode = null; s.pending = null; s.pair = null; s.options = null; };
+    const cancel = () => { s.step = null; s.oldCode = null; s.pending = null; s.pair = null; s.options = null; s.mealCode = null; };
 
     if (/^(?:0|salir|cerrar)$/.test(t) && !s.step) { sessions.delete(who); return 'Sesión de gestión cerrada.'; }
     if (/^(?:9|menu)$/.test(t) && s.step !== 'unpair') { cancel(); return menu; }
@@ -406,6 +431,14 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
         console.warn('[WhatsApp Vendedor] Permisos no disponibles:', err.code || err.name);
         cancel();
         return `No pude cambiar los permisos ahora. Inténtalo de nuevo en unos minutos.${NEXT}`;
+      }
+    }
+
+    if (/^meal/.test(s.step || '') || (!s.step && /^(?:5|codigo|restaurante)$/.test(t))) {
+      try { return await mealCode(s, { raw, t, by: number || `${access?.get(accessId(lid))?.name || ''} (${who})`.trim() }, now); } catch (err) {
+        console.warn('[WhatsApp Vendedor] Código del restaurante no disponible:', err.code || err.name);
+        cancel();
+        return `No pude consultar o cambiar el código ahora. Entra otra vez a *5* en un momento para ver cuál quedó.${NEXT}`;
       }
     }
 
@@ -467,7 +500,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       if (/^(?:4|estado)$/.test(t)) { s.step = 'status'; return 'Escribe el código de la ficha que quieres consultar (o *0* para volver).'; }
       const asked = raw.match(/^estado\s+(.+)$/i);
       if (asked) return `${await voucherStatus(asked[1], now)}${NEXT}`;
-      if (isAdmin && /^(?:5|vendedores)$/.test(t)) { s.step = 'sellers'; return SELLERS_MENU; }
+      if (isAdmin && /^(?:6|vendedores)$/.test(t)) { s.step = 'sellers'; return SELLERS_MENU; }
       if (t === '3') { s.step = 'old'; return 'Escribe el código de la *ficha reclamada* (o *0* para cancelar).'; }
       const m = raw.toUpperCase().match(/^CAMBIAR\s+([A-Z0-9-]+)\s+(?:POR\s+)?([A-Z0-9-]+)$/);
       if (m) {

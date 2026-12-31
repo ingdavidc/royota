@@ -7,7 +7,8 @@
  * Límites, por día de Colombia: 2 intentos por celular, aparte de los de compra en línea, y un tope para todo el restaurante.
  * No crea ventas ni fichas y no cambia la configuración del router.
  *
- * Solo existe si en Render está MEAL_ACCESS_CODE (4 o 5 números). Cambiarla invalida el código anterior; borrarla apaga el servicio.
+ * Solo existe si en Render está MEAL_ACCESS_CODE (4 o 5 números); borrarla apaga el servicio. El vendedor puede poner otro código desde WhatsApp:
+ * se guarda en `meal_config/current` (cerrado al público en firestore.rules) y manda sobre el de Render hasta que alguien cambie el de Render.
  */
 const crypto = require('node:crypto');
 
@@ -17,13 +18,39 @@ const MAX_ATTEMPTS = 2;
 const DAILY_MAX = 60;
 const RETRIES = 5;
 
-const mealCode = () => (/^\d{4,5}$/.test(String(process.env.MEAL_ACCESS_CODE || '').trim()) ? process.env.MEAL_ACCESS_CODE.trim() : '');
-const mealEnabled = () => Boolean(mealCode());
+const envCode = () => (/^\d{4,5}$/.test(String(process.env.MEAL_ACCESS_CODE || '').trim()) ? process.env.MEAL_ACCESS_CODE.trim() : '');
+const mealEnabled = () => Boolean(envCode());
 const dailyMax = () => Math.max(1, parseInt(process.env.MEAL_ACCESS_DAILY_MAX, 10) || DAILY_MAX);
 
-function validCode(input) {
-  const typed = typeof input === 'string' ? input.trim() : '', hash = (x) => crypto.createHash('sha256').update(x).digest();
-  return mealEnabled() && /^\d{4,5}$/.test(typed) && crypto.timingSafeEqual(hash(typed), hash(mealCode()));
+const hash = (x) => crypto.createHash('sha256').update(x).digest();
+const envMark = () => hash('render:' + envCode()).toString('hex').slice(0, 16);
+const CONFIG = 'meal_config/current';
+let saved = null; // lo guardado en la base; una sola lectura por arranque, porque solo este servidor lo cambia
+
+async function currentMealCode(deps = defaultDeps()) {
+  if (!mealEnabled()) return '';
+  saved ||= (await deps.getDoc('/' + CONFIG)) || {};
+  return saved.env_mark === envMark() && /^\d{4,5}$/.test(saved.code || '') ? saved.code : envCode();
+}
+
+async function validCode(input, deps) {
+  const typed = typeof input === 'string' ? input.trim() : '';
+  if (!mealEnabled() || !/^\d{4,5}$/.test(typed)) return false;
+  return crypto.timingSafeEqual(hash(typed), hash(await currentMealCode(deps)));
+}
+
+/** Cambia el código. El anterior deja de servir enseguida; quien ya entró termina sus 3 minutos. */
+async function changeMealCode({ code, by, now = Date.now(), deps = defaultDeps() }) {
+  if (!mealEnabled() || !/^\d{4,5}$/.test(code)) throw new Error('código no válido');
+  const at = new Date(now).toISOString(), before = await deps.getDoc('/' + CONFIG);
+  const fields = { code, env_mark: envMark(), updated_at: at, updated_by: String(by || '') };
+  const ok = await deps.commit([
+    { path: CONFIG, updateTime: before?._updateTime, fields },
+    { path: `seller_actions/MEAL_CODE_${now}`, fields: { action: 'change_meal_code', seller_phone: fields.updated_by, created_at: at } },
+  ]);
+  if (!ok) { saved = null; return false; }
+  saved = fields;
+  return true;
 }
 
 function defaultDeps() {
@@ -86,4 +113,4 @@ async function deliver(mine, mac, deps) {
   return { status: 202, pending: true, attemptsLeft: left };
 }
 
-module.exports = { requestMealAccess, validCode, mealEnabled, MEAL_SECONDS, MAX_ATTEMPTS, DAILY_MAX };
+module.exports = { requestMealAccess, validCode, currentMealCode, changeMealCode, mealEnabled, MEAL_SECONDS, MAX_ATTEMPTS, DAILY_MAX };

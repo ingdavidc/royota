@@ -23,7 +23,9 @@ const NO = `web.whatsapp.com mmg.whatsapp.net wa.me m.facebook.com graph.faceboo
   scontent.cdninstagram.com www.threads.com www.threads.net www.tiktok.com api16-normal.tiktokv.com v16-webapp.tiktokcdn-us.com x.com api.x.com twitter.com pbs.twimg.com t.co
   www.snapchat.com cf-st.sc-cdn.net web.telegram.org t.me discord.com gateway.discord.gg media.discordapp.net m.youtube.com youtubei.googleapis.com i.ytimg.com
   rr3---sn-hp57knds.googlevideo.com www.netflix.com occ-0-1.1.nflxso.net www.disneyplus.com open.spotify.com i.scdn.co www.twitch.tv kick.com www.reddit.com i.redd.it
-  www.pinterest.com i.pinimg.com www.roblox.com betplay.com.co www.pornhub.com nordvpn.com engage.cloudflareclient.com`.split(/\s+/);
+  www.pinterest.com i.pinimg.com www.roblox.com betplay.com.co www.pornhub.com nordvpn.com engage.cloudflareclient.com
+  lf16-tiktok-web.ttwstatic.com www.capcut.com www.lemon8-app.com www.linkedin.com static.licdn.com bsky.app www.paramountplus.com www.espn.com.co www.winsports.co music.apple.com
+  store.steampowered.com www.minecraft.net www.temu.com img.kwcdn.com www.shein.com.co es.aliexpress.com www.mediafire.com mullvad.net www.torproject.org login.tailscale.com`.split(/\s+/);
 const SI = [...pa.PAYMENT_ALLOWED_HOSTS.map((h) => h.replace('*.', 'www.')), ...`checkout.wompi.co production.wompi.co api.wompi.co cdn.wompi.co wompijs.wompi.com public-assets.wompi.com
   b2b-experiences.nequi.com.co api.nequi.com oauth.nequi.com sucursalpersonas.transaccionesbancolombia.com registro.pse.com.co device.clearsale.com.br sonicsdk.mastercard.com src.mastercard.com
   centinelapi.cardinalcommerce.com firebaseinstallations.googleapis.com fcm.googleapis.com firebase-settings.crashlytics.com app-measurement.com play.googleapis.com

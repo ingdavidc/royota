@@ -63,7 +63,7 @@ async function estadoDeFicha() {
   deps.getDoc = async (p) => { if (p === '/telemetry/mikrotik') return { lastSeen: iso(0) }; lecturas += 1; if (caida) throw new Error('Quota exceeded.'); const k = decodeURIComponent(p.replace('/vouchers/', '')); return docs[k] ? { _id: k, code: k, ...base, ...docs[k] } : null; };
   const desk = createSellerDesk({ phones: `${SELLER},3109998877`, pinHash: hashPin(PIN), deps }), di = (text, phone = '573109998877') => desk.handle({ phone, text, now: T0 });
   assert.equal(await di('estado LISTA1'), null, 'sin sesión no responde'); assert.equal(lecturas, 0);
-  await di('vendedor'); const m = await di(PIN); assert.match(m, /4\. Estado de una ficha/); assert.doesNotMatch(m, /Vendedores/); assert.match(await di('5'), /Menú de gestión/, 'solo el administrador entra a Vendedores');
+  await di('vendedor'); const m = await di(PIN); assert.match(m, /4\. Estado de una ficha/); assert.doesNotMatch(m, /Vendedores/); assert.match(await di('6'), /Menú de gestión/, 'solo el administrador entra a Vendedores');
   assert.match(await di('4'), /Escribe el código/);
   assert.match(await di('lista1'), /LISTA1\* · 5 Horas Basico\n✅ \*Lista para activar\*/); assert.match(await di('nueva1'), /Todavía no está lista/); assert.match(await di('VEND 01'), /Lista para activar/);
   const uso = await di('enuso1'); assert.match(uso, /En uso\*: le quedan 4 h\.\nActivada: 21\/12 a las 09:00\nVence: 21\/12 a las 14:00/);
@@ -72,7 +72,7 @@ async function estadoDeFicha() {
   assert.match(await di('NADA99'), /No encontré/); lecturas = 0; for (const x of ['7', 'a/b/c1', '../sales/x', 'hola, ¿cómo estás?']) assert.match(await di(x), /no es válido/); assert.equal(lecturas, 0, 'lo inválido no gasta consultas');
   for (const x of [uso, await di('vend01')]) assert.doesNotMatch(x, /wompi|línea|5730000|AA:BB/i, 'ni pago en línea ni datos del cliente');
   caida = true; assert.match(await di('lista1'), /No pude consultar la ficha/); caida = false; assert.match(await di('0'), /Menú de gestión/); assert.match(await di('estado enuso1'), /En uso/); assert.match(await di('1'), /Fichas activas/, 'fuera del paso, los números son del menú');
-  await di('4'); assert.match(await di('9'), /Menú de gestión/); await di('vendedor', SELLER); assert.match(await di(PIN, SELLER), /4\. Estado de una ficha\n5\. Vendedores/);
+  await di('4'); assert.match(await di('9'), /Menú de gestión/); await di('vendedor', SELLER); assert.match(await di(PIN, SELLER), /4\. Estado de una ficha\n5\. Código del restaurante\n6\. Vendedores/);
 }
 
 /** Quien usa nombre de usuario en WhatsApp no muestra su número (caso real del 25-dic-2026): solo llega su identificador (LID). */
@@ -86,7 +86,7 @@ async function sinNumero() {
   // 1. WhatsApp responde el identificador de un número de la lista: entra directo, sin códigos ni consultas repetidas.
   let desk = nuevo(async (phones) => { consultas += 1; assert.deepEqual(phones, [ADMIN, FIJO]); return [{ phone: FIJO, lid: LID }]; }), dice = anonimo(desk);
   assert.equal(await dice('hola, quiero internet'), null); assert.equal(consultas, 0, 'un cliente normal no genera consultas');
-  assert.match(await dice('Vendedor'), /PIN de gestión/); assert.match(await dice(PIN), /PIN correcto/); assert.doesNotMatch(await dice('9'), /5\. Vendedores/, 'solo el primer número autoriza a otros');
+  assert.match(await dice('Vendedor'), /PIN de gestión/); assert.match(await dice(PIN), /PIN correcto/); assert.doesNotMatch(await dice('9'), /6\. Vendedores/, 'solo el primer número autoriza a otros');
   assert.match(await dice('1'), /Fichas activas/); assert.equal(consultas, 1);
 
   // 2. No se pudo saber: recibe un código, su PIN no llega a la IA y el administrador lo autoriza desde su menú.
@@ -95,22 +95,22 @@ async function sinNumero() {
     const aviso = await dice('vendedor'), codigo = /\*(\d{4})\*/.exec(aviso)[1]; assert.match(aviso, /no tiene permiso/); assert.ok((await dice('vendedor')).includes(codigo), 'el código no cambia al insistir');
     assert.match(await dice(PIN), /Todavía no tienes permiso/); assert.match(await dice(codigo), /Todavía no tienes permiso/); assert.equal(await dice('¿cuánto vale una ficha?'), null);
     assert.equal(await anonimo(desk, '777')('caseta'), null, 'un cliente que pregunta por la caseta sigue con el bot normal');
-    await jefe('vendedor'); assert.match(await jefe(PIN), /5\. Vendedores/); assert.match(await jefe('5'), /Autorizar un WhatsApp nuevo/); assert.match(await jefe('1'), /código de 4 números/);
+    await jefe('vendedor'); assert.match(await jefe(PIN), /6\. Vendedores/); assert.match(await jefe('6'), /Autorizar un WhatsApp nuevo/); assert.match(await jefe('1'), /código de 4 números/);
     assert.match(await jefe(codigo === '1000' ? '1001' : '1000'), /no existe o ya venció/); const pregunta = await jefe(codigo); assert.match(pregunta, /con nombre \*Persona Uno\*/); assert.equal(guardados.size, 0, 'sin confirmar no se autoriza');
     assert.match(await jefe('1'), /ya puede entrar/); assert.equal(guardados.size, 1); assert.ok(!JSON.stringify([...guardados]).includes(LID), 'el identificador se guarda cifrado');
     assert.match(await dice('vendedor'), /PIN de gestión/); assert.match(await dice(PIN), /PIN correcto/); assert.match(await dice('2'), /\*Ventas\*/);
     assert.match(await anonimo(desk, '888')('vendedor'), /no tiene permiso/, 'otra persona no hereda el permiso');
     // Tras un reinicio del servidor sigue autorizado; al quitarlo, sale enseguida.
     const otro = nuevo(mudo), dice2 = anonimo(otro), jefe2 = (text) => otro.handle({ phone: ADMIN, text, now: T0 }); assert.match(await dice2('vendedor'), /PIN de gestión/); assert.match(await dice2(PIN), /PIN correcto/);
-    await jefe2('vendedor'); await jefe2(PIN); await jefe2('5'); assert.match(await jefe2('2'), /1\. Persona Uno/); assert.match(await jefe2('7'), /uno de los números/); assert.match(await jefe2('1'), /ya no puede entrar/); assert.equal(guardados.size, 0);
+    await jefe2('vendedor'); await jefe2(PIN); await jefe2('6'); assert.match(await jefe2('2'), /1\. Persona Uno/); assert.match(await jefe2('7'), /uno de los números/); assert.match(await jefe2('1'), /ya no puede entrar/); assert.equal(guardados.size, 0);
     assert.equal(await dice2('1'), null, 'su sesión abierta se cierra'); assert.match(await dice2('vendedor'), /no tiene permiso/);
   }
 
   // 3. Códigos vencidos, PIN fallido y base de datos sin cuota.
   desk = nuevo(async () => []); dice = anonimo(desk); const jefe = (text, now = T0) => desk.handle({ phone: ADMIN, text, now }), viejo = /\*(\d{4})\*/.exec(await dice('vendedor'))[1], luego = T0 + 13 * 60 * min(1);
-  await jefe('vendedor', luego); await jefe(PIN, luego); await jefe('5', luego); await jefe('1', luego); assert.match(await jefe(viejo, luego), /ya venció/); assert.match(await jefe('0', luego), /\*Vendedores\*/); assert.match(await jefe('0', luego), /Menú de gestión/);
-  const fresco = /\*(\d{4})\*/.exec(await dice('vendedor', luego))[1]; caida = true; await jefe('5', luego); await jefe('1', luego); await jefe(fresco, luego); assert.match(await jefe('1', luego), /No pude cambiar los permisos/); assert.equal(guardados.size, 0);
-  assert.match(await anonimo(nuevo(async () => []))('vendedor'), /No puedo revisar los permisos/); caida = false; await jefe('5', luego); await jefe('1', luego); await jefe(fresco, luego); assert.match(await jefe('1', luego), /ya puede entrar/);
+  await jefe('vendedor', luego); await jefe(PIN, luego); await jefe('6', luego); await jefe('1', luego); assert.match(await jefe(viejo, luego), /ya venció/); assert.match(await jefe('0', luego), /\*Vendedores\*/); assert.match(await jefe('0', luego), /Menú de gestión/);
+  const fresco = /\*(\d{4})\*/.exec(await dice('vendedor', luego))[1]; caida = true; await jefe('6', luego); await jefe('1', luego); await jefe(fresco, luego); assert.match(await jefe('1', luego), /No pude cambiar los permisos/); assert.equal(guardados.size, 0);
+  assert.match(await anonimo(nuevo(async () => []))('vendedor'), /No puedo revisar los permisos/); caida = false; await jefe('6', luego); await jefe('1', luego); await jefe(fresco, luego); assert.match(await jefe('1', luego), /ya puede entrar/);
   await dice('vendedor', luego); for (let i = 0; i < 3; i++) { assert.match(await dice('000000', luego), /PIN incorrecto/); if (i < 2) await dice('vendedor', luego); } assert.match(await dice('vendedor', luego), /bloqueado/);
 }
 
@@ -123,7 +123,21 @@ async function loQueLlega() {
   assert.equal(await resolveSenderPhone(null, b.remoteJid, b.remoteJidAlt), ''); assert.equal(lidUser(b.remoteJid), '444555666'); assert.equal(lidUser('573001112233@s.whatsapp.net'), '');
 }
 
+/** Código del restaurante: cualquier vendedor con PIN lo ve y lo cambia, con confirmación. */
+async function codigoRestaurante() {
+  const { deps } = fakeStore(T0); let codigo = '4821', activo = true, falla = false, choca = false; const cambios = [];
+  deps.meal = { mealEnabled: () => activo, currentMealCode: async () => { if (falla) throw new Error('Quota exceeded.'); return codigo; }, changeMealCode: async (x) => { if (choca) return false; cambios.push(x); codigo = x.code; return true; } };
+  const desk = createSellerDesk({ phones: `${SELLER},3109998877`, pinHash: hashPin(PIN), deps }), di = (text) => desk.handle({ phone: '573109998877', text, now: T0 });
+  assert.equal(await di('5'), null, 'sin PIN no responde'); await di('vendedor'); assert.match(await di(PIN), /5\. Código del restaurante\n0\. Salir/);
+  assert.match(await di('5'), /actual del restaurante: \*4821\*/); for (const x of ['abc', '123', '48210', '12.4']) assert.match(await di(x), /4 números/); assert.match(await di('4821'), /ya es el código actual/);
+  await di('5'); assert.match(await di('5830'), /será \*5830\*[^]*dejará de servir/); assert.equal(codigo, '4821', 'sin confirmar no cambia'); assert.match(await di('hola'), /Responde \*1\*/); assert.match(await di('2'), /no cambió/); assert.equal(codigo, '4821');
+  await di('5'); await di('5830'); assert.match(await di('0'), /no cambió/); await di('5'); await di('5830'); assert.match(await di('9'), /Menú de gestión/); assert.match(await di('1'), /Fichas activas/, 'tras salir, 1 no confirma'); assert.equal(cambios.length, 0);
+  await di('5'); await di('5830'); assert.match(await di('1'), /ahora es \*5830\*/); assert.deepEqual([cambios.length, cambios[0].code, cambios[0].by], [1, '5830', '573109998877']);
+  choca = true; await di('5'); await di('7711'); assert.match(await di('1'), /al mismo tiempo/); falla = true; assert.match(await di('5'), /No pude consultar o cambiar/); assert.match(await di('1'), /Fichas activas/); activo = false; assert.match(await di('5'), /está apagado/);
+}
+
 (async () => {
+  await codigoRestaurante();
   assert.ok(verifyPin(PIN, hashPin(PIN)));
   assert.ok(!verifyPin('000000', hashPin(PIN)));
   assert.ok(!verifyPin(PIN, 'basura'));
