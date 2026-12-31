@@ -85,14 +85,15 @@ BREB_KEY=3174251419
 
 ## Modo vendedor del bot de WhatsApp
 
-El vendedor de caseta puede consultar las fichas activas y cambiar una ficha reclamada desde WhatsApp.
+El vendedor de caseta puede consultar las fichas activas, las ventas y el estado de una ficha, y cambiar una ficha reclamada desde WhatsApp.
 
 - Se activa solo si existen `SELLER_WHATSAPP_PHONES` (números autorizados, separados por comas) y `SELLER_PIN_HASH`.
 - Para generar `SELLER_PIN_HASH`: `node scripts/generar-pin-vendedor.cjs`. El PIN no se guarda en ningún sitio.
 - Flujo: el vendedor escribe `vendedor`, luego su PIN. La sesión dura 10 minutos. Tres PIN incorrectos bloquean el acceso 30 minutos.
-- Menú numerado: `1` fichas activas, `2` ventas (submenú: `1` hoy, `2` semana de lunes a hoy, `3` mes, `0` volver), `3` cambiar una ficha reclamada (pide la ficha reclamada, la nueva y confirma con `1`), `9` menú, `0` salir o cancelar. Las ventas usan el mismo criterio de fecha que el panel y muestran solo las fichas en efectivo: las compras en línea se ven únicamente en el panel.
+- Menú numerado: `1` fichas activas, `2` ventas (submenú: `1` hoy, `2` semana de lunes a hoy, `3` mes, `0` volver), `3` cambiar una ficha reclamada (pide la ficha reclamada, la nueva y confirma con `1`), `4` estado de una ficha, `9` menú, `0` salir o cancelar. Las ventas usan el mismo criterio de fecha que el panel y muestran solo las fichas en efectivo: las compras en línea se ven únicamente en el panel.
+- Estado de una ficha (`4` y el código, o `estado ABC123`): dice si está lista para activar, en uso (cuándo se activó, cuánto le queda y cuándo vence), vencida o anulada. Usa el tiempo registrado en el servidor; no comprueba si el celular está conectado en ese instante. No muestra cómo se pagó.
 - Reglas del cambio: mismo plan, la ficha nueva debe estar disponible y la reclamada debe tener como máximo 15 minutos desde su activación o venta. Si nunca se activó, se anula sin límite de tiempo. La venta pasa a la ficha nueva, se guarda un registro en `seller_actions` y se envía al router la orden de quitar la ficha anterior, que se aplica en la siguiente sincronización.
-- **WhatsApp con nombre de usuario (@…).** Esas personas no muestran su número y al bot solo le llega un identificador. El bot le pregunta a WhatsApp cuál es el identificador de los números de `SELLER_WHATSAPP_PHONES`. Si no coincide, responde con un código de 4 números. El administrador (el primer número de esa lista) entra a su menú, elige *4. Vendedores* → *1. Autorizar un WhatsApp nuevo* y escribe el código. El permiso se guarda en `seller_access` y sigue pidiendo el PIN; se quita en el mismo menú. No hace falta tocar Render.
+- **WhatsApp con nombre de usuario (@…).** Esas personas no muestran su número y al bot solo le llega un identificador. El bot le pregunta a WhatsApp cuál es el identificador de los números de `SELLER_WHATSAPP_PHONES`. Si no coincide, responde con un código de 4 números. El administrador (el primer número de esa lista) entra a su menú, elige *5. Vendedores* → *1. Autorizar un WhatsApp nuevo* y escribe el código. El permiso se guarda en `seller_access` y sigue pidiendo el PIN; se quita en el mismo menú. No hace falta tocar Render.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.
 
 ## Intentos de compra en línea

@@ -3,7 +3,7 @@
 /**
  * Acceso del vendedor de caseta por WhatsApp.
  * - Solo números autorizados (SELLER_WHATSAPP_PHONES) y con PIN de gestión (SELLER_PIN_HASH, scrypt).
- * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, y cambio de ficha reclamada (con confirmación).
+ * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, cambio de ficha reclamada (con confirmación) y estado de una ficha.
  * - Los mensajes del vendedor nunca pasan por la IA ni quedan en el historial del bot.
  * - Quien usa nombre de usuario en WhatsApp no muestra su número: se le reconoce por su identificador (LID). Primero se pregunta a WhatsApp
  *   el identificador de los números autorizados; si no coincide, el administrador (el primer número de la lista) lo autoriza con un código.
@@ -25,14 +25,15 @@ const MAX_PAIRS = 100;
 const LOOKUP_EVERY_MS = 60_000;
 const LOOKUP_WAIT_MS = 8_000;
 const ACCESS_REFRESH_MS = 10 * 60_000;
-const menuWith = (extra) => `*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n${extra}0. Salir`;
+const menuWith = (extra) => `*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n4. Estado de una ficha\n${extra}0. Salir`;
 const MENU = menuWith('');
-const ADMIN_MENU = menuWith('4. Vendedores\n');
+const ADMIN_MENU = menuWith('5. Vendedores\n');
 const SELLERS_MENU = '*Vendedores* (responde con el número)\n1. Autorizar un WhatsApp nuevo\n2. Quitar un vendedor\n0. Volver al menú';
 const SALES_MENU = '*Ventas* (responde con el número)\n1. Hoy\n2. Esta semana\n3. Este mes\n0. Volver al menú';
 const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
 // El dueño decidió (26 dic) que las compras en línea solo se ven en el panel: el menú muestra únicamente fichas en efectivo.
 const PERIODS = { 1: ['hoy', 'Ventas de hoy'], 2: ['semana', 'Ventas de la semana'], 3: ['mes', 'Ventas del mes'] };
+const STATUS_NEXT = '\n\nEscribe otro código para consultarlo, o *0* para volver al menú.';
 const SALES_NEXT = '\n\nResponde *1*, *2* o *3* para otro periodo, o *0* para volver al menú.';
 const money = { format: function (n) { n = Math.round(Number(n) || 0); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-CO'); } };
 
@@ -60,6 +61,17 @@ const cleanName = (name) => String(name || '').replace(/[*_~`\s]+/g, ' ').trim()
 
 function clock(iso) {
   return new Date(iso).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function moment(iso) {
+  const at = new Date(iso);
+  if (!iso || Number.isNaN(at.getTime())) return '';
+  return `${at.toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit' })} a las ${clock(at)}`;
+}
+
+function duration(ms) {
+  const total = Math.max(1, Math.round(ms / 60_000)), h = Math.floor(total / 60), m = total % 60;
+  return [h ? `${h} h` : '', m ? `${m} min` : ''].filter(Boolean).join(' ');
 }
 
 function salesFilter(key, op, value) {
@@ -146,7 +158,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     return `Este WhatsApp todavía no tiene permiso para el menú de ventas.\n\nDile este código al administrador: *${code}*. Cuando te autorice, vuelve a escribir *vendedor*.\n\nSi lo que buscas es una ficha de internet, escríbeme *comprar*.`;
   }
 
-  /** Opción 4 del menú, solo para el administrador. */
+  /** Opción 5 del menú, solo para el administrador. */
   async function manageSellers(s, { raw, t }, now) {
     const back = () => { s.step = 'sellers'; s.pair = null; s.options = null; return SELLERS_MENU; };
     const no = /^(?:0|2|no|cancelar|volver)$/.test(t);
@@ -208,6 +220,31 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     });
     const more = active.length > 15 ? `\n…y ${active.length - 15} más.` : '';
     return `Fichas activas: *${active.length}*\n${lines.join('\n')}${more}${warning}`;
+  }
+
+  /** Estado de una ficha. No dice cómo se pagó: el vendedor no ve las compras en línea. */
+  async function voucherStatus(input, now) {
+    const typed = input.toUpperCase().replace(/\s/g, ''), plain = typed.replace(/-/g, '');
+    if (!CODE_RE.test(plain)) return 'Ese código no es válido. Escríbelo tal como aparece en la ficha.';
+    let v = await d().getDoc(`/vouchers/${encodeURIComponent(plain)}`);
+    if (!v && /^[A-Z0-9]+(?:-[A-Z0-9]+)+$/.test(typed)) v = await d().getDoc(`/vouchers/${encodeURIComponent(typed)}`);
+    if (!v) return `No encontré la ficha *${plain}*. Revisa que el código esté bien escrito.`;
+    const title = `Ficha *${v.code || v._id}* · ${v.plan_name || 'WiFi'}\n`;
+    const started = moment(v.activated_at), ends = moment(v.expires_at);
+    const history = `${started ? `\nActivada: ${started}` : '\nNunca se activó.'}`;
+    if (v.status === 'revoked') return `${title}🚫 *Anulada*${moment(v.revoked_at) ? ` el ${moment(v.revoked_at)}` : ''}. Ya no sirve.${v.replaced_by_code ? `\nSe cambió por la ficha *${v.replaced_by_code}*.` : ''}${history}`;
+    if (v.status === 'expired' || (v.status === 'active' && d().isExpired(v, now))) {
+      return `${title}⛔ *Vencida*. Ya no sirve.${history}${ends || moment(v.expired_at) ? `\nVenció: ${ends || moment(v.expired_at)}` : ''}`;
+    }
+    const warning = await routerWarning(now);
+    if (v.status === 'active') {
+      return `${title}🟢 *En uso*${ends ? `: le quedan ${duration(Date.parse(v.expires_at) - now)}` : ''}.${history}${ends ? `\nVence: ${ends}` : ''}\nEl tiempo corre aunque el celular esté apagado, y solo sirve en el celular que la activó.${warning}`;
+    }
+    if (v.status === 'available' || v.status === 'sold') {
+      if (v.mikrotik_synced === false) return `${title}⏳ *Todavía no está lista*: el router aún no confirma que la recibió. Consulta otra vez en unos minutos.${warning}`;
+      return `${title}✅ *Lista para activar*. Nadie la ha usado.${warning}`;
+    }
+    return `${title}No se puede usar en este momento (estado: ${v.status || 'desconocido'}). Consulta al administrador.`;
   }
 
   async function salesSummary(period, title, now) {
@@ -382,6 +419,15 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       }
     }
 
+    // Estado de una ficha: se pueden consultar varias seguidas.
+    if (s.step === 'status') {
+      if (/^(?:0|no|cancelar|volver|salir)$/.test(t)) { s.step = null; return menu; }
+      try { return `${await voucherStatus(raw, now)}${STATUS_NEXT}`; } catch (err) {
+        console.warn('[WhatsApp Vendedor] Estado no disponible:', err.code || err.name);
+        return `No pude consultar la ficha ahora. Inténtalo de nuevo en un momento.${STATUS_NEXT}`;
+      }
+    }
+
     // Pasos del cambio de ficha.
     if (s.step === 'old') {
       if (/^(?:0|no|cancelar)$/.test(t)) { cancel(); return `Cambio cancelado.${NEXT}`; }
@@ -418,7 +464,10 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     try {
       if (/^(?:1|(?:fichas )?activas)$/.test(t)) return `${await listActive(now)}${NEXT}`;
       if (/^(?:2|ventas)$/.test(t)) { s.step = 'sales'; return SALES_MENU; }
-      if (isAdmin && /^(?:4|vendedores)$/.test(t)) { s.step = 'sellers'; return SELLERS_MENU; }
+      if (/^(?:4|estado)$/.test(t)) { s.step = 'status'; return 'Escribe el código de la ficha que quieres consultar (o *0* para volver).'; }
+      const asked = raw.match(/^estado\s+(.+)$/i);
+      if (asked) return `${await voucherStatus(asked[1], now)}${NEXT}`;
+      if (isAdmin && /^(?:5|vendedores)$/.test(t)) { s.step = 'sellers'; return SELLERS_MENU; }
       if (t === '3') { s.step = 'old'; return 'Escribe el código de la *ficha reclamada* (o *0* para cancelar).'; }
       const m = raw.toUpperCase().match(/^CAMBIAR\s+([A-Z0-9-]+)\s+(?:POR\s+)?([A-Z0-9-]+)$/);
       if (m) {
