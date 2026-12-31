@@ -378,10 +378,13 @@
         <img src="./img/logo-dc.png?v=1" alt="" class="dc-logo">
         <p class="dc-lead">¿Quieres un sistema WiFi como este en tu negocio?</p>
         <p class="panel-text">Diseñamos e instalamos redes WiFi con portal propio, fichas y pago en línea.</p>
-        <p class="dc-url" id="dcUrl">www.dctelematica.com</p>
-        <button type="button" class="panel-link" id="dcCopy">Copiar dirección</button>
-        <a class="panel-link" href="https://www.dctelematica.com" rel="noopener">Abrir la página web</a>
-        <p class="picker-foot">¿Aún no tienes internet? Copia la dirección o toma una captura, y ábrela cuando te conectes.</p>
+        <p class="dc-url"><span>www.dctelematica.com</span><span>WhatsApp 317 425 1419</span></p>
+        <a class="panel-link dc-wa" href="https://wa.me/573174251419?text=Hola%2C%20vi%20el%20WiFi%20de%20R%C3%ADo%20Royota%20y%20quiero%20un%20sistema%20similar." rel="noopener">Escribir por WhatsApp</a>
+        <div class="dc-row">
+          <a class="panel-link" id="dcWeb" href="https://www.dctelematica.com" rel="noopener">Abrir página web</a>
+          <button type="button" class="panel-link" id="dcCopy">Copiar datos</button>
+        </div>
+        <p class="picker-foot">¿Aún no tienes internet? Copia los datos o toma una captura, y escríbenos cuando te conectes.</p>
       </div>
     </div>
   </div>
@@ -616,7 +619,7 @@
     document.querySelector('.powered-by-link').addEventListener('click', function (e) { e.preventDefault(); });
     document.getElementById('dcCopy').addEventListener('click', function () {
       var btn = this, box = document.createElement('textarea'), ok = false;
-      box.value = 'https://www.dctelematica.com';
+      box.value = 'DC Telemática: https://www.dctelematica.com - WhatsApp 317 425 1419';
       box.setAttribute('readonly', '');
       box.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;';
       btn.parentNode.appendChild(box);
@@ -624,8 +627,8 @@
       try { box.setSelectionRange(0, box.value.length); ok = document.execCommand('copy'); } catch (_) {}
       btn.parentNode.removeChild(box);
       btn.focus();
-      btn.textContent = ok ? '✅ Dirección copiada' : 'Toma una captura de esta pantalla';
-      setTimeout(function () { btn.textContent = 'Copiar dirección'; }, 3000);
+      btn.textContent = ok ? '✅ Copiado' : 'Toma captura';
+      setTimeout(function () { btn.textContent = 'Copiar datos'; }, 3000);
     });
 
     /* ── Helper de verificación de compra en línea activa ── */
