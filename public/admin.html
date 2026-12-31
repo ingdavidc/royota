@@ -119,6 +119,32 @@
         </div>
       </details>
 
+      <details class="panel" id="netPanel" style="margin-top:20px">
+        <summary class="panel-hd"><span class="panel-title">Consumo de internet</span></summary>
+        <div class="panel-body">
+          <label>Mes <input id="netMonth" type="month" class="finput-sm" style="color-scheme:dark"></label>
+          <button id="netRefresh" type="button" class="btn btn-sm btn-ghost" style="margin-left:8px">Consultar ahora</button>
+          <p id="netAdvice" role="status" style="margin:12px 0"></p>
+          <div class="stats-grid">
+            <div class="stat-card"><div class="stat-label" id="netPeakLabel">Pico de hoy</div><div class="stat-val" id="netPeak">—</div></div>
+            <div class="stat-card"><div class="stat-label" id="netDownLabel">Descargado hoy</div><div class="stat-val" id="netDown">—</div></div>
+            <div class="stat-card"><div class="stat-label">Descargado en el mes</div><div class="stat-val" id="netTotal">—</div></div>
+            <div class="stat-card"><div class="stat-label">Promedio por día</div><div class="stat-val" id="netAvg">—</div></div>
+          </div>
+          <div id="netDetail" hidden>
+            <h3 style="margin:18px 0 6px;font-size:14px">Velocidad máxima de cada día</h3>
+            <div id="netChart" style="position:relative"></div>
+            <div class="tbl-wrap" style="margin-top:14px">
+              <table class="tbl" aria-label="Consumo de internet por día">
+                <thead><tr><th>Día</th><th>Descarga</th><th>Subida</th><th>Pico de bajada</th><th>Hora del pico</th><th>Tiempo casi lleno</th><th>Máx. clientes</th></tr></thead>
+                <tbody id="netRows"></tbody>
+              </table>
+            </div>
+          </div>
+          <p id="netNotice" style="margin:10px 0 0;color:var(--muted);font-size:12px"></p>
+        </div>
+      </details>
+
       <div class="panel" id="salesHistory" style="margin-top:20px">
         <div class="panel-hd"><span class="panel-title">Historial de ventas</span></div>
         <div class="panel-body">
@@ -1283,6 +1309,7 @@
 <script src="./js/commercial-lookup.js?v=1"></script>
 <script src="./js/technical-status.js?v=1"></script>
 <script src="./js/usage-status.js?v=1"></script>
+<script src="./js/internet-usage.js?v=1"></script>
 <script src="./js/purchase-attempts.js?v=1"></script>
 <script src="./js/finance-ledger.js?v=1"></script>
 <script src="./js/admin.js?v=59"></script>

@@ -21,6 +21,7 @@ const { startMikrotikWatchdog } = require('./services/mikrotik-watchdog');
 const { receiveHandover, startOfflineSales } = require('./services/offline-sales');
 const { startPaymentReconciler } = require('./services/payment-reconciler');
 const { startFirestoreUsage, flushFirestoreUsage } = require('./services/firestore-usage');
+const { flushInternetUsage } = require('./services/internet-usage');
 
 const app = express();
 
@@ -302,7 +303,7 @@ process.on('unhandledRejection', (reason) => {
 async function gracefulShutdown(signal) {
   console.log(`[Server] ${signal} recibido, guardando sesión WhatsApp y cerrando...`);
   const timeout = setTimeout(() => process.exit(0), 3500);
-  const usageSaved = flushFirestoreUsage().catch(() => {});
+  const usageSaved = Promise.all([flushFirestoreUsage().catch(() => {}), flushInternetUsage().catch(() => {})]);
   try {
     const waBot = require('./services/whatsapp-bot');
     if (typeof waBot.shutdownWhatsAppBot === 'function') {

@@ -56,6 +56,7 @@ const { createLiteAccess } = require('../services/mikrotik-lite-access');
 const { createPaymentBlock } = require('../services/mikrotik-payment-block');
 const { buildShareGuard, parseShareGuard, notBrowsing, shareGuardEnabled } = require('../services/mikrotik-share-guard');
 const { buildHourGuard, parseHourGuard, hourGuardEnabled } = require('../services/mikrotik-hour-guard');
+const { buildInternetReport, parseInternetReport, internetUsage } = require('../services/internet-usage');
 
 const router = Router();
 
@@ -1169,6 +1170,21 @@ router.get('/sync/hour-guard', async (req, res) => {
   return res.send('# ok\n');
 });
 
+// GET /api/mikrotik/sync/internet — Contadores de la salida a internet, cada minuto (solo lectura en el router)
+router.get('/sync/internet', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain');
+  if (!verifySyncToken(req)) return res.status(403).send('# unauthorized\n');
+  let report;
+  try { report = parseInternetReport(req.query, parseUptimeSec); } catch (_) { return res.status(400).send('# invalid\n'); }
+  internetUsage().observe(report); // guarda aparte: el router no espera a la base de datos
+  return res.send('# ok\n');
+});
+
+// GET /api/mikrotik/internet-usage?month=AAAA-MM — Consumo de internet por día, para el panel
+router.get('/internet-usage', authRequired, superadminRequired, async (req, res) => {
+  try { res.json(await internetUsage().month(String(req.query.month || ''))); } catch (e) { console.warn('[Internet] consulta:', e.message); res.status(503).json({ error: 'No se pudo consultar el consumo de internet' }); }
+});
+
 // POST /api/mikrotik/sync/filter-report — Reglas fijas del cortafuegos: copia diaria y comparación tras un arranque (solo lectura en el router)
 router.post('/sync/filter-report', async (req, res) => {
   res.setHeader('Content-Type', 'text/plain');
@@ -1696,6 +1712,8 @@ router.get('/sync/vouchers.rsc', async (req, res) => {
     filterBackup.onCommands(rscCommands).catch((e) => console.warn('[Reglas] Firestore:', e.message));
     const reglasRsc = filterBackup.nextRsc({ apiBase: healthBase, token: activeSyncToken, ready: !diskRecovery.busy() && !resyncRsc, idle: libre && !healthRsc && !rscCommands });
     if (reglasRsc) healthRsc += '\n' + reglasRsc;
+    // El consumo de internet va solo y de último: si hay otro reporte, espera al siguiente SYNC.
+    if (libre && !healthRsc && internetUsage().due()) healthRsc += '\n' + buildInternetReport({ apiBase: healthBase, token: activeSyncToken });
   } catch (eH) { console.error('[RouterHealth] no se pudo preparar:', eH.message); }
   const fullRsc = ((diskRsc ? diskRsc + '\n' : '') + rscCommands + (resyncRsc ? '\n' + resyncRsc : '') + (migProbeRsc || '') + (diagnosticRsc || '') + healthRsc + (tlsRsc ? '\n' + tlsRsc : '') + (rotRsc ? '\n' + rotRsc : '')).trim();
   if (!fullRsc) {
