@@ -12,7 +12,7 @@
     Compatible con XMLHttpRequest nativo.
   -->
   <title>WiFi Río Royota — Conectarse</title>
-  <link rel="stylesheet" href="./css/portal.css?v=12">
+  <link rel="stylesheet" href="./css/portal.css?v=13">
   <style>
     .card-title-row.center-title {
       justify-content: center !important;
@@ -313,7 +313,7 @@
     <footer class="portal-footer">
       <p><span id="footerBusinessName">R&iacute;o Royota</span> · Cuidemos nuestro r&iacute;o y el entorno 🌿</p>
       <div class="powered-by-container">
-        <a href="https://www.dctelematica.com" rel="noopener" class="powered-by-link" title="DC Telemática - Soluciones Tecnológicas">
+        <a href="https://www.dctelematica.com" rel="noopener" class="powered-by-link" data-panel="dcSection" title="DC Telemática - Soluciones Tecnológicas">
           <span class="powered-by-text">Powered by</span>
           <img src="./img/logo-dc.png?v=1" alt="DC Telemática" class="powered-by-logo">
         </a>
@@ -362,6 +362,26 @@
         <a class="panel-link" id="wifiSupportLink" hidden>Consultar o reportar un problema por WhatsApp</a>
         <a class="panel-link" id="wifiRecoveryLink" hidden>Ayuda para consultar un pago anterior</a>
         <p class="picker-foot" id="climaFuente" hidden>Clima: pronóstico resumido de MET Norway (licencia CC BY 4.0).</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contacto de DC Telemática: sin ficha la página externa no abre, por eso primero se muestra la dirección -->
+  <div id="dcSection" class="wompi-modal portal-panel" role="dialog" aria-modal="true" aria-labelledby="dcTitle" hidden>
+    <div class="wompi-modal-backdrop" data-cerrar-panel></div>
+    <div class="wompi-modal-card">
+      <div class="wompi-modal-header">
+        <div class="panel-title"><strong id="dcTitle">DC Telemática</strong></div>
+        <button type="button" class="wompi-close-btn" data-cerrar-panel aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="wompi-modal-body dc-panel">
+        <img src="./img/logo-dc.png?v=1" alt="" class="dc-logo">
+        <p class="dc-lead">¿Quieres un sistema WiFi como este en tu negocio?</p>
+        <p class="panel-text">Diseñamos e instalamos redes WiFi con portal propio, fichas y pago en línea.</p>
+        <p class="dc-url" id="dcUrl">www.dctelematica.com</p>
+        <button type="button" class="panel-link" id="dcCopy">Copiar dirección</button>
+        <a class="panel-link" href="https://www.dctelematica.com" rel="noopener">Abrir la página web</a>
+        <p class="picker-foot">¿Aún no tienes internet? Copia la dirección o toma una captura, y ábrela cuando te conectes.</p>
       </div>
     </div>
   </div>
@@ -591,6 +611,22 @@
       for (i = 0; i < closers.length; i++) closers[i].addEventListener('click', closePanels);
       document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePanels(); });
     }());
+
+    /* ── Sello de DC Telemática: abre la ventana de contacto; sin JavaScript sigue siendo un enlace normal ── */
+    document.querySelector('.powered-by-link').addEventListener('click', function (e) { e.preventDefault(); });
+    document.getElementById('dcCopy').addEventListener('click', function () {
+      var btn = this, box = document.createElement('textarea'), ok = false;
+      box.value = 'https://www.dctelematica.com';
+      box.setAttribute('readonly', '');
+      box.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;';
+      btn.parentNode.appendChild(box);
+      box.select();
+      try { box.setSelectionRange(0, box.value.length); ok = document.execCommand('copy'); } catch (_) {}
+      btn.parentNode.removeChild(box);
+      btn.focus();
+      btn.textContent = ok ? '✅ Dirección copiada' : 'Toma una captura de esta pantalla';
+      setTimeout(function () { btn.textContent = 'Copiar dirección'; }, 3000);
+    });
 
     /* ── Helper de verificación de compra en línea activa ── */
     function isOnlinePurchaseActive() {

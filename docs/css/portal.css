@@ -1217,3 +1217,11 @@ body.una-pantalla { min-height: 100%; }
 @-webkit-keyframes dcBrillo { 0%, 30% { -webkit-transform: translateX(-110%) skewX(-18deg); opacity: 0; } 36% { opacity: 1; } 58% { opacity: 1; } 64%, 100% { -webkit-transform: translateX(260%) skewX(-18deg); opacity: 0; } }
 @keyframes dcBrillo { 0%, 30% { transform: translateX(-110%) skewX(-18deg); opacity: 0; } 36% { opacity: 1; } 58% { opacity: 1; } 64%, 100% { transform: translateX(260%) skewX(-18deg); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .una-pantalla .powered-by-link, .una-pantalla .powered-by-link::after { -webkit-animation: none; animation: none; } }
+
+/* ── Ventana de contacto de DC Telemática ── */
+.dc-panel { text-align: center; }
+.dc-logo { display: block; width: 104px; height: auto; margin: 0 auto 10px; }
+.dc-lead { margin-bottom: 8px; font-size: 18px; font-weight: 800; line-height: 1.3; color: #ffffff; }
+.dc-url { padding: 10px; font-size: 18px; font-weight: 700; color: #ffffff; background: rgba(0, 0, 0, 0.3); border-radius: 12px; -webkit-user-select: all; user-select: all; }
+button.panel-link { width: 100%; font-family: inherit; cursor: pointer; }
+@media (max-height: 520px) { .dc-logo { width: 56px; margin-bottom: 6px; } .dc-panel .panel-text { margin-bottom: 8px; } .dc-lead { font-size: 16px; } }
