@@ -851,7 +851,13 @@
       var listEl = document.getElementById('wompiModalPlansList');
       if (!listEl) return;
 
-      var plans = _cachedPlans.filter(isPlanAvailableOnline);
+      // Hay planes repetidos en la base (mismo nombre, duración y precio, y el mismo perfil del router): se muestra uno, el de siempre.
+      var plans = _cachedPlans.filter(isPlanAvailableOnline).filter(function (p, i, all) {
+        for (var n = i + 1; n < all.length; n++) {
+          if (all[n].name === p.name && all[n].duration === p.duration && Number(all[n].price) === Number(p.price)) return false;
+        }
+        return true;
+      });
       var sym = (_settings && _settings.currencySymbol) || '$';
 
       listEl.textContent = '';
