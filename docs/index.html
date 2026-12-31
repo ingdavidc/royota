@@ -12,7 +12,7 @@
     Compatible con XMLHttpRequest nativo.
   -->
   <title>WiFi Río Royota — Conectarse</title>
-  <link rel="stylesheet" href="./css/portal.css?v=8">
+  <link rel="stylesheet" href="./css/portal.css?v=9">
   <style>
     .card-title-row.center-title {
       justify-content: center !important;
@@ -185,7 +185,7 @@
   <!-- Favicon SVG ecológico y acuático -->
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌊</text></svg>">
 </head>
-<body>
+<body class="una-pantalla">
 
   <!-- ── Olas decorativas de río ────────────────────────────── -->
   <div class="river-waves-wrap" aria-hidden="true">
@@ -277,107 +277,30 @@
       </div>
     </section>
 
-    <!-- Pagar el consumo del restaurante sin comprar ficha: solo si el servidor lo tiene activo y el celular está en el WiFi -->
-    <a id="btnMealAccess" class="btn-river" href="./consumo.html" hidden style="text-decoration:none; text-align:center; box-sizing:border-box; margin:0 0 14px; background:#ffd166; color:#04211a;">🍽️ Pagar mi consumo en el restaurante</a>
-
     <!-- Iframe de autenticación en MikroTik en segundo plano -->
     <iframe name="login_target" id="loginTarget" style="display:none; width:0; height:0; border:0;" aria-hidden="true"></iframe>
 
-    <!-- ══ TARJETA 2: Compra en línea con Wompi ══ -->
-    <details class="card portal-accordion" id="waSection">
-      <summary>
-        <div class="card-title-row" style="margin:0; width:100%; display:flex; justify-content:space-between; align-items:center;">
-          <div style="display:flex; align-items:center; gap:10px;">
-            <span class="card-icon" aria-hidden="true">⚡</span>
-            <h2 class="card-title" id="waSectionTitle" style="font-size:15px; margin:0;">COMPRAR FICHA EN LÍNEA (PAGO SEGURO)</h2>
-          </div>
-          <span class="accordion-arrow" aria-hidden="true">▼</span>
-        </div>
-      </summary>
-
-      <div style="margin-top:14px;">
-        <div style="background:linear-gradient(135deg, rgba(0, 180, 216, 0.16) 0%, rgba(6, 44, 48, 0.85) 100%); border:1.5px solid rgba(0, 229, 255, 0.45); border-radius:12px; padding:14px; text-align:center;">
-          <div style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:6px;">
-            <span style="font-size:18px;">⚡</span>
-            <strong style="color:#80e5ff; font-size:14.5px;">Pago automático</strong>
-          </div>
-          <p style="font-size:12px; color:#d7f7f4; margin:0 0 12px 0; line-height:1.45;">
-            Paga de forma segura con cualquier entidad bancaria. Tu ficha se activará cuando se confirme el pago.
-          </p>
-          <p style="font-size:12px; color:#d7f7f4; margin:0 0 12px 0; line-height:1.45;">
-            Paga en línea planes desde <strong>$5.000</strong>. En las casetas encuentras todos los planes.
-          </p>
-          <p style="font-size:12px; color:#b9f6ca; margin:0 0 12px 0; line-height:1.45;">
-            Tienes <strong>hasta dos intentos de pago en línea al día</strong> en este dispositivo. Si no lo completas, compra tu ficha en una caseta.
-          </p>
-          <button type="button" id="btnAbrirWompiDirecto" style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:12px 14px; background:linear-gradient(135deg, #00e5ff 0%, #0096c7 100%); color:#041821; border:none; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 14px rgba(0, 229, 255, 0.35);">
-            💳 Elegir plan y pagar en línea
-          </button>
-          <button type="button" id="btnResumeOnlinePayment" class="wompi-change-plan-btn" style="margin-top:10px;" hidden>
-            Consultar mi pago
-          </button>
-        </div>
-      </div>
-    </details>
-
-    <!-- ══ TARJETA 3: Puntos de Venta Físicos (Colapsable / Acordeón) ══ -->
-    <details class="card portal-accordion" id="kiosksSection">
-      <summary>
-        <div class="card-title-row" style="margin:0; width:100%; display:flex; justify-content:space-between; align-items:center;">
-          <div style="display:flex; align-items:center; gap:10px;">
-            <span class="card-icon" aria-hidden="true">🏪</span>
-            <h2 class="card-title" id="kiosksSectionTitle" style="font-size:15px; margin:0;">Puntos de Venta en Efectivo (Casetas)</h2>
-          </div>
-          <span class="accordion-arrow" aria-hidden="true">▼</span>
-        </div>
-      </summary>
-      <div style="margin-top:14px;">
-        <p id="cashCheckoutNotice" role="status" style="font-size:13px; color:#b9f6ca; line-height:1.45;" hidden></p>
-        <button type="button" id="btnConsultCashPayment" class="wompi-change-plan-btn" style="margin-bottom:12px;" hidden>
-          Consultar mi pago
-        </button>
-        <p style="font-size:12.5px; color:#80cbc4; margin-bottom:12px;">
-          En nuestras casetas puedes comprar en efectivo cualquier plan, incluidos los de menos de $5.000.
-        </p>
-        <div id="portalKiosksList" style="display:flex; flex-direction:column; gap:10px;">
-          <div style="font-size:13px; color:#80cbc4; text-align:center;">Cargando casetas autorizadas...</div>
-        </div>
-      </div>
-    </details>
-
-    <details class="card portal-accordion" id="wifiHelpSection">
-      <summary>
-        <div class="card-title-row" style="margin:0; width:100%; justify-content:space-between;">
-          <h2 class="card-title" style="font-size:15px; margin:0;">Ayuda con el WiFi</h2>
-          <span class="accordion-arrow" aria-hidden="true">▼</span>
-        </div>
-      </summary>
-      <div style="margin-top:12px; font-size:13px; line-height:1.45;">
-        <p>Tu ficha vence al terminar el plan o a medianoche, lo que ocurra primero.</p>
-        <p id="wifiHelpOffline">Para contactar por WhatsApp si aún no estás conectado, usa tus datos móviles. También puedes pedir ayuda en una caseta.</p>
-        <ul style="list-style:none; padding:0; display:grid; gap:7px;">
-          <li><a class="wompi-change-plan-btn" id="wifiSupportLink" hidden>Consultar o reportar un problema por WhatsApp</a></li>
-          <li><a class="wompi-change-plan-btn" id="wifiRecoveryLink" hidden>Ayuda para consultar un pago anterior</a></li>
-        </ul>
-      </div>
-    </details>
-
-    <!-- ══ TARJETA 4: Información del Balneario (Editable en Admin) ══ -->
-    <section class="info-card center-info" id="infoSection">
-      <div class="info-badge-wrap">
-        <span class="info-badge-tag" id="infoBadge">Avisos &amp; Servicios del Balneario</span>
-      </div>
-      <h2 class="info-heading" id="infoTitle">&iexcl;Bienvenidos a R&iacute;o Royota!</h2>
-      <div class="info-body-text" id="infoContent">🌊 Piscinas naturales y zona de río abiertas hasta las 6:00 PM.
-🍹 Restaurante y kioscos con bebidas frías disponibles todo el día.
-🎫 Venta de fichas WiFi en Taquilla Principal y Restaurante.
-🌿 Cuidemos el río: deposita los residuos en su lugar.</div>
+    <!-- ══ Compra en línea: abre la ventana de planes ══ -->
+    <section id="waSection" class="buy-online" aria-label="Comprar ficha en línea">
+      <button type="button" id="btnAbrirWompiDirecto" class="btn-buy">
+        <span class="btn-buy-icon" aria-hidden="true">💳</span>
+        <span class="btn-buy-text"><strong>Comprar ficha en línea</strong><small>Pago seguro · Planes desde $5.000</small></span>
+        <span class="btn-buy-arrow" aria-hidden="true">›</span>
+      </button>
+      <p id="onlineAttemptNote" class="buy-note" role="status" hidden></p>
+      <button type="button" id="btnResumeOnlinePayment" class="wompi-change-plan-btn buy-resume" hidden>Consultar mi pago</button>
     </section>
+
+    <!-- ══ Accesos: cada uno abre su ventana ══ -->
+    <nav class="portal-tiles" aria-label="Más opciones">
+      <button type="button" class="portal-tile" data-panel="kiosksSection"><span aria-hidden="true">🏪</span>Dónde comprar</button>
+      <button type="button" class="portal-tile" data-panel="wifiHelpSection"><span aria-hidden="true">💬</span>Ayuda</button>
+      <button type="button" class="portal-tile" id="btnInfoPanel" data-panel="infoSection"><span aria-hidden="true">🌴</span>Avisos</button>
+    </nav>
 
     <!-- ── Pie de Página ────────────────────────────────────── -->
     <footer class="portal-footer">
-      <p id="footerBusinessName">R&iacute;o Royota</p>
-      <p>Cuidemos nuestro r&iacute;o y el entorno natural 🌿</p>
+      <p><span id="footerBusinessName">R&iacute;o Royota</span> · Cuidemos nuestro r&iacute;o y el entorno 🌿</p>
       <div class="powered-by-container">
         <a href="https://www.dctelematica.com" rel="noopener" class="powered-by-link" title="DC Telemática - Soluciones Tecnológicas">
           <span class="powered-by-text">Powered by</span>
@@ -387,6 +310,69 @@
     </footer>
 
   </main>
+
+  <!-- ══ Ventanas: puntos de venta, ayuda y avisos (editables en Admin) ══ -->
+  <div id="kiosksSection" class="wompi-modal portal-panel" role="dialog" aria-modal="true" aria-labelledby="kiosksSectionTitle" hidden>
+    <div class="wompi-modal-backdrop" data-cerrar-panel></div>
+    <div class="wompi-modal-card">
+      <div class="wompi-modal-header">
+        <div class="panel-title">
+          <span aria-hidden="true">🏪</span>
+          <strong id="kiosksSectionTitle">Puntos de Venta en Efectivo</strong>
+        </div>
+        <button type="button" class="wompi-close-btn" data-cerrar-panel aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="wompi-modal-body">
+        <p id="cashCheckoutNotice" class="panel-notice" role="status" hidden></p>
+        <button type="button" id="btnConsultCashPayment" class="wompi-change-plan-btn" style="margin:0 0 12px;" hidden>
+          Consultar mi pago
+        </button>
+        <p class="panel-text">En nuestras casetas puedes comprar en efectivo cualquier plan, incluidos los de menos de $5.000.</p>
+        <div id="portalKiosksList" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="font-size:13px; color:#80cbc4; text-align:center;">Cargando casetas autorizadas...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="wifiHelpSection" class="wompi-modal portal-panel" role="dialog" aria-modal="true" aria-labelledby="wifiHelpTitle" hidden>
+    <div class="wompi-modal-backdrop" data-cerrar-panel></div>
+    <div class="wompi-modal-card">
+      <div class="wompi-modal-header">
+        <div class="panel-title">
+          <span aria-hidden="true">💬</span>
+          <strong id="wifiHelpTitle">Ayuda con el WiFi</strong>
+        </div>
+        <button type="button" class="wompi-close-btn" data-cerrar-panel aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="wompi-modal-body">
+        <p class="panel-text">Tu ficha vence al terminar el plan o a medianoche, lo que ocurra primero.</p>
+        <p class="panel-text" id="wifiHelpOffline">Para contactar por WhatsApp si aún no estás conectado, usa tus datos móviles. También puedes pedir ayuda en una caseta.</p>
+        <a class="panel-link" id="wifiSupportLink" hidden>Consultar o reportar un problema por WhatsApp</a>
+        <a class="panel-link" id="wifiRecoveryLink" hidden>Ayuda para consultar un pago anterior</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="infoSection" class="wompi-modal portal-panel" role="dialog" aria-modal="true" aria-labelledby="infoBadge" hidden>
+    <div class="wompi-modal-backdrop" data-cerrar-panel></div>
+    <div class="wompi-modal-card">
+      <div class="wompi-modal-header">
+        <div class="panel-title">
+          <span aria-hidden="true">🌴</span>
+          <strong id="infoBadge">Avisos &amp; Servicios del Balneario</strong>
+        </div>
+        <button type="button" class="wompi-close-btn" data-cerrar-panel aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="wompi-modal-body">
+        <h2 class="info-heading" id="infoTitle">&iexcl;Bienvenidos a R&iacute;o Royota!</h2>
+        <div class="info-body-text" id="infoContent">🌊 Piscinas naturales y zona de río abiertas hasta las 6:00 PM.
+🍹 Restaurante y kioscos con bebidas frías disponibles todo el día.
+🎫 Venta de fichas WiFi en Taquilla Principal y Restaurante.
+🌿 Cuidemos el río: deposita los residuos en su lugar.</div>
+      </div>
+    </div>
+  </div>
 
   <!-- ══ MODAL DE PAGO EN LÍNEA CON WOMPI ══ -->
   <div id="wompiModal" class="wompi-modal" hidden>
@@ -403,8 +389,9 @@
       <div class="wompi-modal-body">
         <!-- Vista 1: Planes disponibles para pago en línea -->
         <div id="wompiPlanPickerWrap" hidden>
-          <p id="wompiPlanPickerHint" style="font-size:13px; color:#d7f7f4; margin:0 0 12px 0; text-align:center;">Elige un plan para pagar en línea.</p>
+          <p id="wompiPlanPickerHint" style="font-size:13px; color:#d7f7f4; margin:0 0 12px 0; text-align:center; line-height:1.45;">Elige tu plan y paga con cualquier entidad bancaria. Tu ficha se activa cuando se confirme el pago.</p>
           <div id="wompiModalPlansList" class="wompi-picker-grid"></div>
+          <p class="picker-foot">Tienes hasta <strong>dos intentos de pago al día</strong> en este dispositivo. Los planes de menos de $5.000 los encuentras en las casetas.</p>
           <div id="wompiNoOnlinePlans" hidden>
             <p role="status">Ahora mismo no hay planes disponibles para pagar en línea. Puedes comprar tu ficha en una caseta.</p>
             <button type="button" id="btnWompiViewKiosks" class="wompi-change-plan-btn">Ver casetas</button>
@@ -518,10 +505,9 @@
     var sloganEl    = document.getElementById('businessSlogan');
     var footerEl    = document.getElementById('footerBusinessName');
 
-    var waSec              = document.getElementById('waSection');
-    var kiosksSec          = document.getElementById('kiosksSection');
+    var waSec       = document.getElementById('waSection');
 
-    var infoSec     = document.getElementById('infoSection');
+    var infoTile    = document.getElementById('btnInfoPanel');
     var infoBadge   = document.getElementById('infoBadge');
     var infoTitle   = document.getElementById('infoTitle');
     var infoContent = document.getElementById('infoContent');
@@ -571,6 +557,28 @@
         }
       }
     } catch (_) {}
+
+    /* ── Ventanas de la pantalla principal (puntos de venta, ayuda, avisos) ── */
+    var _panelOpener = null;
+    function closePanels() {
+      var panels = document.querySelectorAll('.portal-panel');
+      for (var i = 0; i < panels.length; i++) panels[i].setAttribute('hidden', '');
+      if (_panelOpener) _panelOpener.focus();
+      _panelOpener = null;
+    }
+    function openPanel(id, opener) {
+      closePanels();
+      var panel = document.getElementById(id);
+      panel.removeAttribute('hidden');
+      _panelOpener = opener || null;
+      panel.querySelector('.wompi-close-btn').focus();
+    }
+    (function () {
+      var i, openers = document.querySelectorAll('[data-panel]'), closers = document.querySelectorAll('[data-cerrar-panel]');
+      for (i = 0; i < openers.length; i++) openers[i].addEventListener('click', function () { openPanel(this.getAttribute('data-panel'), this); });
+      for (i = 0; i < closers.length; i++) closers[i].addEventListener('click', closePanels);
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePanels(); });
+    }());
 
     /* ── Helper de verificación de compra en línea activa ── */
     function isOnlinePurchaseActive() {
@@ -631,9 +639,12 @@
       _onlineAttemptState = state;
       document.getElementById('btnAbrirWompiDirecto').toggleAttribute('hidden', state !== 'available');
       document.getElementById('btnWompiChangePlan').toggleAttribute('hidden', state !== 'available');
+      var note = document.getElementById('onlineAttemptNote');
+      note.textContent = state === 'pending' ? 'Tienes un pago en línea en curso.' : 'Ya usaste tus pagos en línea de hoy. Compra tu ficha en una caseta.';
+      note.toggleAttribute('hidden', state === 'available');
     }
 
-    function showCashPaymentOptions(message, couldBePending) {
+    function showCashPaymentOptions(message, couldBePending, quiet) {
       clearTimeout(_onlineAttemptTimer);
       setOnlineAttemptState('spent');
       closeWompiModal();
@@ -644,8 +655,7 @@
       if (couldBePending && _savedOnlineOrder) {
         notice.textContent += ' Si ya autorizaste el pago, consulta su estado antes de pagar en efectivo.';
       }
-      kiosksSec.open = true;
-      kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (!quiet) openPanel('kiosksSection'); // al abrir el portal no se tapa la casilla: quien vuelve ya puede traer su ficha
     }
 
     function showKiosksForPlan(message) {
@@ -653,8 +663,7 @@
       var notice = document.getElementById('cashCheckoutNotice');
       notice.textContent = message || '';
       notice.toggleAttribute('hidden', !message);
-      kiosksSec.open = true;
-      kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      openPanel('kiosksSection');
     }
 
     function isPlanAvailableOnline(plan) {
@@ -680,7 +689,6 @@
       if (data.reason === 'PAYMENT_IN_PROGRESS') {
         setOnlineAttemptState('pending');
         closeWompiModal();
-        waSec.open = true;
         showStatus(data.error || 'Ya tienes un pago en curso. Usa «Consultar mi pago».', 'warn');
         return true;
       }
@@ -851,7 +859,7 @@
       document.getElementById('wompiNoOnlinePlans').toggleAttribute('hidden', plans.length > 0);
       for (var i = 0; i < plans.length; i++) {
         (function(p) {
-          var formattedPrice = sym + Number(p.price || 0).toLocaleString();
+          var formattedPrice = sym + Number(p.price || 0).toLocaleString('es-CO');
           var btnItem = document.createElement('button');
           btnItem.type = 'button';
           var isSelected = selectedPlanId && (String(p.id) === String(selectedPlanId) || p.name === selectedPlanId);
@@ -894,10 +902,7 @@
     window.openWompiPlanPicker = function(preselectedId) {
       if (_onlineAttemptState !== 'available') return;
       if (!isOnlinePurchaseActive()) {
-        if (kiosksSec) {
-          kiosksSec.open = true;
-          kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+        openPanel('kiosksSection');
         return;
       }
 
@@ -917,10 +922,7 @@
     window.openWompiPayment = function(planOrName, formattedPrice) {
       if (_onlineAttemptState !== 'available') return;
       if (!isOnlinePurchaseActive()) {
-        if (kiosksSec) {
-          kiosksSec.open = true;
-          kiosksSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+        openPanel('kiosksSection');
         return;
       }
 
@@ -957,7 +959,7 @@
       _confirmedPayment = null;
 
       var sym = (_settings && _settings.currencySymbol) || '$';
-      var priceStr = formattedPrice || (sym + Number(plan.price || 0).toLocaleString());
+      var priceStr = formattedPrice || (sym + Number(plan.price || 0).toLocaleString('es-CO'));
 
       var modal = document.getElementById('wompiModal');
       var summaryEl = document.getElementById('wompiPlanSummary');
@@ -1124,7 +1126,7 @@
                 var sBox = document.getElementById('wompiSandboxBox');
 
                 if (nEl) nEl.textContent = data.plan_name || 'Plan de Internet';
-                if (pEl) pEl.textContent = sym + Number(data.amount || 0).toLocaleString();
+                if (pEl) pEl.textContent = sym + Number(data.amount || 0).toLocaleString('es-CO');
                 // Buscar duración/velocidad del plan en _cachedPlans si está disponible
                 var foundPlan = null;
                 for (var idx = 0; idx < _cachedPlans.length; idx++) {
@@ -1283,11 +1285,6 @@
         sloganEl.textContent = _settings.business_slogan;
       }
       renderSupportLinks(_settings.wifi_support_number || _settings.whatsapp_number);
-      var mealLink = document.getElementById('btnMealAccess');
-      var showMeal = _settings.meal_access_active === true && hasRouterMac;
-      mealLink.toggleAttribute('hidden', !showMeal);
-      mealLink.style.display = showMeal ? '' : 'none';
-      if (showMeal) mealLink.href = './consumo.html?mac=' + encodeURIComponent(clientMac) + '&link-login=' + encodeURIComponent(qsLinkLogin);
       var biz = _settings.business_name || 'Río Royota';
       var isOnlineActive = isOnlinePurchaseActive();
       if (isOnlineActive) {
@@ -1303,9 +1300,9 @@
         infoBadge.textContent   = _settings.info_badge || 'Avisos & Servicios del Balneario';
         infoTitle.textContent   = _settings.info_title || ('¡Bienvenidos a ' + biz + '!');
         infoContent.textContent = _settings.info_content;
-        infoSec.removeAttribute('hidden');
+        infoTile.removeAttribute('hidden');
       } else {
-        infoSec.setAttribute('hidden', '');
+        infoTile.setAttribute('hidden', '');
       }
 
       refreshWompiPlanPicker();
@@ -1621,8 +1618,6 @@
       document.getElementById('wifiWelcome').removeAttribute('hidden');
       document.getElementById('wifiActivation').setAttribute('hidden', '');
       document.getElementById('wifiHelpOffline').setAttribute('hidden', '');
-      document.getElementById('wifiHelpSection').open = true;
-      waSec.open = false;
     }
 
     showAuthenticatedWelcome();
@@ -1686,6 +1681,12 @@
       if (!code) {
         showStatus('Por favor, escribe el código de tu ficha.', 'warn');
         input.focus();
+        return;
+      }
+
+      // Código del restaurante: solo números y más corto que una ficha. Lleva a los 3 minutos para pagar el consumo.
+      if (/^\d{4,5}$/.test(code) && hasRouterMac && _settings.meal_access_active === true) {
+        window.location.href = './consumo.html?mac=' + encodeURIComponent(clientMac) + '&link-login=' + encodeURIComponent(qsLinkLogin) + '&codigo=' + code;
         return;
       }
 
@@ -1819,8 +1820,7 @@
           document.getElementById('btnConsultCashPayment').setAttribute('hidden', '');
           if (retryMessage) {
             showStatus(retryMessage, 'warn');
-            kiosksSec.open = false;
-            waSec.open = true;
+            closePanels();
             box.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
           return;
@@ -1828,7 +1828,7 @@
         if (data.inProgress && !/limit.*(?:traffic|uptime)|(?:traffic|uptime).*limit/i.test(qsError || '')) {
           trackOnlineAttempt(data.expiresAt);
         } else if (qsModo !== 'wompi_retorno' || !qsRef) {
-          showCashPaymentOptions(null, true);
+          showCashPaymentOptions(null, true, true);
         } else {
           setOnlineAttemptState('spent');
         }
@@ -1838,6 +1838,7 @@
       var wModal = document.getElementById('wompiModal');
       var wLoading = document.getElementById('wompiLoadingWrap');
       if (wModal) {
+        closePanels();
         hideAllWompiViews();
         if (wLoading) wLoading.removeAttribute('hidden');
         wModal.removeAttribute('hidden');

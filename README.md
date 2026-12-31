@@ -96,11 +96,15 @@ El vendedor de caseta puede consultar las fichas activas, las ventas y el estado
 - **WhatsApp con nombre de usuario (@…).** Esas personas no muestran su número y al bot solo le llega un identificador. El bot le pregunta a WhatsApp cuál es el identificador de los números de `SELLER_WHATSAPP_PHONES`. Si no coincide, responde con un código de 4 números. El administrador (el primer número de esa lista) entra a su menú, elige *5. Vendedores* → *1. Autorizar un WhatsApp nuevo* y escribe el código. El permiso se guarda en `seller_access` y sigue pidiendo el PIN; se quita en el mismo menú. No hace falta tocar Render.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.
 
+## Pantalla principal del portal
+
+`docs/index.html` cabe en una sola pantalla, sin deslizar, desde 360×553: casilla de la ficha, *Comprar ficha en línea* y tres accesos (*Dónde comprar*, *Ayuda* y *Avisos*) que abren su ventana. Los avisos se editan en el panel, como antes; si están apagados, el acceso no se muestra. Si algo se agrega a la pantalla principal, hay que comprobar que siga cabiendo en 360×560. Los estilos están al final de `css/portal.css`, bajo `.una-pantalla`; `login.html` usa el mismo archivo y no cambia.
+
 ## Pagar el consumo del restaurante
 
-En el sitio no hay datos móviles. Un cliente del restaurante puede pagar su cuenta sin comprar ficha: escanea el QR (lo conecta al WiFi), el portal se abre solo, toca *Pagar mi consumo en el restaurante*, escribe el código impreso junto al QR y tiene 3 minutos.
+En el sitio no hay datos móviles. Un cliente del restaurante puede pagar su cuenta sin comprar ficha: escanea el QR (lo conecta al WiFi), el portal se abre solo, escribe en la misma casilla de las fichas el código impreso junto al QR, toca *Conectar al Internet*, confirma con *Empezar mis 3 minutos* y paga. La pantalla principal no lo anuncia: solo lo sabe quien lee la hoja.
 
-- Se activa solo si existe `MEAL_ACCESS_CODE` en Render (4 a 6 números). Cambiarla deja sin efecto el código anterior; borrarla quita el botón del portal (hasta 5 minutos después en los celulares) y apaga el servicio.
+- Se activa solo si existe `MEAL_ACCESS_CODE` en Render (4 o 5 números: las fichas tienen 6 caracteres o más, así no se confunden). Cambiarla deja sin efecto el código anterior; borrarla apaga el servicio.
 - Usa el mismo filtro de la compra en línea (perfil `royota-checkout`): no abren WhatsApp, redes sociales, video ni juegos. Si el router no confirma el filtro, no entrega acceso ni gasta intentos.
 - Límites por día de Colombia: 2 intentos por MAC, aparte de los de la compra en línea, y 60 accesos en total (`MEAL_ACCESS_DAILY_MAX` lo cambia). El router corta a los 3 minutos aunque el servidor no responda.
 - No crea ventas ni fichas. Guarda los intentos en `meal_access` y el total del día en `meal_days`. No impide que alguien cambie la MAC de su celular: para eso está el tope del día.

@@ -9,17 +9,18 @@
   <style>
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    body { margin: 0; min-height: 100vh; padding: 20px 16px; background: #062c30; color: #fff; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; min-height: 100vh; padding: 20px 16px; background: #061c24; background-image: linear-gradient(160deg, #04141a 0%, #082933 40%, #0d3b47 80%, #092631 100%); background-attachment: fixed; color: #fff; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    section { padding: 20px 16px; margin-bottom: 16px; background: rgba(10, 41, 51, .82); border: 1px solid rgba(0, 229, 255, .18); border-radius: 16px; box-shadow: 0 10px 25px rgba(0, 0, 0, .35); }
     main { max-width: 420px; margin: 0 auto; text-align: center; }
     h1 { font-size: 23px; line-height: 1.25; margin: 6px 0 10px; }
     p { margin: 0 0 14px; color: #d7f7f4; }
     label { display: block; font-weight: 700; margin-bottom: 8px; }
-    input { width: 100%; min-height: 58px; padding: 10px; font-size: 28px; letter-spacing: 8px; text-align: center; border: 2px solid #80e5ff; border-radius: 12px; background: #041921; color: #fff; }
+    input { width: 100%; min-height: 58px; padding: 10px; font-size: 28px; letter-spacing: 8px; text-align: center; border: 2px solid rgba(0, 229, 255, .4); border-radius: 12px; background: #041921; color: #fff; }
     input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
-    button { width: 100%; min-height: 58px; margin-top: 12px; padding: 12px; font-size: 18px; font-weight: 800; border: 0; border-radius: 12px; background: #69f0ae; color: #04211a; }
+    button { width: 100%; min-height: 58px; margin-top: 12px; padding: 12px; font-family: inherit; font-size: 18px; font-weight: 800; border: 0; border-radius: 12px; background: #00c49f; background: linear-gradient(135deg, #00e5ff 0%, #00c49f 100%); color: #042027; }
     button[disabled] { opacity: .6; }
-    .aviso { min-height: 24px; margin-top: 14px; color: #ffe082; font-weight: 600; }
-    ul { margin: 16px 0; padding: 14px 14px 14px 32px; text-align: left; border: 1px solid rgba(255,255,255,.25); border-radius: 12px; color: #d7f7f4; }
+    .aviso { min-height: 24px; margin: 12px 0 8px; color: #ffe082; font-weight: 600; }
+    ul { margin: 4px 0 0; padding-left: 20px; text-align: left; font-size: 14px; color: #a7d7c5; }
     #reloj { font-size: 64px; font-weight: 800; line-height: 1.1; color: #69f0ae; font-variant-numeric: tabular-nums; }
     a { color: #80e5ff; }
   </style>
@@ -30,8 +31,10 @@
     <h1>Pagar mi consumo en el restaurante</h1>
     <p>Te damos <strong>3 minutos de internet</strong>, solo para pagar. Ten lista la cuenta antes de empezar.</p>
     <form id="formulario" novalidate>
-      <label for="codigo">Código que está junto al QR</label>
-      <input id="codigo" type="tel" inputmode="numeric" maxlength="6" autocomplete="off">
+      <div id="grupoCodigo">
+        <label for="codigo">Código que está junto al QR</label>
+        <input id="codigo" type="tel" inputmode="numeric" maxlength="5" autocomplete="off">
+      </div>
       <button id="empezar" type="submit">Empezar mis 3 minutos</button>
     </form>
     <p id="aviso" class="aviso" role="status"></p>
@@ -85,6 +88,8 @@
   }
   if (!mac) { say('Primero conéctate al WiFi escaneando el QR del restaurante.'); $('empezar').disabled = true; return; }
 
+  // El código ya lo escribió en la casilla del portal: aquí solo confirma que tiene lista la cuenta.
+  if (/^\d{4,5}$/.test(q('codigo'))) { $('codigo').value = q('codigo'); $('grupoCodigo').hidden = true; }
   var busy = false, tries = 0;
   function stop(text) { busy = false; $('empezar').disabled = false; say(text); }
   function again(text, ms) {
@@ -104,6 +109,7 @@
       if (x.status === 200 && d.ok && /^P[A-Z0-9]{10}$/.test(d.code || '')) { enter(d); return; }
       if (x.status === 202) { again('Preparando tu acceso. No cierres esta ventana…', 2500); return; }
       if (d.reason === 'WIFI_NOT_READY') { again('El WiFi se está preparando. Seguimos solos en un momento…', 5000); return; }
+      if (d.reason === 'MEAL_BAD_CODE') $('grupoCodigo').hidden = false;
       stop(d.error || 'No pudimos preparar el acceso. Intenta de nuevo en un momento.');
     };
     x.send(JSON.stringify({ mac: mac, code: $('codigo').value.trim() }));
@@ -123,7 +129,7 @@
   $('formulario').addEventListener('submit', function (e) {
     e.preventDefault();
     if (busy) return;
-    if (!/^\d{4,6}$/.test($('codigo').value.trim())) { say('Escribe el código que está junto al QR.'); $('codigo').focus(); return; }
+    if (!/^\d{4,5}$/.test($('codigo').value.trim())) { say('Escribe el código que está junto al QR.'); $('codigo').focus(); return; }
     busy = true; tries = 0; $('empezar').disabled = true; say('Preparando tu acceso…');
     ask();
   });

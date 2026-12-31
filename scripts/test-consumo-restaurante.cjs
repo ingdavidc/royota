@@ -27,7 +27,7 @@ const ok = (m) => console.log('OK', m), M = (n) => 'AA:BB:CC:00:00:' + String(n)
     await listo(); assert.equal(await publico(), false); assert.equal((await pide(M(1))).reason, 'MEAL_OFF');
     process.env.MEAL_ACCESS_CODE = 'abc'; assert.equal((await pide(M(1), 'abc')).reason, 'MEAL_OFF', 'un código mal escrito en Render no abre nada');
     process.env.MEAL_ACCESS_CODE = '4821'; assert.equal(await publico(), true);
-    ok('1. Sin MEAL_ACCESS_CODE el servicio no existe y el portal no muestra el botón');
+    ok('1. Sin MEAL_ACCESS_CODE el servicio no existe y el portal trata esos números como una ficha');
 
     for (const c of ['', '1111', '48210', null, ['4821'], { a: 1 }]) assert.equal((await pide(M(1), c)).reason, 'MEAL_BAD_CODE', JSON.stringify(c));
     assert.equal((await pide('no-es-mac')).reason, 'MEAL_NO_WIFI'); assert.equal(await getDoc('/meal_access/' + encodeURIComponent(M(2))), null);

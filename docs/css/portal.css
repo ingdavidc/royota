@@ -1013,3 +1013,149 @@ details.portal-accordion[open] .accordion-arrow {
   .plan-name { font-size: 14px; }
   .plan-price { font-size: 15px; }
 }
+
+/* ══════════════════════════════════════════════════════════════════
+ * Pantalla principal en una sola vista, sin deslizar (index.html).
+ * Si algo no cabe (letra muy grande, avisos largos), se puede deslizar.
+ * ══════════════════════════════════════════════════════════════════ */
+html { height: 100%; }
+body.una-pantalla { min-height: 100%; }
+
+.una-pantalla .btn-river { font-family: inherit; }
+.una-pantalla .voucher-input::-webkit-input-placeholder { color: rgba(167, 215, 197, 0.65); }
+.una-pantalla .river-waves-wrap { height: 54px; -ms-flex-negative: 0; flex-shrink: 0; }
+
+.una-pantalla .portal-container {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-orient: vertical;
+  -webkit-box-direction: normal;
+      -ms-flex-direction: column;
+          flex-direction: column;
+  margin: -30px auto 0;
+  padding: 0 16px;
+}
+
+.una-pantalla .portal-header { margin-bottom: 12px; }
+.una-pantalla .logo-badge { width: 52px; height: 52px; margin-bottom: 4px; }
+.una-pantalla .logo-badge svg { width: 30px; height: 30px; }
+.una-pantalla .tag-resort { margin-bottom: 2px; }
+.una-pantalla .portal-title { font-size: 24px; line-height: 1.2; }
+.una-pantalla .portal-slogan { font-size: 12.5px; max-width: none; }
+
+.una-pantalla .portal-container > .card { padding: 14px 16px 16px; margin-bottom: 12px; }
+.una-pantalla .center-title { margin-bottom: 10px !important; }
+
+.btn-buy {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-align: center;
+      -ms-flex-align: center;
+          align-items: center;
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 14px;
+  font-family: inherit;
+  text-align: left;
+  color: #ffffff;
+  background: rgba(0, 180, 216, 0.14);
+  border: 1.5px solid rgba(0, 229, 255, 0.45);
+  border-radius: 14px;
+  cursor: pointer;
+}
+.btn-buy:active { background: rgba(0, 229, 255, 0.24); }
+.btn-buy-icon { font-size: 21px; line-height: 1; margin-right: 12px; }
+.btn-buy-text { -webkit-box-flex: 1; -ms-flex: 1; flex: 1; min-width: 0; }
+.btn-buy-text strong { display: block; font-size: 15px; line-height: 1.25; }
+.btn-buy-text small { display: block; font-size: 12px; line-height: 1.3; color: #a7d7c5; }
+.btn-buy-arrow { font-size: 24px; line-height: 1; color: #00e5ff; margin-left: 8px; }
+
+.buy-online { margin-bottom: 12px; text-align: center; }
+.buy-note { font-size: 13px; line-height: 1.4; color: #ffe57f; }
+.una-pantalla .buy-resume { margin-top: 8px; padding: 8px 16px; font-size: 12.5px; }
+
+.portal-tiles {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  margin: 0 -4px 10px;
+}
+.portal-tile {
+  -webkit-box-flex: 1;
+      -ms-flex: 1 1 0px;
+          flex: 1 1 0;
+  min-width: 0;
+  min-height: 58px;
+  margin: 0 4px;
+  padding: 7px 4px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #e0f2f1;
+  background: rgba(10, 41, 51, 0.82);
+  border: 1px solid rgba(0, 229, 255, 0.18);
+  border-radius: 14px;
+  cursor: pointer;
+}
+.portal-tile:active { border-color: #00e5ff; }
+.portal-tile span { display: block; font-size: 19px; line-height: 1.25; margin-bottom: 2px; }
+.portal-tile:focus-visible, .btn-buy:focus-visible, .wompi-close-btn:focus-visible { outline: 2px solid #ffd166; outline-offset: 2px; }
+
+.una-pantalla .portal-footer { margin-top: auto; padding: 2px 0 10px; font-size: 11px; color: rgba(167, 215, 197, 0.75); }
+.una-pantalla .powered-by-container { margin-top: 5px; }
+.una-pantalla .powered-by-link { padding: 3px 12px; }
+.una-pantalla .powered-by-text { font-size: 10px; }
+.una-pantalla .powered-by-logo { height: 17px; }
+
+/* Ventanas de puntos de venta, ayuda y avisos */
+.panel-title { display: -webkit-box; display: -ms-flexbox; display: flex; -webkit-box-align: center; -ms-flex-align: center; align-items: center; font-size: 16px; color: #ffffff; }
+.panel-title span { font-size: 20px; margin-right: 8px; }
+.una-pantalla .wompi-close-btn { min-width: 40px; min-height: 40px; margin: -6px -8px -6px 8px; }
+.panel-text { font-size: 13.5px; line-height: 1.5; color: #d7f7f4; margin-bottom: 12px; }
+.panel-notice { font-size: 13px; line-height: 1.45; color: #ffe57f; margin-bottom: 12px; }
+.panel-link { display: block; padding: 12px 14px; margin-top: 9px; font-size: 13.5px; font-weight: 700; text-align: center; text-decoration: none; color: #80e5ff; background: rgba(0, 229, 255, 0.1); border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 12px; }
+.picker-foot { margin-top: 12px; font-size: 12px; line-height: 1.45; text-align: center; color: #b9f6ca; }
+
+/* Celulares altos: el mismo contenido con más aire */
+@media (min-height: 620px) {
+  .una-pantalla .river-waves-wrap { height: 66px; }
+  .una-pantalla .portal-container { margin-top: -34px; }
+  .una-pantalla .portal-header { margin-bottom: 18px; }
+  .una-pantalla .logo-badge { width: 60px; height: 60px; margin-bottom: 7px; }
+  .una-pantalla .logo-badge svg { width: 34px; height: 34px; }
+  .una-pantalla .tag-resort { margin-bottom: 4px; }
+  .una-pantalla .portal-title { font-size: 26px; }
+  .una-pantalla .portal-slogan { font-size: 13px; }
+  .una-pantalla .portal-container > .card { padding: 18px; margin-bottom: 14px; }
+  .una-pantalla .buy-online { margin-bottom: 14px; }
+  .una-pantalla .portal-tile { min-height: 66px; }
+}
+@media (min-height: 740px) {
+  .una-pantalla .river-waves-wrap { height: 118px; }
+  .una-pantalla .portal-container { margin-top: -40px; }
+  .una-pantalla .portal-header { margin-bottom: 24px; }
+  .una-pantalla .logo-badge { width: 72px; height: 72px; }
+  .una-pantalla .logo-badge svg { width: 41px; height: 41px; }
+  .una-pantalla .portal-title { font-size: 28px; }
+  .una-pantalla .portal-container > .card { padding: 22px 18px; margin-bottom: 18px; }
+  .una-pantalla .center-title { margin-bottom: 14px !important; }
+  .una-pantalla .voucher-input, .una-pantalla .btn-river { padding-top: 15px; padding-bottom: 15px; }
+  .una-pantalla .btn-buy { min-height: 68px; }
+  .una-pantalla .btn-buy-text strong { font-size: 16px; }
+  .una-pantalla .buy-online { margin-bottom: 18px; }
+  .una-pantalla .portal-tile { min-height: 88px; font-size: 13px; }
+  .una-pantalla .portal-tile span { font-size: 26px; }
+  .una-pantalla .portal-footer { padding-bottom: 16px; }
+}
+/* Ventanas del WiFi muy bajitas */
+@media (max-height: 545px) {
+  .una-pantalla .tag-resort { display: none; }
+  .una-pantalla .logo-badge { width: 40px; height: 40px; }
+  .una-pantalla .portal-header { margin-bottom: 8px; }
+  .una-pantalla .portal-footer { padding-bottom: 6px; }
+  .una-pantalla .portal-container { margin-top: -46px; }
+  .una-pantalla .portal-footer p { display: none; }
+}

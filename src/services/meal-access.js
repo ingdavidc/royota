@@ -7,7 +7,7 @@
  * Límites, por día de Colombia: 2 intentos por celular, aparte de los de compra en línea, y un tope para todo el restaurante.
  * No crea ventas ni fichas y no cambia la configuración del router.
  *
- * Solo existe si en Render está MEAL_ACCESS_CODE (4 a 6 números). Cambiarla invalida el código anterior; borrarla apaga el servicio.
+ * Solo existe si en Render está MEAL_ACCESS_CODE (4 o 5 números). Cambiarla invalida el código anterior; borrarla apaga el servicio.
  */
 const crypto = require('node:crypto');
 
@@ -17,13 +17,13 @@ const MAX_ATTEMPTS = 2;
 const DAILY_MAX = 60;
 const RETRIES = 5;
 
-const mealCode = () => (/^\d{4,6}$/.test(String(process.env.MEAL_ACCESS_CODE || '').trim()) ? process.env.MEAL_ACCESS_CODE.trim() : '');
+const mealCode = () => (/^\d{4,5}$/.test(String(process.env.MEAL_ACCESS_CODE || '').trim()) ? process.env.MEAL_ACCESS_CODE.trim() : '');
 const mealEnabled = () => Boolean(mealCode());
 const dailyMax = () => Math.max(1, parseInt(process.env.MEAL_ACCESS_DAILY_MAX, 10) || DAILY_MAX);
 
 function validCode(input) {
   const typed = typeof input === 'string' ? input.trim() : '', hash = (x) => crypto.createHash('sha256').update(x).digest();
-  return mealEnabled() && /^\d{4,6}$/.test(typed) && crypto.timingSafeEqual(hash(typed), hash(mealCode()));
+  return mealEnabled() && /^\d{4,5}$/.test(typed) && crypto.timingSafeEqual(hash(typed), hash(mealCode()));
 }
 
 function defaultDeps() {
