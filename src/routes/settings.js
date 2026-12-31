@@ -13,6 +13,7 @@ const { getLinkedBotPhone } = require('../services/whatsapp-bot');
 const { CHECKOUT_TTL_MS } = require('../services/mikrotik-payment-access');
 const config = require('../config');
 
+const { mealEnabled } = require('../services/meal-access');
 const router = Router();
 
 // GET /api/settings/public — Datos para el portal cautivo (SSOT Firestore)
@@ -25,6 +26,7 @@ router.get('/public', async (req, res) => {
     wifi_support_number:    getLinkedBotPhone() || s.whatsapp_number || '',
     payment_phone:          s.payment_phone || '3174251419',
     online_purchase_active: s.online_purchase_active !== '0' && s.online_purchase_active !== 0 && s.online_purchase_active !== false,
+    meal_access_active:     mealEnabled(),
     wompi_mode:             s.wompi_mode || config.wompi.mode || 'production',
     whatsapp_message:       s.whatsapp_message || '',
     info_active:            s.info_active === '1' || s.info_active === true,

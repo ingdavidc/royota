@@ -557,6 +557,7 @@ function toQueueOp(raw) {
     code: raw.code ? String(raw.code) : '',
     ...(raw.paid_code ? { paid_code: String(raw.paid_code) } : {}),
     ...(raw.expires_at ? { expires_at: String(raw.expires_at) } : {}),
+    ...(raw.limit_sec ? { limit_sec: Number(raw.limit_sec) } : {}),
     profile_name: raw.profile_name ? String(raw.profile_name) : 'default',
     speed_limit: raw.speed_limit ? String(raw.speed_limit) : '',
     duration: raw.duration ? String(raw.duration) : '',
@@ -572,6 +573,8 @@ function toQueueOp(raw) {
     created_at: raw.created_at || new Date().toISOString(),
   };
 }
+
+const hasQueuedOp = (opId) => _queueState.ops.has(opId);
 
 async function enqueueMikrotikOp(opInput) {
   const op = toQueueOp(opInput);
@@ -2419,6 +2422,7 @@ module.exports = {
   normalizeMac,
   normalizePhone,
   generateRandomCode,
+  hasQueuedOp,
   resolveEffectiveProfileName,
   computeVoucherExpiryIso,
   isVoucherExpiredSSOT,

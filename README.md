@@ -96,6 +96,17 @@ El vendedor de caseta puede consultar las fichas activas, las ventas y el estado
 - **WhatsApp con nombre de usuario (@…).** Esas personas no muestran su número y al bot solo le llega un identificador. El bot le pregunta a WhatsApp cuál es el identificador de los números de `SELLER_WHATSAPP_PHONES`. Si no coincide, responde con un código de 4 números. El administrador (el primer número de esa lista) entra a su menú, elige *5. Vendedores* → *1. Autorizar un WhatsApp nuevo* y escribe el código. El permiso se guarda en `seller_access` y sigue pidiendo el PIN; se quita en el mismo menú. No hace falta tocar Render.
 - Los mensajes del modo vendedor no pasan por la IA. Prueba: `node scripts/test-whatsapp-vendedor.cjs`.
 
+## Pagar el consumo del restaurante
+
+En el sitio no hay datos móviles. Un cliente del restaurante puede pagar su cuenta sin comprar ficha: escanea el QR (lo conecta al WiFi), el portal se abre solo, toca *Pagar mi consumo en el restaurante*, escribe el código impreso junto al QR y tiene 3 minutos.
+
+- Se activa solo si existe `MEAL_ACCESS_CODE` en Render (4 a 6 números). Cambiarla deja sin efecto el código anterior; borrarla quita el botón del portal (hasta 5 minutos después en los celulares) y apaga el servicio.
+- Usa el mismo filtro de la compra en línea (perfil `royota-checkout`): no abren WhatsApp, redes sociales, video ni juegos. Si el router no confirma el filtro, no entrega acceso ni gasta intentos.
+- Límites por día de Colombia: 2 intentos por MAC, aparte de los de la compra en línea, y 60 accesos en total (`MEAL_ACCESS_DAILY_MAX` lo cambia). El router corta a los 3 minutos aunque el servidor no responda.
+- No crea ventas ni fichas. Guarda los intentos en `meal_access` y el total del día en `meal_days`. No impide que alguien cambie la MAC de su celular: para eso está el tope del día.
+- Hoja para imprimir: `node scripts/generar-qr-restaurante.cjs "<nombre del WiFi>" <código> hoja.html`.
+- Página: `docs/consumo.html`. Servidor: `src/services/meal-access.js` y `POST /api/vouchers/trial/meal`. Prueba, con el emulador: `node scripts/test-consumo-restaurante.cjs`.
+
 ## Intentos de compra en línea
 
 El *Centro de monitoreo técnico* lista los intentos de las últimas 48 horas y hasta dónde llegó cada uno: vio el plan, tocó «Pagar en línea», recibió el acceso, abrió la página de pago o pagó. Los pasos se guardan en `payment_steps`, aparte de la orden: si no se pueden escribir, la compra sigue igual. Solo lo ve el superadministrador. Prueba: `node scripts/test-pasos-compra.cjs`.

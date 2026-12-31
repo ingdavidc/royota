@@ -34,6 +34,7 @@ const {
 } = require('../services/firestore-store');
 const { hasServiceAccount } = require('../services/firestore-client');
 
+const { requestMealAccess, validCode, mealEnabled } = require('../services/meal-access');
 const { courtesyPeek, courtesyRecord } = require('../services/courtesy-limits');
 const router = Router();
 const _activatingCodes = new Set();
@@ -600,6 +601,28 @@ router.post('/trial/confirm-login', async (req, res) => {
 router.get('/trial/access', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(paymentAccessStatus());
+});
+
+// Pagar el consumo del restaurante: 3 minutos con el mismo filtro de la compra en línea (services/meal-access.js).
+router.post('/trial/meal', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const mac = normalizeMac(req.body?.mac);
+  if (!mealEnabled()) return res.status(403).json({ reason: 'MEAL_OFF', error: 'Este servicio no está disponible en este momento.' });
+  if (!mac) return res.status(400).json({ reason: 'MEAL_NO_WIFI', error: 'Conéctate al WiFi escaneando el QR del restaurante.' });
+  if (!validCode(req.body?.code)) return res.status(403).json({ reason: 'MEAL_BAD_CODE', error: 'Ese código no es correcto. Es el que está junto al QR del restaurante.' });
+  if (!paymentAccessStatus().ready) return res.status(503).json({ reason: 'WIFI_NOT_READY', error: 'El WiFi se está preparando. Intenta de nuevo en un momento.' });
+  const lock = `meal|${mac}`;
+  if (_trialRequests.has(lock)) return res.status(202).json({ pending: true });
+  _trialRequests.add(lock);
+  try {
+    const { status, ...out } = await requestMealAccess({ mac });
+    return res.status(status).json(out);
+  } catch (err) {
+    console.warn('[Restaurante] No se pudo preparar el acceso:', err.message);
+    return res.status(503).json({ reason: 'BUSY', error: 'No pudimos preparar el acceso. Intenta de nuevo en unos segundos.' });
+  } finally {
+    _trialRequests.delete(lock);
+  }
 });
 
 router.post('/trial/request', async (req, res) => {

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>Pagar mi consumo — Río Royota</title>
+  <script src="./js/config.js?v=8"></script>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-height: 100vh; padding: 20px 16px; background: #062c30; color: #fff; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 420px; margin: 0 auto; text-align: center; }
+    h1 { font-size: 23px; line-height: 1.25; margin: 6px 0 10px; }
+    p { margin: 0 0 14px; color: #d7f7f4; }
+    label { display: block; font-weight: 700; margin-bottom: 8px; }
+    input { width: 100%; min-height: 58px; padding: 10px; font-size: 28px; letter-spacing: 8px; text-align: center; border: 2px solid #80e5ff; border-radius: 12px; background: #041921; color: #fff; }
+    input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
+    button { width: 100%; min-height: 58px; margin-top: 12px; padding: 12px; font-size: 18px; font-weight: 800; border: 0; border-radius: 12px; background: #69f0ae; color: #04211a; }
+    button[disabled] { opacity: .6; }
+    .aviso { min-height: 24px; margin-top: 14px; color: #ffe082; font-weight: 600; }
+    ul { margin: 16px 0; padding: 14px 14px 14px 32px; text-align: left; border: 1px solid rgba(255,255,255,.25); border-radius: 12px; color: #d7f7f4; }
+    #reloj { font-size: 64px; font-weight: 800; line-height: 1.1; color: #69f0ae; font-variant-numeric: tabular-nums; }
+    a { color: #80e5ff; }
+  </style>
+</head>
+<body>
+<main>
+  <section id="pedir">
+    <h1>Pagar mi consumo en el restaurante</h1>
+    <p>Te damos <strong>3 minutos de internet</strong>, solo para pagar. Ten lista la cuenta antes de empezar.</p>
+    <form id="formulario" novalidate>
+      <label for="codigo">Código que está junto al QR</label>
+      <input id="codigo" type="tel" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="empezar" type="submit">Empezar mis 3 minutos</button>
+    </form>
+    <p id="aviso" class="aviso" role="status"></p>
+    <ul>
+      <li>WhatsApp y redes sociales no abren: muestra el comprobante en tu pantalla.</li>
+      <li>Puedes usarlo 2 veces al día.</li>
+    </ul>
+  </section>
+  <section id="listo" hidden>
+    <h1>Ya puedes pagar</h1>
+    <div id="reloj" role="timer">3:00</div>
+    <p style="font-size:18px;"><strong>Abre ahora Nequi o la aplicación de tu banco.</strong></p>
+    <p>Cuando termines, muestra el comprobante en la caja.</p>
+  </section>
+  <section id="fin" hidden>
+    <h1>Se terminaron los 3 minutos</h1>
+    <p>Si no alcanzaste a pagar, puedes usar tu otro intento de hoy en un minuto. Si ya pagaste, muestra el comprobante en la caja.</p>
+  </section>
+  <p><a id="volver" href="./">Volver al portal del WiFi</a></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  function q(name) {
+    try { // el router entrega las direcciones de regreso con «&amp;»
+      var m = location.search.match(new RegExp('[?&](?:amp;)?' + name + '=([^&]*)'));
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch (_) { return ''; }
+  }
+  var mac = q('mac').trim().toUpperCase().replace(/-/g, ':');
+  if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) mac = '';
+  var login = (q('link-login') || '').split('?')[0];
+  // Solo una dirección de red local: nadie puede armar un enlace que mande el acceso a otro sitio.
+  if (!/^https?:\/\/(?:192\.168|10|172)\.[0-9.]+(?::\d+)?\/login$/.test(login)) login = window.MIKROTIK_LOGIN_URL || 'http://192.168.20.1/login';
+  if (mac) $('volver').href = './?mac=' + encodeURIComponent(mac) + '&link-login=' + encodeURIComponent(login);
+  function show(id) { ['pedir', 'listo', 'fin'].forEach(function (x) { $(x).hidden = x !== id; }); }
+  function say(text) { $('aviso').textContent = text; }
+
+  var end = Number(q('hasta'));
+  if (end > Date.now() - 600000 && end <= Date.now() + 200000) {
+    var tick = function () {
+      var left = Math.max(0, Math.round((end - Date.now()) / 1000));
+      if (!left) { show('fin'); return; }
+      $('reloj').textContent = Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2);
+      setTimeout(tick, 500);
+    };
+    show('listo');
+    tick();
+    return;
+  }
+  if (!mac) { say('Primero conéctate al WiFi escaneando el QR del restaurante.'); $('empezar').disabled = true; return; }
+
+  var busy = false, tries = 0;
+  function stop(text) { busy = false; $('empezar').disabled = false; say(text); }
+  function again(text, ms) {
+    if (++tries > 12) { stop('El WiFi está tardando más de lo normal. Toca el botón otra vez.'); return; }
+    say(text);
+    setTimeout(ask, ms);
+  }
+  function ask() {
+    var x = new XMLHttpRequest();
+    x.open('POST', (window.API_BASE || '') + '/api/vouchers/trial/meal', true);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.timeout = 12000;
+    x.onerror = x.ontimeout = function () { again('Buscando la conexión…', 3000); };
+    x.onload = function () {
+      var d = {};
+      try { d = JSON.parse(x.responseText) || {}; } catch (_) {}
+      if (x.status === 200 && d.ok && /^P[A-Z0-9]{10}$/.test(d.code || '')) { enter(d); return; }
+      if (x.status === 202) { again('Preparando tu acceso. No cierres esta ventana…', 2500); return; }
+      if (d.reason === 'WIFI_NOT_READY') { again('El WiFi se está preparando. Seguimos solos en un momento…', 5000); return; }
+      stop(d.error || 'No pudimos preparar el acceso. Intenta de nuevo en un momento.');
+    };
+    x.send(JSON.stringify({ mac: mac, code: $('codigo').value.trim() }));
+  }
+  function enter(d) {
+    // Si vuelve a pedir el mismo acceso, el reloj sigue donde iba.
+    var key = 'royota_consumo', until = Date.now() + d.seconds * 1000;
+    try {
+      var saved = JSON.parse(localStorage.getItem(key));
+      if (saved && saved.code === d.code) until = saved.until; else localStorage.setItem(key, JSON.stringify({ code: d.code, until: until }));
+    } catch (_) {}
+    if (until <= Date.now()) { stop('Se terminaron los 3 minutos. Espera un minuto para usar tu otro intento de hoy.'); return; }
+    say('Conectando… No cierres esta ventana.');
+    var back = location.origin + location.pathname + '?mac=' + encodeURIComponent(mac) + '&hasta=' + until;
+    location.href = login + '?username=' + d.code + '&password=' + d.code + '&dst=' + encodeURIComponent(back);
+  }
+  $('formulario').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (busy) return;
+    if (!/^\d{4,6}$/.test($('codigo').value.trim())) { say('Escribe el código que está junto al QR.'); $('codigo').focus(); return; }
+    busy = true; tries = 0; $('empezar').disabled = true; say('Preparando tu acceso…');
+    ask();
+  });
+})();
+</script>
+</body>
+</html>

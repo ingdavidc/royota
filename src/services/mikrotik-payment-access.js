@@ -402,13 +402,15 @@ function buildCheckoutUser(op, ackUrl, token = '') {
   if (!CHECKOUT_CODE.test(code) || !/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac) ||
       id !== `CHECKOUT_${code}` || !Number.isSafeInteger(expires) || expires * 1000 <= Date.now()) return null;
 
+  // El acceso del restaurante es más corto que el de compra; nunca puede ser más largo.
+  const limit = Number.isInteger(op.limit_sec) && op.limit_sec >= 60 ? Math.min(op.limit_sec, CHECKOUT_EFFECTIVE_SEC) : CHECKOUT_EFFECTIVE_SEC;
   const comment = `PAYPOOL CHECKOUT ${expires}`;
   return [
     ':do {',
     `  :local remaining (${expires} - ([:tonsec [:timestamp]] / 1000000000))`,
     `  :if ($remaining <= 0 || $remaining > ${CHECKOUT_EFFECTIVE_SEC + CHECKOUT_CLOCK_MARGIN_SEC}) do={ :error "Checkout expired" }`,
     `  :local effLimit $remaining`,
-    `  :if ($effLimit > ${CHECKOUT_EFFECTIVE_SEC}) do={ :set effLimit ${CHECKOUT_EFFECTIVE_SEC} }`,
+    `  :if ($effLimit > ${limit}) do={ :set effLimit ${limit} }`,
     '  :if ([:len [/ip firewall filter find where chain="forward" and action="fasttrack-connection" and !disabled]] > 0) do={ :error "FastTrack enabled" }',
     `  :if ([:len [/ip firewall filter find where (comment="${JUMP_COMMENT}" or comment="${LITE_JUMP}") and !disabled]] = 0) do={ :error "Checkout filter unavailable" }`,
     `  :if ([:len [/ip hotspot user profile find where name="${CHECKOUT_PROFILE}" and address-list="${CHECKOUT_PROFILE}"]] != 1) do={ :error "Checkout profile unavailable" }`,

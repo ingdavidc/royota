@@ -277,6 +277,9 @@
       </div>
     </section>
 
+    <!-- Pagar el consumo del restaurante sin comprar ficha: solo si el servidor lo tiene activo y el celular está en el WiFi -->
+    <a id="btnMealAccess" class="btn-river" href="./consumo.html" hidden style="text-decoration:none; text-align:center; box-sizing:border-box; margin:0 0 14px; background:#ffd166; color:#04211a;">🍽️ Pagar mi consumo en el restaurante</a>
+
     <!-- Iframe de autenticación en MikroTik en segundo plano -->
     <iframe name="login_target" id="loginTarget" style="display:none; width:0; height:0; border:0;" aria-hidden="true"></iframe>
 
@@ -1280,6 +1283,11 @@
         sloganEl.textContent = _settings.business_slogan;
       }
       renderSupportLinks(_settings.wifi_support_number || _settings.whatsapp_number);
+      var mealLink = document.getElementById('btnMealAccess');
+      var showMeal = _settings.meal_access_active === true && hasRouterMac;
+      mealLink.toggleAttribute('hidden', !showMeal);
+      mealLink.style.display = showMeal ? '' : 'none';
+      if (showMeal) mealLink.href = './consumo.html?mac=' + encodeURIComponent(clientMac) + '&link-login=' + encodeURIComponent(qsLinkLogin);
       var biz = _settings.business_name || 'Río Royota';
       var isOnlineActive = isOnlinePurchaseActive();
       if (isOnlineActive) {
