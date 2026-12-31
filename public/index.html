@@ -1691,7 +1691,11 @@
       }
 
       // Código del restaurante: solo números y más corto que una ficha. Lleva a los 3 minutos para pagar el consumo.
-      if (/^\d{4,5}$/.test(code) && hasRouterMac && _settings.meal_access_active === true) {
+      if (/^\d{4,5}$/.test(code) && _settings.meal_access_active === true) {
+        if (!hasRouterMac) { // abrió la página por su cuenta: solo la ventana que abre el router trae la identificación del celular
+          showStatus('Este código funciona desde el WiFi del balneario. Conéctate a «Royota WiFi - Conectate» y escríbelo en la ventana que se abre.', 'warn');
+          return;
+        }
         window.location.href = './consumo.html?mac=' + encodeURIComponent(clientMac) + '&link-login=' + encodeURIComponent(qsLinkLogin) + '&codigo=' + code;
         return;
       }
