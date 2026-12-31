@@ -4,7 +4,7 @@
  * Acceso del vendedor de caseta por WhatsApp.
  * - Solo números autorizados (SELLER_WHATSAPP_PHONES) y con PIN de gestión (SELLER_PIN_HASH, scrypt).
  * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, cambio de ficha reclamada (con confirmación), estado de una ficha
- *   y código con que se paga el consumo del restaurante.
+ *   código con que se paga el consumo del restaurante y fichas de emergencia cuando se acaban las impresas.
  * - Los mensajes del vendedor nunca pasan por la IA ni quedan en el historial del bot.
  * - Quien usa nombre de usuario en WhatsApp no muestra su número: se le reconoce por su identificador (LID). Primero se pregunta a WhatsApp
  *   el identificador de los números autorizados; si no coincide, el administrador (el primer número de la lista) lo autoriza con un código.
@@ -26,9 +26,9 @@ const MAX_PAIRS = 100;
 const LOOKUP_EVERY_MS = 60_000;
 const LOOKUP_WAIT_MS = 8_000;
 const ACCESS_REFRESH_MS = 10 * 60_000;
-const menuWith = (extra) => `*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n4. Estado de una ficha\n5. Código del restaurante\n${extra}0. Salir`;
+const menuWith = (extra) => `*Menú de gestión* (responde con el número)\n1. Fichas activas\n2. Ventas\n3. Cambiar una ficha reclamada\n4. Estado de una ficha\n5. Código del restaurante\n6. Ficha de emergencia\n${extra}0. Salir`;
 const MENU = menuWith('');
-const ADMIN_MENU = menuWith('6. Vendedores\n');
+const ADMIN_MENU = menuWith('7. Vendedores\n');
 const SELLERS_MENU = '*Vendedores* (responde con el número)\n1. Autorizar un WhatsApp nuevo\n2. Quitar un vendedor\n0. Volver al menú';
 const SALES_MENU = '*Ventas* (responde con el número)\n1. Hoy\n2. Esta semana\n3. Este mes\n0. Volver al menú';
 const NEXT = '\n\nResponde con otro número o *9* para ver el menú.';
@@ -92,6 +92,7 @@ function defaultDeps() {
     enqueueMikrotikOp: store.enqueueMikrotikOp,
     listAccess: () => store.runQuery({ from: [{ collectionId: 'seller_access' }], limit: 50 }),
     meal: require('./meal-access'),
+    emergency: require('./emergency-vouchers'),
     saveAccess: (id, fields) => store.setDoc(`/seller_access/${id}`, fields),
     removeAccess: (id) => store.deleteDoc(`/seller_access/${id}`),
     isExpired: store.isVoucherExpiredSSOT,
@@ -111,7 +112,7 @@ function defaultDeps() {
   };
 }
 
-function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash = process.env.SELLER_PIN_HASH, deps, lookupLids = async () => [] } = {}) {
+function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash = process.env.SELLER_PIN_HASH, deps, lookupLids = async () => [], notify = async () => {} } = {}) {
   const list = String(phones || '').split(',').map(normalizePhone).filter((p) => p.length >= 10);
   const allowed = new Set(list);
   const admin = list[0] || '';
@@ -119,6 +120,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
   const failures = new Map();
   const phoneByLid = new Map();
   const pairs = new Map(); // código -> { key, lid, name, until }
+  const waiting = new Map(); // vendedor -> ficha de emergencia creada que el router aún no confirma
   let access = null, accessAt = 0, lookedAt = 0;
   let _deps = deps;
   const d = () => (_deps ||= defaultDeps());
@@ -160,7 +162,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     return `Este WhatsApp todavía no tiene permiso para el menú de ventas.\n\nDile este código al administrador: *${code}*. Cuando te autorice, vuelve a escribir *vendedor*.\n\nSi lo que buscas es una ficha de internet, escríbeme *comprar*.`;
   }
 
-  /** Opción 6 del menú, solo para el administrador. */
+  /** Opción 7 del menú, solo para el administrador. */
   async function manageSellers(s, { raw, t }, now) {
     const back = () => { s.step = 'sellers'; s.pair = null; s.options = null; return SELLERS_MENU; };
     const no = /^(?:0|2|no|cancelar|volver)$/.test(t);
@@ -270,6 +272,76 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       return `${title}✅ *Lista para activar*. Nadie la ha usado.${warning}`;
     }
     return `${title}No se puede usar en este momento (estado: ${v.status || 'desconocido'}). Consulta al administrador.`;
+  }
+
+  /** Opción 6: una ficha para vender cuando se acaban las impresas. */
+  async function emergency(s, { raw, t, who, by, isAdmin }, now) {
+    const { emergency: em } = d(), out = (text) => { s.step = null; s.em = null; return `${text}${NEXT}`; };
+    const day = new Date(now - 5 * 3600_000).toISOString().slice(0, 10);
+
+    const deliver = async (w) => {
+      if (w.busy) return 'Todavía la estoy preparando. Espera unos segundos.';
+      w.busy = true;
+      let ready;
+      try { ready = await em.waitReady(w.code); } finally { w.busy = false; }
+      if (!ready) {
+        s.step = 'em-wait'; s.em = null;
+        return 'El router todavía no confirma la ficha. *No cobres aún*: el código te lo doy cuando ya funcione.\n\n1. Revisar otra vez\n0. Volver al menú';
+      }
+      waiting.delete(who);
+      return out(`✅ Ficha lista\n\nCódigo: *${w.code}*\nPlan: ${w.plan}\nCobra: *${money.format(w.price)}*\n\nEscríbela en un papel para el cliente. Sirve *solo hoy*. La venta se registra cuando la active.\nFichas de emergencia de hoy: ${w.used} de ${w.limit}.`);
+    };
+
+    const held = waiting.get(who);
+    if (held && held.day !== day) waiting.delete(who); // la anula la limpieza de medianoche
+    else if (held && (!s.step || s.step === 'em-wait')) {
+      if (s.step && /^(?:0|no|volver|cancelar)$/.test(t)) return out('Queda pendiente. Entra otra vez a *6* para pedir el código.');
+      if (s.step && t !== '1') return 'Responde *1* para revisar otra vez o *0* para volver.';
+      return deliver(held);
+    }
+
+    if (!s.step || s.step === 'em-wait') {
+      const { limit, used } = await em.usage(now);
+      const cap = isAdmin ? `\n\nTope diario: ${limit}. Para cambiarlo escribe, por ejemplo, *tope 30* (0 las apaga).` : '';
+      s.em = { options: [] };
+      if (used >= limit) {
+        const text = limit ? `Ya se crearon las ${limit} fichas de emergencia de hoy.` : 'Las fichas de emergencia están apagadas.';
+        if (!isAdmin) return out(`${text} Habla con el administrador.`);
+        s.step = 'em';
+        return `${text}${cap}\n\n0. Volver al menú`;
+      }
+      s.em.options = (await em.plansForSale()).slice(0, 8);
+      if (!s.em.options.length) return out('No pude ver los planes en este momento. Inténtalo de nuevo en unos minutos.');
+      s.step = 'em';
+      return `*Ficha de emergencia* (solo si no quedan impresas)\nHoy van ${used} de ${limit}. ¿De qué plan?\n\n${s.em.options.map((p, i) => `${i + 1}. ${p.name} · ${money.format(p.price)}`).join('\n')}\n0. Volver al menú${cap}`;
+    }
+
+    if (/^(?:0|no|cancelar|volver)$/.test(t) || (s.step === 'em-confirm' && t === '2')) return out('No se creó ninguna ficha.');
+
+    if (s.step === 'em') {
+      const cap = /^tope\s+(\d{1,3})$/.exec(t);
+      if (cap && isAdmin) {
+        const limit = Number(cap[1]);
+        if (limit > em.MAX_LIMIT) return `El tope más alto es ${em.MAX_LIMIT}, para no llenar la memoria del router. Escribe otro o *0* para volver.`;
+        return out(await em.setLimit({ limit, by, now }) ? `Listo. El tope quedó en *${limit}* fichas de emergencia al día.` : 'No quedó guardado. Inténtalo de nuevo.');
+      }
+      const plan = /^\d$/.test(t) ? s.em.options[Number(t) - 1] : null;
+      if (!plan) return s.em.options.length ? 'Responde con el número del plan o *0* para volver.' : 'Responde *0* para volver.';
+      s.em = { options: s.em.options, plan, until: now + CONFIRM_MS }; s.step = 'em-confirm';
+      return `Vas a crear *una* ficha de *${plan.name}*. Debes cobrar *${money.format(plan.price)}*.\n\n1. Sí, crear\n2. No, cancelar`;
+    }
+
+    if (!/^(?:1|si|confirmo)$/.test(t)) return 'Responde *1* para crearla o *2* para cancelar.';
+    const { plan, until } = s.em;
+    s.step = null; s.em = null; // un segundo «1» no crea otra
+    if (until <= now) return out('La confirmación venció. No se creó ninguna ficha.');
+    if (await routerWarning(now)) return out('El router no se está reportando, así que una ficha nueva no funcionaría. No creé nada. Avísale al administrador.');
+    const made = await em.create({ plan, by, now });
+    if (made.full) return out(`Ya se crearon las ${made.limit} fichas de emergencia de hoy. Habla con el administrador.`);
+    const w = { code: made.code, plan: plan.name, price: plan.price, used: made.used, limit: made.limit, day };
+    waiting.set(who, w);
+    if (!isAdmin) Promise.resolve(notify(admin, `🎟️ Ficha de emergencia creada: *${plan.name}* (${money.format(plan.price)}).\nLa pidió: ${by}\nHoy van ${made.used} de ${made.limit}.`)).catch((err) => console.warn('[WhatsApp Vendedor] No se pudo avisar al administrador:', err.message));
+    return deliver(w);
   }
 
   async function salesSummary(period, title, now) {
@@ -421,7 +493,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
 
     s.until = now + SESSION_MS;
     const code = raw.toUpperCase().replace(/[\s-]/g, '');
-    const cancel = () => { s.step = null; s.oldCode = null; s.pending = null; s.pair = null; s.options = null; s.mealCode = null; };
+    const cancel = () => { s.step = null; s.oldCode = null; s.pending = null; s.pair = null; s.options = null; s.mealCode = null; s.em = null; };
 
     if (/^(?:0|salir|cerrar)$/.test(t) && !s.step) { sessions.delete(who); return 'Sesión de gestión cerrada.'; }
     if (/^(?:9|menu)$/.test(t) && s.step !== 'unpair') { cancel(); return menu; }
@@ -439,6 +511,14 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
         console.warn('[WhatsApp Vendedor] Código del restaurante no disponible:', err.code || err.name);
         cancel();
         return `No pude consultar o cambiar el código ahora. Entra otra vez a *5* en un momento para ver cuál quedó.${NEXT}`;
+      }
+    }
+
+    if (/^em/.test(s.step || '') || (!s.step && /^(?:6|emergencia)$/.test(t))) {
+      try { return await emergency(s, { raw, t, who, isAdmin, by: number || `${access?.get(accessId(lid))?.name || ''} (${who})`.trim() }, now); } catch (err) {
+        console.warn('[WhatsApp Vendedor] Ficha de emergencia no disponible:', err.code || err.message);
+        cancel();
+        return `No pude completar la solicitud. Si alcanzaste a confirmar, entra otra vez a *6* para revisar.${NEXT}`;
       }
     }
 
@@ -500,7 +580,7 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
       if (/^(?:4|estado)$/.test(t)) { s.step = 'status'; return 'Escribe el código de la ficha que quieres consultar (o *0* para volver).'; }
       const asked = raw.match(/^estado\s+(.+)$/i);
       if (asked) return `${await voucherStatus(asked[1], now)}${NEXT}`;
-      if (isAdmin && /^(?:6|vendedores)$/.test(t)) { s.step = 'sellers'; return SELLERS_MENU; }
+      if (isAdmin && /^(?:7|vendedores)$/.test(t)) { s.step = 'sellers'; return SELLERS_MENU; }
       if (t === '3') { s.step = 'old'; return 'Escribe el código de la *ficha reclamada* (o *0* para cancelar).'; }
       const m = raw.toUpperCase().match(/^CAMBIAR\s+([A-Z0-9-]+)\s+(?:POR\s+)?([A-Z0-9-]+)$/);
       if (m) {
@@ -520,8 +600,8 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
 }
 
 let _desk = null;
-function handleSellerMessage({ lookupLids, ...context }) {
-  _desk ||= createSellerDesk({ lookupLids });
+function handleSellerMessage({ lookupLids, notify, ...context }) {
+  _desk ||= createSellerDesk({ lookupLids, notify });
   return _desk.handle(context);
 }
 

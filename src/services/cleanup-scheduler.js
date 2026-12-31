@@ -53,6 +53,12 @@ async function _runCleanup() {
       await expireStaleVouchersSSOT(db, { skipFirestore: true });
     }
 
+    if (!isFirestoreBackgroundPaused()) {
+      await require('./emergency-vouchers').cancelUnused(nowMs)
+        .then((n) => { if (n) console.log(`[Scheduler] ${n} ficha(s) de emergencia sin usar anulada(s).`); })
+        .catch((err) => console.warn('[Scheduler] Fichas de emergencia sin revisar:', err.message));
+    }
+
     const expired = db.prepare(`
       SELECT id, code, activated_at, expires_at, status, mikrotik_synced
       FROM   vouchers

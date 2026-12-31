@@ -230,5 +230,6 @@ module.exports = {
   generateBatch,
   listBatches,
   getBatchVouchers,
+  generateCode,
   formatCode,       // Exportado para uso en tests
 };

@@ -335,7 +335,7 @@ async function openWhatsAppSocket(forceClean) {
           queueWifiReply(key, async () => {
             if (isPaused(key) || _sock !== sock) return;
             // Modo vendedor primero: sus mensajes (incluido el PIN) nunca llegan a la IA.
-            const reply = await handleSellerMessage({ phone, lid: lidUser(remoteJid) || lidUser(remoteJidAlt), name: msg.pushName, text, lookupLids })
+            const reply = await handleSellerMessage({ phone, lid: lidUser(remoteJid) || lidUser(remoteJidAlt), name: msg.pushName, text, lookupLids, notify: sendDirectWhatsAppMessage })
               ?? await getWifiReply({ id, key, jid: remoteJid, phone, text, name: msg.pushName, getFacts: readWifiFacts });
             if (!isPaused(key) && _sock === sock) await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
           });
