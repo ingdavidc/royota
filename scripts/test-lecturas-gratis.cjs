@@ -22,7 +22,7 @@ async function portal() {
   const medidor = require('../src/services/firestore-metrics'), anota = medidor.record; let vacias = 0;
   medidor.record = (x) => { if (!x.reads && !x.writes && !x.deletes) vacias++; return anota(x); };
   const express = require('express'), store = require('../src/services/firestore-store'), usadas = () => medidor.snapshot().total.reads + vacias;
-  const app = express(); for (const r of ['settings', 'plans', 'kiosks', 'vouchers']) app.use('/api/' + r, require('../src/routes/' + r));
+  const app = express(); process.env.ENABLE_WEATHER = 'false'; for (const r of ['settings', 'plans', 'kiosks', 'vouchers', 'weather']) app.use('/api/' + r, require('../src/routes/' + r));
   const srv = http.createServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   await store.setDoc('/settings/general', { business_name: 'Río Royota', whatsapp_number: '573000000000', online_purchase_active: '1' });
   for (let i = 0; i < 10; i++) await store.setDoc('/plans/p' + i, { name: 'Plan ' + i, duration: '1h', price: 1000 * (i + 1), speed_limit: '2M/3M', is_active: 1 });
@@ -30,7 +30,7 @@ async function portal() {
 
   // Lo que pide la página real en cada visita.
   const rutas = [...lee('index.html').matchAll(/loadPortalData\('(\/api\/[\w/-]+)'/g)].map((m) => m[1]).filter((v, i, a) => a.indexOf(v) === i);
-  assert.deepEqual(rutas.sort(), ['/api/kiosks', '/api/plans', '/api/settings/public']);
+  assert.deepEqual(rutas.sort(), ['/api/kiosks', '/api/plans', '/api/settings/public', '/api/weather']);
   const intentos = '/api/vouchers/trial/status?mac=', par = (n) => n.toString(16).padStart(2, '0').toUpperCase(); assert.ok(lee('index.html').includes(intentos));
   const antes = usadas(), base = `http://127.0.0.1:${srv.address().port}`;
   for (let v = 0; v < 300; v++) assert.equal((await fetch(`${base}${intentos}02:00:00:00:${par(v >> 8)}:${par(v & 255)}`)).status, 200);

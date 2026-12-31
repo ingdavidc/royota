@@ -159,6 +159,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/technical-status', require('./routes/technical-status'));
+app.use('/api/weather', require('./routes/weather'));
 
 // ── Configuración pública (nombre del negocio, moneda) ───────
 app.get('/api/config', (req, res) => {
