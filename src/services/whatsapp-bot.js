@@ -21,7 +21,8 @@ const config = require('../config');
 const { getDb } = require('../database');
 const { firestoreFetch, toFirestoreFields, isFirestoreQuotaBackoffActive } = require('./firestore-client');
 const { getWifiReply, normalize } = require('./whatsapp-support');
-const { handleSellerMessage } = require('./whatsapp-seller');
+const { handleSellerMessage, inspectSeller } = require('./whatsapp-seller');
+const history = require('./chat-history');
 const { acceptMessage, isPaused, restoreSupportBlocks, senderKey } = require('./whatsapp-abuse');
 const { getKiosksLive, getPlansLive, getSettingsLive, setDoc } = require('./firestore-store');
 const { isPlanAvailableOnline } = require('./online-payment-plans');
@@ -334,10 +335,20 @@ async function openWhatsAppSocket(forceClean) {
           if (!await acceptMessage(key, id, signature, Date.now())) continue;
           queueWifiReply(key, async () => {
             if (isPaused(key) || _sock !== sock) return;
+            const lid = lidUser(remoteJid) || lidUser(remoteJidAlt), chat = { key, who: phone, name: msg.pushName };
+            // Se mira antes de atender: después de un PIN correcto el bot ya no lo está esperando.
+            const { pin } = inspectSeller({ phone, lid });
+            const at = Date.now();
             // Modo vendedor primero: sus mensajes (incluido el PIN) nunca llegan a la IA.
-            const reply = await handleSellerMessage({ phone, lid: lidUser(remoteJid) || lidUser(remoteJidAlt), name: msg.pushName, text, lookupLids, notify: sendDirectWhatsAppMessage })
+            const reply = await handleSellerMessage({ phone, lid, name: msg.pushName, text, lookupLids, notify: sendDirectWhatsAppMessage }).finally(() => {
+              history.record({ ...chat, from: 'c', text: history.describe(content), pin, seller: inspectSeller({ phone, lid }).seller, now: at });
+            })
               ?? await getWifiReply({ id, key, jid: remoteJid, phone, text, name: msg.pushName, getFacts: readWifiFacts });
-            if (!isPaused(key) && _sock === sock) await sock.sendMessage(remoteJid, { text: reply }, { quoted: msg });
+            const { seller } = inspectSeller({ phone, lid }), notice = seller ? '' : await history.noticeFor(key);
+            if (isPaused(key) || _sock !== sock) return;
+            await sock.sendMessage(remoteJid, { text: reply + notice }, { quoted: msg });
+            if (notice) history.markNoticed(key);
+            history.record({ ...chat, from: 'b', text: reply, seller });
           });
         } catch (err) {
           console.error('[WhatsApp WiFi] No se pudo atender un mensaje:', err.code || err.name);
@@ -530,6 +541,12 @@ function getOutboundJid(phoneOrJid) {
   return jid;
 }
 
+/** Lo que el bot envía por su cuenta o desde el panel también queda en el historial. */
+async function recordDirect(jid, text) {
+  const phone = await resolveSenderPhone(_sock, jid);
+  history.record({ key: senderKey(jid, phone), who: phone, from: 'b', text, seller: inspectSeller({ phone, lid: lidUser(jid) }).seller });
+}
+
 async function sendDirectWhatsAppMessage(phoneOrJid, messageText, options) {
   if (!_sock || _state.status !== 'connected') {
     throw new Error('El bot de WhatsApp no está conectado actualmente. Verifica que el bot esté en verde en el panel.');
@@ -542,6 +559,7 @@ async function sendDirectWhatsAppMessage(phoneOrJid, messageText, options) {
   }
 
   await _sock.sendMessage(jid, { text }, options);
+  recordDirect(jid, text).catch(() => {});
   console.log(`[WhatsApp Bot] 💬 Mensaje directo enviado desde el panel a ${jid}`);
   return { success: true, message: `Mensaje enviado exitosamente a ${jid}` };
 }
@@ -551,7 +569,7 @@ async function shutdownWhatsAppBot() {
     clearTimeout(_reconnectTimer);
     _reconnectTimer = null;
   }
-  await syncAllAuthFilesToFirestore(AUTH_DIR).catch(() => {});
+  await Promise.all([history.flush(), syncAllAuthFilesToFirestore(AUTH_DIR).catch(() => {})]);
   if (_sock) {
     try {
       _sock.ev.removeAllListeners('connection.update');

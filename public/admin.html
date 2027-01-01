@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Panel Admin — Hotspot ROYOTA</title>
-  <link rel="stylesheet" href="./css/admin.css?v=6">
+  <link rel="stylesheet" href="./css/admin.css?v=7">
   <script src="./js/firebase-app-compat.js"></script>
   <script src="./js/firebase-auth-compat.js"></script>
   <script src="./js/firebase-firestore-compat.js"></script>
@@ -980,6 +980,28 @@
         </div>
       </div>
 
+      <!-- Historial de conversaciones (solo lectura) -->
+      <details class="panel" id="chatPanel" style="margin-top: 20px;">
+        <summary class="panel-hd"><span class="panel-title">💬 Conversaciones</span></summary>
+        <div class="panel-body">
+          <div class="chat-tools">
+            <input id="chatSearch" type="search" class="finput-sm" placeholder="Buscar número o nombre" aria-label="Buscar número o nombre">
+            <select id="chatKind" class="finput-sm" aria-label="Tipo de chat"><option value="">Todos</option><option value="cliente">Clientes</option><option value="vendedor">Vendedores</option></select>
+            <label>Desde <input id="chatFrom" type="date" class="finput-sm"></label>
+            <label>Hasta <input id="chatTo" type="date" class="finput-sm"></label>
+            <button id="chatRefresh" type="button" class="btn btn-sm btn-ghost">🔄 Actualizar</button>
+          </div>
+          <div class="chat-box" id="chatBox">
+            <div class="chat-list" id="chatList" role="list" aria-label="Chats"></div>
+            <div class="chat-view">
+              <div class="chat-head"><button id="chatBack" type="button" class="btn btn-sm btn-ghost">← Chats</button><strong id="chatTitle"></strong></div>
+              <div class="chat-msgs" id="chatMsgs" tabindex="0" aria-label="Mensajes"></div>
+            </div>
+          </div>
+          <p id="chatNotice" role="status" style="margin:10px 0 0;color:var(--text2);font-size:12px"></p>
+        </div>
+      </details>
+
       <!-- Tabla de Ventas por WhatsApp -->
       <div class="panel" style="margin-top: 20px;">
         <div class="panel-hd">
@@ -1310,6 +1332,7 @@
 <script src="./js/technical-status.js?v=1"></script>
 <script src="./js/usage-status.js?v=1"></script>
 <script src="./js/internet-usage.js?v=1"></script>
+<script src="./js/bot-chats.js?v=1"></script>
 <script src="./js/purchase-attempts.js?v=1"></script>
 <script src="./js/finance-ledger.js?v=1"></script>
 <script src="./js/admin.js?v=59"></script>

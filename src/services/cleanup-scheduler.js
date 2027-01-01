@@ -57,6 +57,8 @@ async function _runCleanup() {
       await require('./emergency-vouchers').cancelUnused(nowMs)
         .then((n) => { if (n) console.log(`[Scheduler] ${n} ficha(s) de emergencia sin usar anulada(s).`); })
         .catch((err) => console.warn('[Scheduler] Fichas de emergencia sin revisar:', err.message));
+      await require('./chat-history').cleanup(nowMs)
+        .catch((err) => console.warn('[Scheduler] Historial de WhatsApp sin limpiar:', err.message));
     }
 
     const expired = db.prepare(`

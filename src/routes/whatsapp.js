@@ -10,6 +10,7 @@ const { authRequired } = require('../middleware/auth');
 const { getBotStatus, logoutBot, restartBot, sendDirectWhatsAppMessage } = require('../services/whatsapp-bot');
 const { enqueueCaseReply } = require('../services/whatsapp-case-replies');
 const { getDb } = require('../database');
+const history = require('../services/chat-history');
 
 const router = Router();
 
@@ -113,5 +114,20 @@ router.post('/unblock', authRequired, (req, res) => {
 
   res.json({ message: `Número ${cleanPhone} desbloqueado exitosamente` });
 });
+
+// Historial de conversaciones del bot (solo lectura; el PIN y los códigos ya vienen ocultos)
+const historyReply = (load) => async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const data = await load(req);
+    if (!data) return res.status(404).json({ error: 'No hay mensajes guardados de ese chat.' });
+    res.json(data);
+  } catch (err) {
+    if (err.status !== 400) console.warn('[Historial] Consulta no disponible:', err.status || err.message);
+    res.status(err.status === 400 ? 400 : 503).json({ error: err.status === 400 ? err.message : 'No se pudo consultar el historial ahora. Inténtalo en un momento.' });
+  }
+};
+router.get('/chats', authRequired, historyReply(async (req) => ({ enabled: history.enabled(), ...await history.list({ from: String(req.query.from || ''), to: String(req.query.to || '') }) })));
+router.get('/chats/:key', authRequired, historyReply((req) => history.open(req.params.key)));
 
 module.exports = router;

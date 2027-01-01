@@ -5,7 +5,7 @@
  * - Solo números autorizados (SELLER_WHATSAPP_PHONES) y con PIN de gestión (SELLER_PIN_HASH, scrypt).
  * - Menú numerado: fichas activas, ventas de hoy, de la semana y del mes, cambio de ficha reclamada (con confirmación), estado de una ficha
  *   código con que se paga el consumo del restaurante y fichas de emergencia cuando se acaban las impresas.
- * - Los mensajes del vendedor nunca pasan por la IA ni quedan en el historial del bot.
+ * - Los mensajes del vendedor nunca pasan por la IA. Al historial del panel (chat-history) llegan con el PIN y los códigos ocultos.
  * - Quien usa nombre de usuario en WhatsApp no muestra su número: se le reconoce por su identificador (LID). Primero se pregunta a WhatsApp
  *   el identificador de los números autorizados; si no coincide, el administrador (el primer número de la lista) lo autoriza con un código.
  */
@@ -596,13 +596,22 @@ function createSellerDesk({ phones = process.env.SELLER_WHATSAPP_PHONES, pinHash
     return menu;
   }
 
-  return { handle };
+  /** Para el historial: si quien escribe es vendedor y si el bot está esperando su PIN. No consulta la base. */
+  function inspect({ phone, lid = '' }) {
+    const number = normalizePhone(phone) || phoneByLid.get(lid) || '';
+    const seller = Boolean(pinHash && (allowed.has(number) || (lid && (phoneByLid.has(lid) || access?.has(accessId(lid))))));
+    return { seller, pin: [number, `lid:${lid}`].some((w) => sessions.get(w)?.stage === 'pin') };
+  }
+
+  return { handle, inspect };
 }
 
-let _desk = null;
+let _desk = null, _deskReady = false; // inspectSeller puede llegar antes que el primer mensaje
 function handleSellerMessage({ lookupLids, notify, ...context }) {
-  _desk ||= createSellerDesk({ lookupLids, notify });
+  if (!_desk || !_deskReady) { _desk = createSellerDesk({ lookupLids, notify }); _deskReady = true; }
   return _desk.handle(context);
 }
 
-module.exports = { createSellerDesk, handleSellerMessage, hashPin, verifyPin, normalizePhone };
+const inspectSeller = (who) => { _desk ||= createSellerDesk(); return _desk.inspect(who); };
+
+module.exports = { createSellerDesk, handleSellerMessage, inspectSeller, hashPin, verifyPin, normalizePhone };
